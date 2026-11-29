@@ -54,3 +54,40 @@ func TestInvalidInputExitCode(t *testing.T) {
 		t.Fatalf("Run returned code %d, error %v; want an error and code 3", code, err)
 	}
 }
+
+func TestLintCommand(t *testing.T) {
+	examples := filepath.Join("..", "..", "examples")
+	var output bytes.Buffer
+	code, err := Run([]string{"lint", filepath.Join(examples, "order.behavior.yaml")}, &output)
+	if err != nil || code != 0 {
+		t.Fatalf("Run returned code %d, error %v; output %s", code, err, output.String())
+	}
+	if !strings.Contains(output.String(), "4 rule(s), 0 error(s), 0 warning(s)") {
+		t.Fatalf("lint summary: %s", output.String())
+	}
+}
+
+func TestLintCommandFailsOnErrors(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "contract.yaml")
+	if err := os.WriteFile(path, []byte("kind: behavior\nrules:\n  - id: vague\n    description: \"When a request arrives, handle it properly.\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	code, err := Run([]string{"lint", path}, &output)
+	if err != nil || code != 1 {
+		t.Fatalf("Run returned code %d, error %v; output %s", code, err, output.String())
+	}
+	if !strings.Contains(output.String(), "ERROR") {
+		t.Fatalf("lint output: %s", output.String())
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	for _, args := range [][]string{nil, {"check", "one"}, {"lint"}, {"lint", "missing.yaml"}} {
+		var output bytes.Buffer
+		if code, err := Run(args, &output); code != 3 || err == nil {
+			t.Fatalf("Run(%v) returned code %d, error %v; want code 3 and an error", args, code, err)
+		}
+	}
+}

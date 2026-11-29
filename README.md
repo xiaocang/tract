@@ -40,6 +40,43 @@ missing_closure: 0
 The example is static demonstration data. The Go tests also execute the CLI
 and check recorded verdicts and exit codes.
 
+## Use as a CI check
+
+This repository ships a composite action at its root, so a workflow can use it
+by tag. The tag must exist; `@v1` below means the first release tag you push.
+
+```yaml
+- uses: xiaocang/tract@v1
+  with:
+    contract: path/to/contract.tract.yaml
+    evidence: path/to/evidence.jsonl
+```
+
+The action builds the CLI from its own checkout and runs `tract check` in the
+caller workspace. Relative input paths therefore resolve against the calling
+repository, not the action. The step fails with the CLI's exit code: 1 for a
+failed verdict, 2 for insufficient evidence, 3 for invalid input.
+
+Behavior contracts get a deterministic lint before any evidence exists:
+
+```yaml
+- uses: xiaocang/tract/lint@v1
+  with:
+    contracts: 'contracts/*.behavior.yaml'
+    strict: true   # also fail on warnings
+```
+
+`tract lint` applies a fixed rule set. Errors: no uppercase RFC 2119 keyword,
+a vague term such as `properly` or `适当`, an `applies_to` field, a missing or
+duplicate rule id. Warnings: lowercase `must`/`should`, no trigger condition,
+implementation leakage such as a function name or `Redis`, more than two `MUST`
+clauses, or more than 50 words. It never calls a model, so the same input always
+produces the same output.
+
+[`prompts/behavior-review.md`](prompts/behavior-review.md) is the advisory
+counterpart for a coding agent: loophole hunting and a five-dimension rubric.
+Keep it out of CI; only the deterministic lint gates a merge.
+
 ## Check your own evidence
 
 ```sh
@@ -78,6 +115,8 @@ program's nonzero exit code.
   events in a nested scope.
 - The self-check verifies agreement between verdicts and exit codes; it is not
   a complete protocol conformance suite.
+- `tract lint` only reads rule wording. It cannot tell whether a
+  precise-sounding rule matches the intended business behavior.
 - No evidence-collection SDK is included yet.
 
 ## Development
@@ -86,6 +125,7 @@ program's nonzero exit code.
 go build ./...
 go test ./...
 go vet ./...
+go build -o tract ./cmd/tract && ./tract lint examples/order.behavior.yaml
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose changes.

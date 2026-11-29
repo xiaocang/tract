@@ -1,0 +1,41 @@
+name: Tract lint
+description: Lint behavior contract wording with fixed RFC 2119 rules. No model calls.
+inputs:
+  contracts:
+    description: Behavior contract files to lint, separated by whitespace. Globs are expanded.
+    required: true
+  strict:
+    description: Fail on warnings as well as errors.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/../go.mod
+        cache: 'false'
+    - name: Lint behavior contracts
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        TRACT_ACTION_ROOT: ${{ github.action_path }}/..
+        TRACT_CONTRACTS: ${{ inputs.contracts }}
+        TRACT_STRICT: ${{ inputs.strict }}
+      run: |
+        set -euo pipefail
+        : "${TRACT_CONTRACTS:?set the contracts input}"
+        shopt -s nullglob
+        files=($TRACT_CONTRACTS)
+        if [ ${#files[@]} -eq 0 ]; then
+          echo "::error::no contract files matched: $TRACT_CONTRACTS" >&2
+          exit 2
+        fi
+        work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
+        trap 'rm -rf -- "$work"' EXIT
+        bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"
+        args=("$work/tract" lint)
+        if [ "$TRACT_STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
+        "${args[@]}" "${files[@]}"

@@ -1,0 +1,125 @@
+package lint
+
+import (
+	"strings"
+	"testing"
+)
+
+func lintText(t *testing.T, text string) Report {
+	t.Helper()
+	report, err := Bytes("contract.yaml", []byte(text))
+	if err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+	return report
+}
+
+func codes(report Report) map[string]int {
+	found := make(map[string]int, len(report.Findings))
+	for _, finding := range report.Findings {
+		found[finding.Code]++
+	}
+	return found
+}
+
+func TestAcceptsPreciseRule(t *testing.T) {
+	report := lintText(t, `spec: kontract/0.1
+kind: behavior
+domain: billing
+rules:
+  - id: hide_headers
+    description: "When hide_headers is true, the response MUST NOT include any RateLimit-* header."
+  - id: retry_after
+    description: "When the response status is not 429, the response MUST NOT include Retry-After."
+`)
+	if got := codes(report); len(got) != 0 {
+		t.Fatalf("want no findings, got %v: %+v", got, report.Findings)
+	}
+	if report.Rules != 2 || report.Errors() != 0 || report.Warnings() != 0 {
+		t.Fatalf("rules = %d, errors = %d, warnings = %d", report.Rules, report.Errors(), report.Warnings())
+	}
+}
+
+func TestBlocksMissingNormativeKeyword(t *testing.T) {
+	report := lintText(t, `kind: behavior
+rules:
+  - id: vague
+    description: "When the cache is warm, the response includes the cached body."
+`)
+	if got := codes(report)["rfc2119-keyword"]; got != 1 {
+		t.Fatalf("rfc2119-keyword findings = %d, want 1: %+v", got, report.Findings)
+	}
+	if report.Errors() == 0 {
+		t.Fatal("missing keyword must be an error")
+	}
+}
+
+func TestBlocksVagueTerms(t *testing.T) {
+	report := lintText(t, `kind: behavior
+rules:
+  - id: quick
+    description: "When a request arrives, the service MUST handle it fast and properly."
+`)
+	if got := codes(report)["vague-term"]; got != 1 {
+		t.Fatalf("vague-term findings = %d, want 1: %+v", got, report.Findings)
+	}
+}
+
+func TestRejectsDownstreamCoupling(t *testing.T) {
+	report := lintText(t, `kind: behavior
+rules:
+  - id: coupled
+    description: "When config changes, the gateway MUST apply it."
+    applies_to: [internal/api/plugin_handler.go]
+`)
+	if got := codes(report)["dependency-inversion"]; got != 1 {
+		t.Fatalf("dependency-inversion findings = %d, want 1: %+v", got, report.Findings)
+	}
+}
+
+func TestWarnsWithoutBlocking(t *testing.T) {
+	report := lintText(t, `kind: behavior
+rules:
+  - id: leaky
+    description: "When a request arrives, the service MUST write the result to Redis and return it."
+`)
+	if got := codes(report)["implementation-leak"]; got != 1 {
+		t.Fatalf("implementation-leak findings = %d, want 1: %+v", got, report.Findings)
+	}
+	if report.Errors() != 0 {
+		t.Fatalf("implementation leak is a warning, got %d errors: %+v", report.Errors(), report.Findings)
+	}
+}
+
+func TestFindingFormat(t *testing.T) {
+	report := lintText(t, `kind: behavior
+rules:
+  - id: vague
+    description: "When the cache is warm, the response includes the cached body."
+`)
+	if len(report.Findings) == 0 {
+		t.Fatal("want at least one finding")
+	}
+	line := report.Findings[0].String()
+	if !strings.HasPrefix(line, "ERROR contract.yaml vague ") {
+		t.Fatalf("finding line = %q", line)
+	}
+}
+
+func TestRejectsUnknownKind(t *testing.T) {
+	report := lintText(t, `kind: binding
+rules:
+  - id: x
+    description: "When x happens, it MUST do y."
+`)
+	if got := codes(report)["kind"]; got != 1 {
+		t.Fatalf("kind findings = %d, want 1: %+v", got, report.Findings)
+	}
+}
+
+func TestRejectsEmptyRules(t *testing.T) {
+	report := lintText(t, "kind: behavior\n")
+	if got := codes(report)["rules"]; got != 1 {
+		t.Fatalf("rules findings = %d, want 1: %+v", got, report.Findings)
+	}
+}

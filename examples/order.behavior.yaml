@@ -1,0 +1,12 @@
+spec: kontract/0.1
+kind: behavior
+domain: order-processing
+rules:
+  - id: reject_unknown_item
+    description: "When a line item names an unknown SKU, the order MUST be rejected before payment is attempted."
+  - id: keep_total_consistent
+    description: "When a discount is applied, the recorded order total MUST equal the sum of line items minus the discount."
+  - id: retry_transient_charge_once
+    description: "When the payment provider returns status 503, the service MUST retry the charge at most once."
+  - id: hide_provider_errors
+    description: "When a payment attempt fails, the response MUST NOT include the provider error message."

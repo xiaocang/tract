@@ -18,3 +18,28 @@ jobs:
       - run: go build ./...
       - run: go test ./...
       - run: go vet ./...
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          contract: examples/self-check.tract.yaml
+          evidence: examples/self-check-all.jsonl
+      - uses: ./lint
+        with:
+          contracts: 'examples/*.behavior.yaml'
+      - name: Write contradictory evidence
+        run: sed 's/"name":"exit.zero"/"name":"exit.one"/' examples/self-check-all.jsonl > contradictory.jsonl
+      - id: contradictory
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/self-check.tract.yaml
+          evidence: contradictory.jsonl
+      - name: Require the contract to reject contradictory evidence
+        if: steps.contradictory.outcome != 'failure'
+        run: |
+          echo "::error::tract check accepted contradictory evidence"
+          exit 1

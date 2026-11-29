@@ -1,0 +1,30 @@
+name: Tract
+description: Check recorded program behavior against a tract contract.
+inputs:
+  contract:
+    description: Path to the tract contract YAML, relative to the caller workspace.
+    required: true
+  evidence:
+    description: Path to the JSON Lines evidence, relative to the caller workspace.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: 'false'
+    - name: Check contract
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        TRACT_ACTION_ROOT: ${{ github.action_path }}
+        TRACT_CONTRACT: ${{ inputs.contract }}
+        TRACT_EVIDENCE: ${{ inputs.evidence }}
+      run: |
+        set -euo pipefail
+        : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
+        work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
+        trap 'rm -rf -- "$work"' EXIT
+        bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"
+        "$work/tract" check "$TRACT_CONTRACT" "$TRACT_EVIDENCE"
