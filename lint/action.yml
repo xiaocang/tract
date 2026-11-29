@@ -2,7 +2,7 @@ name: Tract lint
 description: Lint behavior contract wording with fixed RFC 2119 rules. No model calls.
 inputs:
   contracts:
-    description: Behavior contract files to lint, separated by whitespace. Globs are expanded.
+    description: Behavior contract files or globs, separated by whitespace. A pattern that matches nothing fails the step.
     required: true
   strict:
     description: Fail on warnings as well as errors.
@@ -25,12 +25,18 @@ runs:
       run: |
         set -euo pipefail
         : "${TRACT_CONTRACTS:?set the contracts input}"
-        shopt -s nullglob
-        files=($TRACT_CONTRACTS)
-        if [ ${#files[@]} -eq 0 ]; then
-          echo "::error::no contract files matched: $TRACT_CONTRACTS" >&2
-          exit 2
-        fi
+        files=()
+        for pattern in $TRACT_CONTRACTS; do
+          matched=()
+          while IFS= read -r path; do
+            matched+=("$path")
+          done < <(compgen -G "$pattern" || true)
+          if [ ${#matched[@]} -eq 0 ]; then
+            echo "::error::no contract files matched: $pattern" >&2
+            exit 2
+          fi
+          files+=("${matched[@]}")
+        done
         work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
         trap 'rm -rf -- "$work"' EXIT
         bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"

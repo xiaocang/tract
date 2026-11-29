@@ -4,7 +4,9 @@
 package lint
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"sort"
@@ -120,9 +122,17 @@ func File(path string) (Report, error) {
 
 // Bytes lints a behavior contract in memory. The name is used in findings.
 func Bytes(name string, b []byte) (Report, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(b))
 	var document yaml.Node
-	if err := yaml.Unmarshal(b, &document); err != nil {
+	if err := decoder.Decode(&document); err != nil {
 		return Report{}, fmt.Errorf("%s: %w", name, err)
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return Report{}, fmt.Errorf("%s: %w", name, err)
+		}
+		return Report{}, fmt.Errorf("%s: multiple YAML documents are not supported", name)
 	}
 	if len(document.Content) == 0 {
 		return Report{}, fmt.Errorf("%s: empty document", name)
@@ -130,6 +140,9 @@ func Bytes(name string, b []byte) (Report, error) {
 	root := document.Content[0]
 	if root.Kind != yaml.MappingNode {
 		return Report{}, fmt.Errorf("%s: contract must be a mapping", name)
+	}
+	if duplicate := duplicateKey(root); duplicate != nil {
+		return Report{}, fmt.Errorf("%s: duplicate key %q at line %d", name, duplicate.Value, duplicate.Line)
 	}
 	fields := mappingFields(root)
 
@@ -271,4 +284,26 @@ func mappingFields(node *yaml.Node) map[string]*yaml.Node {
 		fields[node.Content[i].Value] = node.Content[i+1]
 	}
 	return fields
+}
+
+// duplicateKey returns the first repeated mapping key, or nil. yaml.v3 only
+// reports duplicates when decoding into a struct or map, and this package
+// walks nodes to keep key order and line numbers.
+func duplicateKey(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.MappingNode {
+		seen := make(map[string]bool, len(node.Content)/2)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if seen[key.Value] {
+				return key
+			}
+			seen[key.Value] = true
+		}
+	}
+	for _, child := range node.Content {
+		if duplicate := duplicateKey(child); duplicate != nil {
+			return duplicate
+		}
+	}
+	return nil
 }

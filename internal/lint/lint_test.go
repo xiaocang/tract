@@ -123,3 +123,43 @@ func TestRejectsEmptyRules(t *testing.T) {
 		t.Fatalf("rules findings = %d, want 1: %+v", got, report.Findings)
 	}
 }
+
+func TestRejectsMultipleDocuments(t *testing.T) {
+	_, err := Bytes("contract.yaml", []byte(`kind: behavior
+rules:
+  - id: first
+    description: "When x happens, the service MUST respond."
+---
+kind: behavior
+rules:
+  - id: second
+    description: "handled properly"
+`))
+	if err == nil || !strings.Contains(err.Error(), "multiple YAML documents") {
+		t.Fatalf("err = %v, want a multiple-documents error", err)
+	}
+}
+
+func TestRejectsDuplicateKeys(t *testing.T) {
+	for name, text := range map[string]string{
+		"root": `kind: behavior
+kind: binding
+rules:
+  - id: rule
+    description: "When x happens, the service MUST respond."
+`,
+		"rule": `kind: behavior
+rules:
+  - id: rule
+    description: "handled properly"
+    description: "When x happens, the service MUST respond."
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Bytes("contract.yaml", []byte(text))
+			if err == nil || !strings.Contains(err.Error(), "duplicate key") {
+				t.Fatalf("err = %v, want a duplicate-key error", err)
+			}
+		})
+	}
+}
