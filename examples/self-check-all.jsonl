@@ -1,0 +1,13 @@
+{"type":"meta","spec":"tract-evidence/0.1","run_id":"example","sdk":"example/0.1","ts":0}
+{"type":"event","id":"scope_0","seq":1,"name":"tract.run","kind":"scope","trace_id":"trace_0","scope_id":"scope_0"}
+{"type":"event","id":"scope_0_verdict","seq":2,"name":"verdict","kind":"emit","data":{"status":"PASS"},"trace_id":"trace_0","scope_id":"scope_0"}
+{"type":"event","id":"scope_0_exit","seq":3,"name":"exit.zero","kind":"emit","trace_id":"trace_0","scope_id":"scope_0"}
+{"type":"close","complete":true,"pending_async":0,"trace_id":"trace_0","scope_id":"scope_0"}
+{"type":"event","id":"scope_1","seq":1,"name":"tract.run","kind":"scope","trace_id":"trace_1","scope_id":"scope_1"}
+{"type":"event","id":"scope_1_verdict","seq":2,"name":"verdict","kind":"emit","data":{"status":"FAIL"},"trace_id":"trace_1","scope_id":"scope_1"}
+{"type":"event","id":"scope_1_exit","seq":3,"name":"exit.one","kind":"emit","trace_id":"trace_1","scope_id":"scope_1"}
+{"type":"close","complete":true,"pending_async":0,"trace_id":"trace_1","scope_id":"scope_1"}
+{"type":"event","id":"scope_2","seq":1,"name":"tract.run","kind":"scope","trace_id":"trace_2","scope_id":"scope_2"}
+{"type":"event","id":"scope_2_verdict","seq":2,"name":"verdict","kind":"emit","data":{"status":"INSUF"},"trace_id":"trace_2","scope_id":"scope_2"}
+{"type":"event","id":"scope_2_exit","seq":3,"name":"exit.two","kind":"emit","trace_id":"trace_2","scope_id":"scope_2"}
+{"type":"close","complete":true,"pending_async":0,"trace_id":"trace_2","scope_id":"scope_2"}

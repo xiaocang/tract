@@ -1,0 +1,13 @@
+tract: "0.1"
+scope: tract.run
+description: Check that the observed verdict and process exit code agree.
+rules:
+  - id: pass_exit
+    when: "verdict.status == 'PASS'"
+    requires: [exit.zero]
+  - id: fail_exit
+    when: "verdict.status == 'FAIL'"
+    requires: [exit.one]
+  - id: insufficient_exit
+    when: "verdict.status == 'INSUF'"
+    requires: [exit.two]

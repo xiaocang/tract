@@ -1,0 +1,111 @@
+// Package checker implements the tract/0.1 three-valued verdict engine.
+//
+// Inputs are (1) a parsed contract - the shape below is the contract with the
+// parser and must stay flat, one struct for all seven invariant primitives -
+// and (2) an evidence file in the tract-evidence/0.1 JSONL format.
+//
+// The engine never executes user scripts: `when` is a closed micro-syntax
+// evaluated by expr.go.
+package checker
+
+// Contract is one *.tract.yaml file.
+type Contract struct {
+	Tract       string      `yaml:"tract"`
+	Scope       string      `yaml:"scope"`
+	Description string      `yaml:"description"`
+	HitPolicy   string      `yaml:"hit_policy"` // "first" (default) | "unique"
+	Rules       []Rule      `yaml:"rules"`
+	Invariants  []Invariant `yaml:"invariants"`
+}
+
+// Rule is one decision branch.
+type Rule struct {
+	ID       string   `yaml:"id"`
+	When     string   `yaml:"when"`
+	Requires []string `yaml:"requires"`
+	Forbids  []string `yaml:"forbids"`
+	Note     string   `yaml:"note"`
+}
+
+// Invariant carries all seven primitives in flat fields; the checker dispatches
+// on whichever field is set. Exactly one primitive per invariant.
+type Invariant struct {
+	ID string `yaml:"id"`
+
+	// requires / forbids / precedes / preserve all use these two lists.
+	Requires []string `yaml:"requires"`
+	Forbids  []string `yaml:"forbids"`
+	Precedes []string `yaml:"precedes"`
+	Preserve []string `yaml:"preserve"`
+
+	From string `yaml:"from"` // preserve
+	To   string `yaml:"to"`   // preserve
+
+	Count     string `yaml:"count"`      // count
+	Bound     string `yaml:"bound"`      // count
+	OnError   string `yaml:"on_error"`   // on_error
+	AsyncFrom string `yaml:"async_from"` // async_from
+	Target    string `yaml:"target"`     // async_from
+
+	When string `yaml:"when"` // requires / forbids / on_error
+}
+
+// Status is one of the three verdicts.
+type Status string
+
+const (
+	Pass  Status = "PASS"
+	Fail  Status = "FAIL"
+	Insuf Status = "INSUF"
+)
+
+// Verdict is the result for one rule or invariant.
+type Verdict struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"` // "rule" | "invariant"
+	Status  Status `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	TraceID string `json:"trace_id,omitempty"`
+	ScopeID string `json:"scope_id,omitempty"`
+}
+
+// Report is the whole run.
+type Report struct {
+	Scope  string    `json:"scope"`
+	Rules  []Verdict `json:"rules"`
+	Code   int       `json:"code"`
+	Events int       `json:"events"`
+	Scopes int       `json:"scopes"`
+
+	// ClosureMissing counts scope subtrees that emitted events but never a
+	// close record. These are the runs where instrumentation, not coverage,
+	// is what is missing - surfaced separately so the caller can tell the
+	// difference even though the verdict stays INSUF.
+	ClosureMissing []string `json:"closure_missing,omitempty"`
+}
+
+// Pos returns an indexed verdict slice of only the non-PASS entries.
+func (r *Report) Failing() []Verdict {
+	out := make([]Verdict, 0, 4)
+	for _, v := range r.Rules {
+		if v.Status != Pass {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// exitCode maps verdicts to the CLI contract: 0 all PASS, 1 any FAIL,
+// 2 no FAIL but some INSUF.
+func (r *Report) exitCode() int {
+	code := 0
+	for _, v := range r.Rules {
+		switch v.Status {
+		case Fail:
+			return 1
+		case Insuf:
+			code = 2
+		}
+	}
+	return code
+}
