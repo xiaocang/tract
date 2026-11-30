@@ -119,6 +119,25 @@ func eventDepth(event *checker.Event, byID map[string]*checker.Event, rootID str
 	return result.depth, result.valid
 }
 
+func scopeVerdict(input Input, scope *checker.Subtree, matches int) string {
+	if input.Report == nil || scope.Root == nil || scope.Root.Name != input.Report.Scope {
+		return ""
+	}
+	if matches != 1 {
+		return ""
+	}
+	switch input.Report.Code {
+	case 0:
+		return "PASS"
+	case 1:
+		return "FAIL"
+	case 2:
+		return "INSUF"
+	default:
+		return ""
+	}
+}
+
 func Render(inputs []Input) ([]byte, error) {
 	var body bytes.Buffer
 	y := 44
@@ -143,11 +162,21 @@ func Render(inputs []Input) ([]byte, error) {
 				y += 18
 			}
 		}
+		matches := 0
+		if input.Report != nil {
+			for _, candidate := range input.Evidence.Subtrees {
+				if candidate != nil && candidate.Root != nil && candidate.Root.Name == input.Report.Scope {
+					matches++
+				}
+			}
+		}
 		for _, scope := range input.Evidence.Subtrees {
 			if scope == nil {
 				continue
 			}
 			scopeNumber++
+			verdict := scopeVerdict(input, scope, matches)
+			fmt.Fprintf(&body, `<g class="lane" data-verdict="%s">`, verdict)
 			closeText := "NO CLOSE RECORD"
 			if scope.Close != nil {
 				closeText = fmt.Sprintf("complete=%t pending_async=%d", scope.Close.Complete, scope.Close.PendingAsync)
@@ -177,6 +206,17 @@ func Render(inputs []Input) ([]byte, error) {
 			color := "#DAFBE1"
 			if !scope.Closed() {
 				color = "#FFF1C2"
+			}
+			switch verdict {
+			case "FAIL":
+				color = "#FFDCE0"
+			case "INSUF":
+				color = "#FFF1C2"
+			case "PASS":
+				color = "#DAFBE1"
+			}
+			if verdict != "" {
+				closeText = verdict + " · " + closeText
 			}
 			fmt.Fprintf(&body, `<g class="%s"%s><title>%s</title><rect x="12" y="%d" width="976" height="20" rx="1" fill="%s"/><text x="18" y="%d" fill="#1F2328">%s</text><text x="985" y="%d" text-anchor="end" fill="#57606A">%s</text></g>`,
 				class, attributes, escape(detail), y, color, y+14, escape(label(name, 80)), y+14, escape(closeText))
@@ -219,6 +259,14 @@ func Render(inputs []Input) ([]byte, error) {
 					} else if position%2 != 0 {
 						fill = "#DCEFE2"
 					}
+					if verdict == "FAIL" {
+						fill = "#FCE8EA"
+						if position%2 != 0 {
+							fill = "#F9D5D9"
+						}
+					} else if verdict == "INSUF" {
+						fill = "#FEF6D8"
+					}
 					text := fmt.Sprintf("#%d %s", event.Seq, event.Name)
 					limit := int((width - 8) / 7)
 					detailText := string(detail)
@@ -241,6 +289,7 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 				y += 21 * (maxDepth + 1)
 			}
+			body.WriteString(`</g>`)
 			y += 10
 		}
 		y += 8
@@ -248,12 +297,15 @@ func Render(inputs []Input) ([]byte, error) {
 	height := y + 160
 	var result bytes.Buffer
 	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><style><![CDATA[.node{cursor:pointer}.dark .background{fill:#171b21}.dark text{fill:#e6edf3}.dark .bar{fill:#252a31}.dark .panel{fill:#252a31;stroke:#51606e}.dark .node rect:first-of-type{fill:#29434d;stroke:#171b21}.dark .scope-header rect{fill:#163829}.dark .scope-header.incomplete rect{fill:#4e3410}.match rect:first-of-type{stroke:#0969da;stroke-width:2}]]></style><rect class="background" width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect class="bar" width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="610" y="18" text-anchor="end" fill="#57606A">order within scope · widths are not durations</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect class="panel" x="630" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="685" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Reset view"><rect class="panel" x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Reset</text></g><g id="theme" tabindex="0" role="button" aria-label="Toggle theme"><rect class="panel" x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Light / Dark</text></g>`, height, height, height)
+	result.WriteString(`<style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}]]></style>`)
 	result.Write(body.Bytes())
 	fmt.Fprintf(&result, `<rect class="bar" x="0" y="%d" width="1000" height="24" fill="#F6F8FA"/><text id="status" x="12" y="%d" fill="#57606A">Hover for details · click to inspect · Esc resets · / searches</text><g id="drawer" visibility="hidden"><rect class="panel" x="10" y="%d" width="980" height="105" fill="#FFFFFF" stroke="#D0D7DE"/><text x="20" y="%d" fill="#1F2328">Selected event details</text><text id="drawer-text" x="20" y="%d" fill="#57606A"></text><g id="copy" role="button" tabindex="0"><rect class="panel" x="20" y="%d" width="110" height="22" fill="#FFFFFF" stroke="#D0D7DE"/><text x="28" y="%d" fill="#0969DA">Copy details</text></g><text id="copy-status" x="145" y="%d" fill="#57606A"></text></g>`, y, y+16, y+29, y+47, y+66, y+76, y+91, y+91)
+	fmt.Fprintf(&result, `<g id="filter" role="button" tabindex="0" aria-label="Toggle passing scopes"><rect class="panel" x="862" y="%d" width="126" height="19" fill="#FFFFFF" stroke="#D0D7DE"/><text x="873" y="%d" fill="#0969DA">Hide PASS</text></g>`, y+2, y+16)
 	result.WriteString(`<g id="card" visibility="hidden" pointer-events="none"><rect id="card-background" class="panel" x="0" y="0" width="320" height="74" rx="3" fill="#FFFFFF" stroke="#D0D7DE"/><g id="card-content"/></g></g><script><![CDATA[
 (() => {
   const root = document.documentElement;
   const events = Array.from(document.querySelectorAll('.event'));
+  const lanes = Array.from(document.querySelectorAll('.lane'));
   const drawer = document.getElementById('drawer');
   const card = document.getElementById('card');
   const status = document.getElementById('status');
@@ -261,6 +313,7 @@ func Render(inputs []Input) ([]byte, error) {
   let current = '';
   let focused = null;
   let timer = null;
+  let hidePassing = false;
   function clear() { events.forEach(event => { event.style.opacity = ''; event.classList.remove('match'); }); }
   function search() {
     const query = window.prompt('Search event details');
@@ -287,6 +340,8 @@ func Render(inputs []Input) ([]byte, error) {
       }
     });
     focused = null;
+    hidePassing = false;
+    lanes.forEach(lane => { lane.style.display = ''; });
     drawer.setAttribute('visibility', 'hidden');
     card.setAttribute('visibility', 'hidden');
     status.textContent = initial;
@@ -301,6 +356,10 @@ func Render(inputs []Input) ([]byte, error) {
   activate('search', search);
   activate('reset', reset);
   activate('theme', () => root.classList.toggle('dark'));
+  activate('filter', () => {
+    hidePassing = !hidePassing;
+    lanes.forEach(lane => { lane.style.display = hidePassing && lane.dataset.verdict === 'PASS' ? 'none' : ''; });
+  });
   activate('copy', async () => {
     try { await navigator.clipboard.writeText(current); document.getElementById('copy-status').textContent = 'Copied'; }
     catch (_) { document.getElementById('copy-status').textContent = 'Copy unavailable'; }

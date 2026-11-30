@@ -97,3 +97,18 @@ func TestEventAttributesPreserveNumericPrecision(t *testing.T) {
 		t.Fatal("large number lost precision")
 	}
 }
+
+func TestScopeVerdictRequiresUniqueMatchingScope(t *testing.T) {
+	scope := &checker.Subtree{Root: &checker.Event{Name: "run"}}
+	input := Input{Evidence: &checker.Evidence{Subtrees: []*checker.Subtree{scope}}, Report: &checker.Report{Scope: "run", Code: 1}}
+	if got := scopeVerdict(input, scope, 1); got != "FAIL" {
+		t.Fatalf("unique matching scope: got %q", got)
+	}
+	if got := scopeVerdict(input, scope, 2); got != "" {
+		t.Fatalf("ambiguous scopes: got %q", got)
+	}
+	input.Report = nil
+	if got := scopeVerdict(input, scope, 1); got != "" {
+		t.Fatalf("evidence only: got %q", got)
+	}
+}
