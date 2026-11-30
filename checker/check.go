@@ -36,19 +36,19 @@ type preparedRule struct {
 }
 
 type preparedInvariant struct {
-	id        string
-	kind      primitiveKind
-	when      string
-	whenAST   node
-	requires  []string
-	forbids   []string
-	precedes  [2]string
-	preserve  []string
-	from      string
-	to        string
-	count     string
-	boundOp   string
-	boundVal  int
+	id         string
+	kind       primitiveKind
+	when       string
+	whenAST    node
+	requires   []string
+	forbids    []string
+	precedes   [2]string
+	preserve   []string
+	from       string
+	to         string
+	count      string
+	boundOp    string
+	boundVal   int
 	onError    string
 	asyncFrom  string
 	target     string
@@ -203,7 +203,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 
 	for _, r := range c.Rules {
 		if !validID(r.ID) {
-			return nil, fmt.Errorf("invalid rule id %q", r.ID)
+			return nil, fmt.Errorf("invalid rule id %q; use a lowercase letter followed by lowercase letters, digits, or underscores", r.ID)
 		}
 		if prev, dup := seen[r.ID]; dup {
 			return nil, fmt.Errorf("duplicate id %q (also a %s)", r.ID, prev)
@@ -243,7 +243,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 
 	for _, inv := range c.Invariants {
 		if !validID(inv.ID) {
-			return nil, fmt.Errorf("invalid invariant id %q", inv.ID)
+			return nil, fmt.Errorf("invalid invariant id %q; use a lowercase letter followed by lowercase letters, digits, or underscores", inv.ID)
 		}
 		if prev, dup := seen[inv.ID]; dup {
 			return nil, fmt.Errorf("duplicate id %q (also a %s)", inv.ID, prev)

@@ -26,7 +26,9 @@
     "hit_policy": {
       "enum": [
         "first",
-        "unique"
+        "unique",
+        "",
+        null
       ],
       "default": "first"
     },

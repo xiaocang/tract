@@ -167,7 +167,7 @@ func Bytes(name string, b []byte) (Report, error) {
 	}
 
 	if domain := fields["domain"]; domain != nil && (domain.Kind != yaml.ScalarNode || domain.Tag != "!!str") {
-		report.add(name, "", Error, "domain", "contract domain must be a string")
+		report.add(name, "", Error, "domain", "contract domain must be a string; provide a string or omit domain")
 	}
 
 	kind := fields["kind"]
@@ -186,7 +186,7 @@ func Bytes(name string, b []byte) (Report, error) {
 	for index, ruleNode := range rules.Content {
 		label := fmt.Sprintf("rules[%d]", index)
 		if ruleNode.Kind != yaml.MappingNode {
-			report.add(name, label, Error, "rule-shape", "rule must be a mapping")
+			report.add(name, label, Error, "rule-shape", "rule must be a mapping; add id and description fields")
 			continue
 		}
 		rule := mappingFields(ruleNode)
@@ -195,7 +195,7 @@ func Bytes(name string, b []byte) (Report, error) {
 		if idNode := rule["id"]; idNode != nil && idNode.Tag == "!!str" && idNode.Value != "" {
 			id = idNode.Value
 		} else {
-			report.add(name, label, Error, "rule-id", "rule needs a non-empty string id")
+			report.add(name, label, Error, "rule-id", "rule needs a non-empty string id; add an id such as response_sent")
 		}
 		if id != "" {
 			if seen[id] {
@@ -225,7 +225,7 @@ func Bytes(name string, b []byte) (Report, error) {
 			description = strings.TrimSpace(descriptionNode.Value)
 		}
 		if description == "" {
-			report.add(name, id, Error, "description", "rule needs a non-empty description")
+			report.add(name, id, Error, "description", "rule needs a non-empty description; describe the required behavior")
 			continue
 		}
 		report.checkText(name, id, description)

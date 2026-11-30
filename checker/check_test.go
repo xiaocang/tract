@@ -822,6 +822,18 @@ rules:
 	}
 }
 
+func TestInvalidIDsExplainAcceptedFormat(t *testing.T) {
+	for _, body := range []string{
+		"rules:\n  - id: Bad\n    when: 'true'\n    requires: [x]\n",
+		"invariants:\n  - id: Bad\n    requires: [x]\n",
+	} {
+		_, err := ParseContract([]byte("spec: tract/0.1\nscope: s\n" + body))
+		if err == nil || !strings.Contains(err.Error(), "lowercase letter followed by lowercase letters, digits, or underscores") {
+			t.Fatalf("expected ID format guidance, got %v", err)
+		}
+	}
+}
+
 func TestDegradedDependencyThroughExists(t *testing.T) {
 	// `lost` is reported degraded and never occurs. The rule's condition
 	// depends on its absence, so its absence proves nothing: INSUF, not PASS.
