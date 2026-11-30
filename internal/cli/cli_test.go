@@ -42,7 +42,7 @@ func TestMissingClosureDiagnostic(t *testing.T) {
 	}
 	var output bytes.Buffer
 	code, err := Run([]string{"check", spec, evidence}, &output)
-	if err != nil || code != 2 || !strings.Contains(output.String(), "scope s has 1 events but no close record") || !strings.Contains(output.String(), "missing_closure: 1") {
+	if err != nil || code != 2 || !strings.Contains(output.String(), "scope s has 1 events but no close record") || !strings.Contains(output.String(), "check that the evidence producer emits a close record") || !strings.Contains(output.String(), "missing_closure: 1") {
 		t.Fatalf("Run returned code %d, error %v; output %s", code, err, output.String())
 	}
 }

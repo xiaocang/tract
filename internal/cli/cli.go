@@ -58,6 +58,9 @@ func checkCommand(args []string, output io.Writer) (int, error) {
 			}
 		}
 	}
+	if len(report.ClosureMissing) > 0 {
+		fmt.Fprintln(output, "hint: check that the evidence producer emits a close record when each scope finishes")
+	}
 	fmt.Fprintf(output, "missing_closure: %d\n", len(report.ClosureMissing))
 	return report.Code, nil
 }

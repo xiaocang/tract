@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: tract.run
+description: A run that reports PASS must exit with code 0.
+rules:
+  - id: pass_exits_zero
+    when: "verdict.status == 'PASS'"
+    requires: [exit.zero]

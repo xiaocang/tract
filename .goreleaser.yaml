@@ -1,0 +1,32 @@
+version: 2
+
+builds:
+  - main: ./cmd/tract
+    binary: tract
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - third_party/yaml/LICENSE
+      - third_party/yaml/NOTICE
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  prerelease: auto
+  mode: keep-existing

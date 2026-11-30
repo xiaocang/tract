@@ -1,0 +1,5 @@
+{"type":"meta","spec":"tract-evidence/0.1","run_id":"hello_fail","sdk":"example/0.1","ts":0}
+{"type":"event","id":"hello_run","seq":1,"name":"tract.run","kind":"scope","trace_id":"hello_trace","scope_id":"hello_run"}
+{"type":"event","id":"verdict","parent_id":"hello_run","seq":2,"name":"verdict","kind":"emit","data":{"status":"PASS"},"trace_id":"hello_trace","scope_id":"hello_run"}
+{"type":"event","id":"exit","parent_id":"hello_run","seq":3,"name":"exit.one","kind":"emit","trace_id":"hello_trace","scope_id":"hello_run"}
+{"type":"close","complete":true,"pending_async":0,"trace_id":"hello_trace","scope_id":"hello_run"}

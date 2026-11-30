@@ -157,13 +157,13 @@ func Bytes(name string, b []byte) (Report, error) {
 		switch key {
 		case "spec", "kind", "domain", "rules":
 		default:
-			report.add(name, "", Error, "unknown-field", fmt.Sprintf("unknown root field %q", key))
+			report.add(name, "", Error, "unknown-field", fmt.Sprintf("unknown root field %q; remove it or use spec, kind, domain, or rules", key))
 		}
 	}
 
 	spec := fields["spec"]
 	if spec == nil || spec.Kind != yaml.ScalarNode || spec.Tag != "!!str" || spec.Value != BehaviorSpec {
-		report.add(name, "", Error, "spec", fmt.Sprintf("contract spec must be %q", BehaviorSpec))
+		report.add(name, "", Error, "spec", fmt.Sprintf("contract spec must be %q; set spec to that value", BehaviorSpec))
 	}
 
 	if domain := fields["domain"]; domain != nil && (domain.Kind != yaml.ScalarNode || domain.Tag != "!!str") {
@@ -172,12 +172,12 @@ func Bytes(name string, b []byte) (Report, error) {
 
 	kind := fields["kind"]
 	if kind == nil || kind.Kind != yaml.ScalarNode || kind.Tag != "!!str" || kind.Value != "behavior" {
-		report.add(name, "", Error, "kind", `contract kind must be "behavior"`)
+		report.add(name, "", Error, "kind", `contract kind must be "behavior"; set kind to "behavior"`)
 		return report, nil
 	}
 	rules := fields["rules"]
 	if rules == nil || rules.Kind != yaml.SequenceNode || len(rules.Content) == 0 {
-		report.add(name, "", Error, "rules", "contract has no rules")
+		report.add(name, "", Error, "rules", "contract has no rules; add at least one rule")
 		return report, nil
 	}
 	report.Rules = len(rules.Content)
@@ -199,7 +199,7 @@ func Bytes(name string, b []byte) (Report, error) {
 		}
 		if id != "" {
 			if seen[id] {
-				report.add(name, id, Error, "duplicate-id", "rule id is not unique")
+				report.add(name, id, Error, "duplicate-id", "rule id is not unique; give each rule a distinct id")
 			}
 			seen[id] = true
 		}
@@ -246,7 +246,7 @@ func (r *Report) add(file, rule string, severity Severity, code, message string)
 func (r *Report) checkText(name, id, description string) {
 	if !normativeUpper.MatchString(description) {
 		r.add(name, id, Error, "rfc2119-keyword",
-			"no uppercase RFC 2119 keyword (MUST, SHOULD, MAY); the rule is not binding")
+			"no uppercase RFC 2119 keyword (MUST, SHOULD, MAY); use one to state the requirement")
 	}
 	reported := make(map[string]bool)
 	for _, match := range normativeLower.FindAllString(description, -1) {
