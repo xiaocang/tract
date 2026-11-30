@@ -175,6 +175,7 @@ func Render(inputs []Input) ([]byte, error) {
   function search() {
     const query = window.prompt('Search event details');
     if (query === null) return;
+    if (focused) reset();
     const term = query.toLowerCase();
     events.forEach(event => {
       const match = event.querySelector('title').textContent.toLowerCase().includes(term);
