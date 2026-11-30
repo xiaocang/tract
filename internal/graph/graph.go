@@ -630,6 +630,26 @@ func Render(inputs []Input) ([]byte, error) {
   const lanes = Array.from(document.querySelectorAll('.lane'));
   const laneHeights = new Map(lanes.map(lane => [lane, Number(lane.querySelector('[data-lane-height]').dataset.laneHeight)]));
   const drawer = document.getElementById('drawer');
+  const closeDrawer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  closeDrawer.id = 'close-drawer';
+  closeDrawer.setAttribute('role', 'button');
+  closeDrawer.setAttribute('tabindex', '0');
+  closeDrawer.setAttribute('aria-label', 'Close event details');
+  const closeRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  closeRect.setAttribute('x', '820');
+  closeRect.setAttribute('y', String(Number(drawer.querySelector('rect').getAttribute('y')) + 8));
+  closeRect.setAttribute('width', '150');
+  closeRect.setAttribute('height', '22');
+  closeRect.setAttribute('class', 'panel');
+  closeRect.setAttribute('fill', '#FFFFFF');
+  closeRect.setAttribute('stroke', '#D0D7DE');
+  const closeText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  closeText.setAttribute('x', '830');
+  closeText.setAttribute('y', String(Number(closeRect.getAttribute('y')) + 15));
+  closeText.setAttribute('fill', '#0969DA');
+  closeText.textContent = 'Close details';
+  closeDrawer.append(closeRect, closeText);
+  drawer.appendChild(closeDrawer);
   const card = document.getElementById('card');
   const status = document.getElementById('status');
   const initial = status.textContent;
@@ -701,6 +721,7 @@ func Render(inputs []Input) ([]byte, error) {
   activate('search', search);
   activate('reset', reset);
   activate('theme', () => root.classList.toggle('dark'));
+  activate('close-drawer', () => drawer.setAttribute('visibility', 'hidden'));
   document.querySelectorAll('.rule-filter').forEach(control => {
     function selectRule() {
       const key = control.dataset.input + ':' + control.dataset.rule;
