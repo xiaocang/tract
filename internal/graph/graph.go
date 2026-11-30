@@ -139,7 +139,7 @@ func Render(inputs []Input) ([]byte, error) {
 					if !resolved {
 						detailText += " (parent chain unresolved within this scope)"
 					}
-					fmt.Fprintf(&body, `<g class="event" tabindex="0"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
+					fmt.Fprintf(&body, `<g class="event node" tabindex="0"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
 						escape(detailText), x, eventY, width, fill)
 					if event.Kind == "spawn" {
 						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, eventY)
@@ -155,21 +155,49 @@ func Render(inputs []Input) ([]byte, error) {
 		}
 		y += 8
 	}
-	height := y + 15
+	height := y + 160
 	var result bytes.Buffer
-	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><rect width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="725" y="18" text-anchor="end" fill="#57606A">order within scope · widths are not durations</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Clear search"><rect x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Clear search</text></g>`, height, height, height)
+	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><style><![CDATA[.node{cursor:pointer}.dark .background{fill:#171b21}.dark text{fill:#e6edf3}.dark .bar{fill:#252a31}.dark .panel{fill:#252a31;stroke:#51606e}.dark .node rect:first-of-type{fill:#29434d;stroke:#171b21}.match rect:first-of-type{stroke:#0969da;stroke-width:2}]]></style><rect class="background" width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect class="bar" width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="610" y="18" text-anchor="end" fill="#57606A">order within scope · widths are not durations</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect class="panel" x="630" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="685" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Reset view"><rect class="panel" x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Reset</text></g><g id="theme" tabindex="0" role="button" aria-label="Toggle theme"><rect class="panel" x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Light / Dark</text></g>`, height, height, height)
 	result.Write(body.Bytes())
-	result.WriteString(`</g><script><![CDATA[
+	fmt.Fprintf(&result, `<rect class="bar" x="0" y="%d" width="1000" height="24" fill="#F6F8FA"/><text id="status" x="12" y="%d" fill="#57606A">Hover for details · click to inspect · Esc resets · / searches</text><g id="drawer" visibility="hidden"><rect class="panel" x="10" y="%d" width="980" height="105" fill="#FFFFFF" stroke="#D0D7DE"/><text x="20" y="%d" fill="#1F2328">Selected event details</text><text id="drawer-text" x="20" y="%d" fill="#57606A"></text><g id="copy" role="button" tabindex="0"><rect class="panel" x="20" y="%d" width="110" height="22" fill="#FFFFFF" stroke="#D0D7DE"/><text x="28" y="%d" fill="#0969DA">Copy details</text></g><text id="copy-status" x="145" y="%d" fill="#57606A"></text></g>`, y, y+16, y+29, y+47, y+66, y+76, y+91, y+91)
+	result.WriteString(`<g id="card" visibility="hidden" pointer-events="none"><rect class="panel" x="0" y="0" width="320" height="74" rx="3" fill="#FFFFFF" stroke="#D0D7DE"/><text id="card-heading" x="10" y="18" fill="#1F2328"></text><text id="card-meta" x="10" y="35" fill="#57606A"></text><text id="card-data" x="10" y="53" fill="#57606A"></text></g></g><script><![CDATA[
 (() => {
+  const root = document.documentElement;
   const events = Array.from(document.querySelectorAll('.event'));
-  function clear() { events.forEach(event => { event.style.opacity = ''; }); }
+  const drawer = document.getElementById('drawer');
+  const card = document.getElementById('card');
+  const status = document.getElementById('status');
+  const initial = status.textContent;
+  let current = '';
+  let focused = null;
+  let timer = null;
+  function clear() { events.forEach(event => { event.style.opacity = ''; event.classList.remove('match'); }); }
   function search() {
     const query = window.prompt('Search event details');
     if (query === null) return;
     const term = query.toLowerCase();
     events.forEach(event => {
-      event.style.opacity = event.querySelector('title').textContent.toLowerCase().includes(term) ? '1' : '0.2';
+      const match = event.querySelector('title').textContent.toLowerCase().includes(term);
+      event.style.opacity = match ? '1' : '0.2';
+      event.classList.toggle('match', !!term && match);
     });
+  }
+  function reset() {
+    clear();
+    events.forEach(event => {
+      event.style.display = '';
+      const rect = event.querySelector('rect');
+      const text = event.querySelector('text');
+      if (rect && rect.dataset.originalX !== undefined) {
+        rect.setAttribute('x', rect.dataset.originalX);
+        rect.setAttribute('width', rect.dataset.originalWidth);
+        if (text) text.setAttribute('x', text.dataset.originalX);
+      }
+    });
+    focused = null;
+    drawer.setAttribute('visibility', 'hidden');
+    card.setAttribute('visibility', 'hidden');
+    status.textContent = initial;
   }
   function activate(id, action) {
     const button = document.getElementById(id);
@@ -179,10 +207,54 @@ func Render(inputs []Input) ([]byte, error) {
     });
   }
   activate('search', search);
-  activate('reset', clear);
+  activate('reset', reset);
+  activate('theme', () => root.classList.toggle('dark'));
+  activate('copy', async () => {
+    try { await navigator.clipboard.writeText(current); document.getElementById('copy-status').textContent = 'Copied'; }
+    catch (_) { document.getElementById('copy-status').textContent = 'Copy unavailable'; }
+  });
+  events.forEach(event => {
+    const title = event.querySelector('title').textContent;
+    event.addEventListener('mouseenter', pointer => {
+      status.textContent = title.slice(0, 130);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const start = title.indexOf('{');
+        let data = {};
+        try { data = JSON.parse(title.slice(start).replace(/ \(parent chain unresolved within this scope\)$/, '')); } catch (_) {}
+        document.getElementById('card-heading').textContent = (data.name || 'scope') + '  [' + (data.kind || 'scope') + ']  #' + (data.seq || '');
+        document.getElementById('card-meta').textContent = ((data.trace_id || '') + ' · ' + (data.scope_id || '') + ' · id ' + (data.id || '')).slice(0, 43);
+        document.getElementById('card-data').textContent = (data.err ? 'ERR ' + JSON.stringify(data.err) : 'DATA ' + JSON.stringify(data.data || {})).slice(0, 43);
+        const point = root.createSVGPoint(); point.x = pointer.clientX; point.y = pointer.clientY;
+        const position = point.matrixTransform(root.getScreenCTM().inverse());
+        card.setAttribute('transform', 'translate(' + Math.max(0, Math.min(675, position.x + 12)) + ' ' + Math.max(30, position.y - 80) + ')');
+        card.setAttribute('visibility', 'visible');
+      }, 120);
+    });
+    event.addEventListener('mouseleave', () => { clearTimeout(timer); card.setAttribute('visibility', 'hidden'); status.textContent = initial; });
+    event.addEventListener('click', () => {
+      clearTimeout(timer);
+      card.setAttribute('visibility', 'hidden');
+      current = title;
+      document.getElementById('drawer-text').textContent = title.length > 120 ? title.slice(0, 117) + '…' : title;
+      document.getElementById('copy-status').textContent = '';
+      drawer.setAttribute('visibility', 'visible');
+      if (event.classList.contains('node')) {
+        if (focused) reset();
+        focused = event;
+        events.forEach(other => { if (other.classList.contains('node') && other !== event) other.style.display = 'none'; });
+        const rect = event.querySelector('rect'); const text = event.querySelector('text');
+        rect.dataset.originalX = rect.getAttribute('x'); rect.dataset.originalWidth = rect.getAttribute('width');
+        rect.setAttribute('x', '12'); rect.setAttribute('width', '976');
+        if (text) { text.dataset.originalX = text.getAttribute('x'); text.setAttribute('x', '18'); }
+        drawer.setAttribute('visibility', 'visible');
+      }
+    });
+  });
   document.addEventListener('keydown', event => {
     if (event.key === '/') { event.preventDefault(); search(); }
-    if (event.key === 'Escape') clear();
+    if (event.key === 'Escape') reset();
+    if (event.key.toLowerCase() === 'c' && current) document.getElementById('copy').dispatchEvent(new MouseEvent('click'));
   });
 })();
 ]]></script></svg>`)
