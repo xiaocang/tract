@@ -57,11 +57,15 @@ Generate an SVG from one or more evidence files:
 ./tract check examples/hello/hello.tract.yaml examples/hello/fail.jsonl --svg report.svg
 ```
 
-Open the SVG in a browser and hover over a frame to inspect its event. Files
-remain separate, events are ordered only within their scope, and frame widths do
-not represent time. A check report includes the overall rule verdicts; closure
+Open the SVG directly in a browser and hover over a frame to inspect its event.
+Use Search or `/` to find text in event details; Clear search or `Esc` restores
+the view. Search requires JavaScript, which some embedded SVG viewers disable.
+Files remain separate, events are ordered only within their scope, and frame
+widths do not represent time. Parent chains within a scope determine event
+depth; missing or cyclic parent links are shown as unresolved in the tooltip.
+A check report includes the overall rule verdicts; closure
 colors show whether evidence is complete, not whether a scope passed. The
-illustration above is a design preview: zoom, filtering, folding and detailed
+illustration above is a design preview: zoom, verdict filtering, folding and detailed
 rule-to-event links are not yet available in generated graphs.
 
 ```text

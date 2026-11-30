@@ -30,6 +30,22 @@ func label(value string, limit int) string {
 	return value
 }
 
+func eventDepth(event *checker.Event, byID map[string]*checker.Event, rootID string) (int, bool) {
+	seen := map[string]bool{event.ID: true}
+	depth := 0
+	parentID := event.ParentID
+	for parentID != "" && parentID != rootID {
+		parent := byID[parentID]
+		if parent == nil || seen[parentID] {
+			return 0, false
+		}
+		seen[parentID] = true
+		depth++
+		parentID = parent.ParentID
+	}
+	return depth, true
+}
+
 func Render(inputs []Input) ([]byte, error) {
 	var body bytes.Buffer
 	y := 44
@@ -74,10 +90,31 @@ func Render(inputs []Input) ([]byte, error) {
 			y += 21
 			events := append([]*checker.Event(nil), scope.Events...)
 			sort.SliceStable(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
+			byID := make(map[string]*checker.Event, len(events))
+			for _, event := range events {
+				byID[event.ID] = event
+			}
+			rootID := ""
+			if scope.Root != nil {
+				rootID = scope.Root.ID
+			}
+			visible := events[:0]
+			for _, event := range events {
+				if event.ID != rootID {
+					visible = append(visible, event)
+				}
+			}
+			events = visible
 			if len(events) > 0 {
 				width := 976.0 / float64(len(events))
+				maxDepth := 0
 				for position, event := range events {
 					x := 12 + float64(position)*width
+					depth, resolved := eventDepth(event, byID, rootID)
+					if depth > maxDepth {
+						maxDepth = depth
+					}
+					eventY := y + 21*depth
 					detail, err := json.Marshal(event)
 					if err != nil {
 						return nil, err
@@ -90,17 +127,21 @@ func Render(inputs []Input) ([]byte, error) {
 					}
 					text := fmt.Sprintf("#%d %s", event.Seq, event.Name)
 					limit := int((width - 8) / 7)
-					fmt.Fprintf(&body, `<g tabindex="0"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
-						escape(string(detail)), x, y, width, fill)
+					detailText := string(detail)
+					if !resolved {
+						detailText += " (parent chain unresolved within this scope)"
+					}
+					fmt.Fprintf(&body, `<g class="event" tabindex="0"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
+						escape(detailText), x, eventY, width, fill)
 					if event.Kind == "spawn" {
-						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, y)
+						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, eventY)
 					}
 					if limit > 1 {
-						fmt.Fprintf(&body, `<text x="%.2f" y="%d" fill="#1F2328">%s</text>`, x+4, y+14, escape(label(text, limit)))
+						fmt.Fprintf(&body, `<text x="%.2f" y="%d" fill="#1F2328">%s</text>`, x+4, eventY+14, escape(label(text, limit)))
 					}
 					body.WriteString(`</g>`)
 				}
-				y += 21
+				y += 21 * (maxDepth + 1)
 			}
 			y += 10
 		}
@@ -108,8 +149,34 @@ func Render(inputs []Input) ([]byte, error) {
 	}
 	height := y + 15
 	var result bytes.Buffer
-	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><rect width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="988" y="18" text-anchor="end" fill="#57606A">event order within each scope · widths are not durations</text>`, height, height, height)
+	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><rect width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="725" y="18" text-anchor="end" fill="#57606A">order within scope · widths are not durations</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Clear search"><rect x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Clear search</text></g>`, height, height, height)
 	result.Write(body.Bytes())
-	result.WriteString(`</g></svg>`)
+	result.WriteString(`</g><script><![CDATA[
+(() => {
+  const events = Array.from(document.querySelectorAll('.event'));
+  function clear() { events.forEach(event => { event.style.opacity = ''; }); }
+  function search() {
+    const query = window.prompt('Search event details');
+    if (query === null) return;
+    const term = query.toLowerCase();
+    events.forEach(event => {
+      event.style.opacity = event.querySelector('title').textContent.toLowerCase().includes(term) ? '1' : '0.2';
+    });
+  }
+  function activate(id, action) {
+    const button = document.getElementById(id);
+    button.addEventListener('click', action);
+    button.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); action(); }
+    });
+  }
+  activate('search', search);
+  activate('reset', clear);
+  document.addEventListener('keydown', event => {
+    if (event.key === '/') { event.preventDefault(); search(); }
+    if (event.key === 'Escape') clear();
+  });
+})();
+]]></script></svg>`)
 	return result.Bytes(), nil
 }
