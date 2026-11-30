@@ -381,10 +381,13 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 			}
 			events = visible
-			if len(events) > 0 {
+			if len(events) > 0 || (scope.Root != nil && input.Contract != nil) {
 				slots := len(events)
 				if !scope.Closed() {
 					slots++
+				}
+				if slots == 0 {
+					slots = 1
 				}
 				width := 976.0 / float64(slots)
 				maxDepth := 0
@@ -396,6 +399,9 @@ func Render(inputs []Input) ([]byte, error) {
 					y int
 				}
 				points := make(map[string]point, len(events))
+				if scope.Root != nil {
+					points[rootID] = point{x: 18, y: y - 21}
+				}
 				for position, event := range events {
 					span := spans[event.ID]
 					x := 12 + float64(span.first)*width

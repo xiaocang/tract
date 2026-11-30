@@ -301,3 +301,22 @@ func TestPrecedesLinkRequiresUniqueObservedEvents(t *testing.T) {
 		t.Fatal("drew a link for ambiguous events")
 	}
 }
+
+func TestPrecedesLinkCanUseScopeRoot(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", Seq: 1}
+	event := &checker.Event{ID: "done", Name: "done", Kind: "emit", ParentID: "root", Seq: 2}
+	scope := &checker.Subtree{ScopeID: "root", Root: root, Events: []*checker.Event{root, event}, Close: &checker.Close{Complete: true}}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}
+	contract := &checker.Contract{Spec: checker.ContractSpec, Scope: "run", Invariants: []checker.Invariant{{ID: "ordered", Precedes: []string{"run", "done"}}}}
+	report, err := checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err := Render([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(svg), `class="rule-link" data-input="0" data-rule="ordered"`) || !strings.Contains(string(svg), `seq 1 &lt; 2`) {
+		t.Fatal("missing relationship from scope root")
+	}
+}
