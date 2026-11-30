@@ -43,7 +43,7 @@ and check recorded verdicts and exit codes.
 ## Use as a CI check
 
 This repository ships a composite action at its root, so a workflow can use it
-by tag. The tag must exist; `@v1` below means the first release tag you push.
+by tag (the moving major tag `@v1` or an exact release such as `@v1.0.0`).
 
 ```yaml
 - uses: xiaocang/tract@v1

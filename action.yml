@@ -1,5 +1,9 @@
-name: Tract
+name: Tract Check
+author: xiaocang
 description: Check recorded program behavior against a tract contract.
+branding:
+  icon: check-circle
+  color: green
 inputs:
   contract:
     description: Path to the tract contract YAML, relative to the caller workspace.
