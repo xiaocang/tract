@@ -78,15 +78,23 @@ func Render(inputs []Input) ([]byte, error) {
 				closeText = fmt.Sprintf("complete=%t pending_async=%d", scope.Close.Complete, scope.Close.PendingAsync)
 			}
 			name := scope.ScopeID
+			detail := "trace " + scope.TraceID + " · scope " + scope.ScopeID + " · " + closeText
+			class := ""
 			if scope.Root != nil {
 				name = scope.Root.Name + " · " + scope.ScopeID
+				rootJSON, err := json.Marshal(scope.Root)
+				if err != nil {
+					return nil, err
+				}
+				detail += " · " + string(rootJSON)
+				class = ` class="event" tabindex="0"`
 			}
 			color := "#DAFBE1"
 			if !scope.Closed() {
 				color = "#FFF1C2"
 			}
-			fmt.Fprintf(&body, `<g><title>%s</title><rect x="12" y="%d" width="976" height="20" rx="1" fill="%s"/><text x="18" y="%d" fill="#1F2328">%s</text><text x="985" y="%d" text-anchor="end" fill="#57606A">%s</text></g>`,
-				escape("trace "+scope.TraceID+" · scope "+scope.ScopeID+" · "+closeText), y, color, y+14, escape(label(name, 80)), y+14, escape(closeText))
+			fmt.Fprintf(&body, `<g%s><title>%s</title><rect x="12" y="%d" width="976" height="20" rx="1" fill="%s"/><text x="18" y="%d" fill="#1F2328">%s</text><text x="985" y="%d" text-anchor="end" fill="#57606A">%s</text></g>`,
+				class, escape(detail), y, color, y+14, escape(label(name, 80)), y+14, escape(closeText))
 			y += 21
 			events := append([]*checker.Event(nil), scope.Events...)
 			sort.SliceStable(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })

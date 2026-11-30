@@ -53,3 +53,15 @@ func TestEventDepthUsesOnlyKnownParentChains(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeHeaderPreservesRootEvidence(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", ParentID: "external", Data: map[string]any{"secret_key": "searchable"}}
+	evidence := &checker.Evidence{Meta: &checker.Meta{RunID: "run"}, Subtrees: []*checker.Subtree{{ScopeID: "root", Root: root, Events: []*checker.Event{root}}}}
+	data, err := Render([]Input{{Evidence: evidence}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `class="event"`) || !strings.Contains(string(data), "secret_key") || !strings.Contains(string(data), "external") {
+		t.Fatal("root event details are not searchable in the scope header")
+	}
+}
