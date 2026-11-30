@@ -75,6 +75,29 @@ func TestEventDepthCachesLongCycle(t *testing.T) {
 	}
 }
 
+func TestEventSpansContainDescendants(t *testing.T) {
+	events := []*checker.Event{
+		{ID: "first", ParentID: "root"},
+		{ID: "spawn", ParentID: "root"},
+		{ID: "child", ParentID: "spawn"},
+		{ID: "last", ParentID: "root"},
+	}
+	byID := make(map[string]*checker.Event)
+	for _, event := range events {
+		byID[event.ID] = event
+	}
+	spans := eventSpans(events, byID, "root")
+	if got := spans["spawn"]; got.first != 1 || got.last != 2 {
+		t.Fatalf("spawn span = %+v", got)
+	}
+	if got := spans["child"]; got.first != 1 || got.last != 2 {
+		t.Fatalf("child span = %+v", got)
+	}
+	if got := spans["last"]; got.first != 3 || got.last != 3 {
+		t.Fatalf("last span = %+v", got)
+	}
+}
+
 func TestScopeHeaderPreservesRootEvidence(t *testing.T) {
 	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", ParentID: "external", Data: map[string]any{"secret_key": "searchable"}}
 	evidence := &checker.Evidence{Meta: &checker.Meta{RunID: "run"}, Subtrees: []*checker.Subtree{{ScopeID: "root", Root: root, Events: []*checker.Event{root}}}}
@@ -110,5 +133,36 @@ func TestScopeVerdictRequiresUniqueMatchingScope(t *testing.T) {
 	input.Report = nil
 	if got := scopeVerdict(input, scope, 1); got != "" {
 		t.Fatalf("evidence only: got %q", got)
+	}
+}
+
+func TestContractEvaluatesEachScopeSeparately(t *testing.T) {
+	contract := &checker.Contract{Spec: checker.ContractSpec, Scope: "run", Invariants: []checker.Invariant{{ID: "completion", Requires: []string{"done"}}}}
+	makeScope := func(id string, complete, closed bool) *checker.Subtree {
+		root := &checker.Event{ID: id, Name: "run", Kind: "scope"}
+		scope := &checker.Subtree{ScopeID: id, Root: root, Events: []*checker.Event{root}}
+		if complete {
+			scope.Events = append(scope.Events, &checker.Event{ID: id + "_done", Name: "done", ParentID: id})
+		}
+		if closed {
+			scope.Close = &checker.Close{Complete: true}
+		}
+		return scope
+	}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{
+		makeScope("pass", true, true), makeScope("fail", false, true), makeScope("unknown", false, false),
+	}}
+	report, err := checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err := Render([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verdict := range []string{"PASS", "FAIL", "INSUF"} {
+		if !strings.Contains(string(svg), `data-verdict="`+verdict+`"`) {
+			t.Errorf("missing scope-only %s", verdict)
+		}
 	}
 }

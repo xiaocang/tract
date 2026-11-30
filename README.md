@@ -63,10 +63,11 @@ the view. Search requires JavaScript, which some embedded SVG viewers disable.
 Files remain separate, events are ordered only within their scope, and frame
 widths do not represent time. Parent chains within a scope determine event
 depth; missing or cyclic parent links are shown as unresolved in the tooltip.
-A check report includes the overall rule verdicts. A verdict is shown on a scope
-only when that scope is the sole match for the contract; otherwise it remains
-unattributed. Without an attributable verdict, colors show closure rather than
-whether a scope passed. Hide PASS hides only scopes with an attributable PASS.
+A check report includes the overall rule verdicts. Each matching scope also
+shows a separately calculated scope-only verdict: the checker runs on that
+scope alone, so this diagnostic can differ from the overall result across all
+scopes. Without a contract, colors show closure rather than whether a scope
+passed. Hide PASS hides only scopes with a scope-only PASS.
 The illustration above is a design preview: folding and detailed
 rule-to-event links are not yet available in generated graphs.
 

@@ -14,6 +14,7 @@ type Input struct {
 	Path     string
 	Evidence *checker.Evidence
 	Report   *checker.Report
+	Contract *checker.Contract
 }
 
 func escape(value string) string {
@@ -23,6 +24,9 @@ func escape(value string) string {
 }
 
 func label(value string, limit int) string {
+	if limit < 1 {
+		return ""
+	}
 	runes := []rune(value)
 	if len(runes) > limit {
 		return string(runes[:limit-1]) + "…"
@@ -33,6 +37,59 @@ func label(value string, limit int) string {
 type depthResult struct {
 	depth int
 	valid bool
+}
+
+type eventSpan struct {
+	first int
+	last  int
+}
+
+func eventSpans(events []*checker.Event, byID map[string]*checker.Event, rootID string) map[string]eventSpan {
+	spans := make(map[string]eventSpan, len(events))
+	cache := make(map[string]depthResult, len(events))
+	ordered := append([]*checker.Event(nil), events...)
+	for position, event := range events {
+		spans[event.ID] = eventSpan{first: position, last: position}
+		eventDepth(event, byID, rootID, cache)
+	}
+	sort.SliceStable(ordered, func(left, right int) bool {
+		return cache[ordered[left].ID].depth > cache[ordered[right].ID].depth
+	})
+	for _, event := range ordered {
+		if !cache[event.ID].valid || event.ParentID == rootID {
+			continue
+		}
+		parent, ok := spans[event.ParentID]
+		if !ok {
+			continue
+		}
+		child := spans[event.ID]
+		if child.first < parent.first {
+			parent.first = child.first
+		}
+		if child.last > parent.last {
+			parent.last = child.last
+		}
+		spans[event.ParentID] = parent
+	}
+	sort.SliceStable(ordered, func(left, right int) bool {
+		return cache[ordered[left].ID].depth < cache[ordered[right].ID].depth
+	})
+	firstChild := make(map[string]bool)
+	for _, event := range ordered {
+		if !cache[event.ID].valid || event.ParentID == rootID || firstChild[event.ParentID] {
+			continue
+		}
+		parent, ok := spans[event.ParentID]
+		if !ok {
+			continue
+		}
+		child := spans[event.ID]
+		child.first = parent.first
+		spans[event.ID] = child
+		firstChild[event.ParentID] = true
+	}
+	return spans
 }
 
 func eventAttributes(event *checker.Event) (string, error) {
@@ -170,12 +227,34 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 			}
 		}
-		for _, scope := range input.Evidence.Subtrees {
+		scopes := append([]*checker.Subtree(nil), input.Evidence.Subtrees...)
+		scopeVerdicts := make(map[*checker.Subtree]string, len(scopes))
+		for _, scope := range scopes {
+			if scope == nil {
+				continue
+			}
+			verdict := scopeVerdict(input, scope, matches)
+			if input.Contract != nil && scope.Root != nil && scope.Root.Name == input.Contract.Scope {
+				scopeReport, err := checker.Check(input.Contract, &checker.Evidence{
+					Meta: input.Evidence.Meta, Subtrees: []*checker.Subtree{scope},
+				})
+				if err != nil {
+					return nil, fmt.Errorf("scope %s: %w", scope.ScopeID, err)
+				}
+				verdict = scopeVerdict(Input{Report: scopeReport}, scope, 1)
+			}
+			scopeVerdicts[scope] = verdict
+		}
+		rank := map[string]int{"FAIL": 0, "INSUF": 1, "PASS": 2, "": 3}
+		sort.SliceStable(scopes, func(left, right int) bool {
+			return rank[scopeVerdicts[scopes[left]]] < rank[scopeVerdicts[scopes[right]]]
+		})
+		for _, scope := range scopes {
 			if scope == nil {
 				continue
 			}
 			scopeNumber++
-			verdict := scopeVerdict(input, scope, matches)
+			verdict := scopeVerdicts[scope]
 			fmt.Fprintf(&body, `<g class="lane" data-verdict="%s">`, verdict)
 			closeText := "NO CLOSE RECORD"
 			if scope.Close != nil {
@@ -216,7 +295,7 @@ func Render(inputs []Input) ([]byte, error) {
 				color = "#DAFBE1"
 			}
 			if verdict != "" {
-				closeText = verdict + " · " + closeText
+				closeText = verdict + " (scope-only) · " + closeText
 			}
 			fmt.Fprintf(&body, `<g class="%s"%s><title>%s</title><rect x="12" y="%d" width="976" height="20" rx="1" fill="%s"/><text x="18" y="%d" fill="#1F2328">%s</text><text x="985" y="%d" text-anchor="end" fill="#57606A">%s</text></g>`,
 				class, attributes, escape(detail), y, color, y+14, escape(label(name, 80)), y+14, escape(closeText))
@@ -239,11 +318,18 @@ func Render(inputs []Input) ([]byte, error) {
 			}
 			events = visible
 			if len(events) > 0 {
-				width := 976.0 / float64(len(events))
+				slots := len(events)
+				if !scope.Closed() {
+					slots++
+				}
+				width := 976.0 / float64(slots)
 				maxDepth := 0
 				depthCache := make(map[string]depthResult, len(events))
+				spans := eventSpans(events, byID, rootID)
 				for position, event := range events {
-					x := 12 + float64(position)*width
+					span := spans[event.ID]
+					x := 12 + float64(span.first)*width
+					frameWidth := float64(span.last-span.first+1) * width
 					depth, resolved := eventDepth(event, byID, rootID, depthCache)
 					if depth > maxDepth {
 						maxDepth = depth
@@ -268,7 +354,21 @@ func Render(inputs []Input) ([]byte, error) {
 						fill = "#FEF6D8"
 					}
 					text := fmt.Sprintf("#%d %s", event.Seq, event.Name)
-					limit := int((width - 8) / 7)
+					if len(event.Data) > 0 {
+						data, err := json.Marshal(event.Data)
+						if err != nil {
+							return nil, err
+						}
+						text += " " + string(data)
+					}
+					if len(event.Err) > 0 {
+						detail, err := json.Marshal(event.Err)
+						if err != nil {
+							return nil, err
+						}
+						text += " ERR " + string(detail)
+					}
+					limit := int((frameWidth - 8) / 7)
 					detailText := string(detail)
 					if !resolved {
 						detailText += " (parent chain unresolved within this scope)"
@@ -278,14 +378,19 @@ func Render(inputs []Input) ([]byte, error) {
 						return nil, err
 					}
 					fmt.Fprintf(&body, `<g class="event node" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"%s><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
-						scopeNumber, escape(event.ID), escape(event.ParentID), extra, escape(detailText), x, eventY, width, fill)
-					if event.Kind == "spawn" {
+						scopeNumber, escape(event.ID), escape(event.ParentID), extra, escape(detailText), x, eventY, frameWidth, fill)
+					if parent := byID[event.ParentID]; parent != nil && parent.Kind == "spawn" {
 						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, eventY)
 					}
 					if limit > 1 {
 						fmt.Fprintf(&body, `<text x="%.2f" y="%d" fill="#1F2328">%s</text>`, x+4, eventY+14, escape(label(text, limit)))
 					}
 					body.WriteString(`</g>`)
+				}
+				if !scope.Closed() {
+					x := 12 + float64(len(events))*width
+					fmt.Fprintf(&body, `<g class="ghost"><rect x="%.2f" y="%d" width="%.2f" height="20" fill="#FEF6D8" stroke="#BF8700" stroke-dasharray="4 2"/><text x="%.2f" y="%d" fill="#6A4B00">%s</text></g>`,
+						x, y, width, x+4, y+14, escape(label("incomplete closure", int((width-8)/7))))
 				}
 				y += 21 * (maxDepth + 1)
 			}
