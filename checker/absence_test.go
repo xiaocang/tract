@@ -8,7 +8,7 @@ import (
 
 func TestMissingRequiredEventNeedsReliableClosure(t *testing.T) {
 	contracts := map[string]string{
-		"rule":      "rules:\n  - id: check\n    requires: [done]\n",
+		"rule":      "rules:\n  - id: check\n    when: 'true'\n    requires: [done]\n",
 		"invariant": "invariants:\n  - id: check\n    requires: [done]\n",
 		"on_error":  "invariants:\n  - id: check\n    on_error: request\n    requires: [done]\n",
 	}
@@ -31,7 +31,7 @@ func TestMissingRequiredEventNeedsReliableClosure(t *testing.T) {
 					if kind == "on_error" {
 						events += `{"type":"event","id":"e","trace_id":"t","scope_id":"s","seq":2,"name":"request","kind":"emit","err":{"code":1}}` + "\n"
 					}
-					report, err := Check(mustParse(t, "tract: '0.1'\nscope: work\n"+body), mustEvidence(t, header+events+closeRecord))
+					report, err := Check(mustParse(t, "spec: tract/0.1\nscope: work\n"+body), mustEvidence(t, header+events+closeRecord))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -62,7 +62,7 @@ func TestDegradedCountPreservesObservedViolations(t *testing.T) {
 		{"equality exceeded", "== 0", 1, Fail},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			contract := mustParse(t, "tract: '0.1'\nscope: work\ninvariants:\n  - id: check\n    count: done\n    bound: '"+test.bound+"'\n")
+			contract := mustParse(t, "spec: tract/0.1\nscope: work\ninvariants:\n  - id: check\n    count: done\n    bound: '"+test.bound+"'\n")
 			evidence := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0,"degraded":["done"]}` + "\n"
 			evidence += `{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}` + "\n"
 			if test.events > 0 {
@@ -81,7 +81,7 @@ func TestDegradedCountPreservesObservedViolations(t *testing.T) {
 }
 
 func TestObservedViolationOutweighsDegradedAbsence(t *testing.T) {
-	contract := mustParse(t, "tract: '0.1'\nscope: work\nrules:\n  - id: check\n    requires: [done]\n    forbids: [bad]\n")
+	contract := mustParse(t, "spec: tract/0.1\nscope: work\nrules:\n  - id: check\n    when: 'true'\n    requires: [done]\n    forbids: [bad]\n")
 	evidence := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0,"degraded":["done"]}
 {"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
 {"type":"event","id":"e","trace_id":"t","scope_id":"s","seq":2,"name":"bad","kind":"emit"}

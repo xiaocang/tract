@@ -34,7 +34,7 @@ func TestMissingClosureDiagnostic(t *testing.T) {
 	dir := t.TempDir()
 	spec := filepath.Join(dir, "contract.yaml")
 	evidence := filepath.Join(dir, "evidence.jsonl")
-	if err := os.WriteFile(spec, []byte("tract: 0.1\nscope: work\ninvariants:\n  - id: no_bad\n    forbids: [bad]\n"), 0600); err != nil {
+	if err := os.WriteFile(spec, []byte("spec: tract/0.1\nscope: work\ninvariants:\n  - id: no_bad\n    forbids: [bad]\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(evidence, []byte("{\"type\":\"meta\",\"spec\":\"tract-evidence/0.1\",\"run_id\":\"r\",\"sdk\":\"test\",\"ts\":0}\n{\"type\":\"event\",\"id\":\"s\",\"trace_id\":\"t\",\"scope_id\":\"s\",\"seq\":1,\"name\":\"work\",\"kind\":\"scope\"}\n"), 0600); err != nil {
@@ -70,7 +70,7 @@ func TestLintCommand(t *testing.T) {
 func TestLintCommandFailsOnErrors(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "contract.yaml")
-	if err := os.WriteFile(path, []byte("kind: behavior\nrules:\n  - id: vague\n    description: \"When a request arrives, handle it properly.\"\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("spec: tract-behavior/0.1\nkind: behavior\nrules:\n  - id: vague\n    description: \"When a request arrives, handle it properly.\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
@@ -89,5 +89,55 @@ func TestUsageErrors(t *testing.T) {
 		if code, err := Run(args, &output); code != 3 || err == nil {
 			t.Fatalf("Run(%v) returned code %d, error %v; want code 3 and an error", args, code, err)
 		}
+	}
+}
+
+func TestLintExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	warnPath := filepath.Join(dir, "warn.behavior.yaml")
+	if err := os.WriteFile(warnPath, []byte("spec: tract-behavior/0.1\nkind: behavior\nrules:\n  - id: leaky\n    description: \"When a request arrives, the service MUST write to Redis.\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code, err := Run([]string{"lint", warnPath}, &out); err != nil || code != 0 {
+		t.Fatalf("non-strict warning: code=%d err=%v out=%s", code, err, out.String())
+	}
+	out.Reset()
+	if code, err := Run([]string{"lint", "--strict", warnPath}, &out); err != nil || code != 1 {
+		t.Fatalf("strict warning: code=%d err=%v out=%s", code, err, out.String())
+	}
+	dupPath := filepath.Join(dir, "dup.behavior.yaml")
+	if err := os.WriteFile(dupPath, []byte("spec: tract-behavior/0.1\nspec: tract-behavior/0.1\nkind: behavior\nrules:\n  - id: r\n    description: \"When x happens, it MUST respond.\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code, err := Run([]string{"lint", dupPath}, &out); err == nil || code != 3 {
+		t.Fatalf("duplicate key: code=%d err=%v out=%s", code, err, out.String())
+	}
+}
+
+func TestCheckRejectsMalformedContractsWithExit3(t *testing.T) {
+	dir := t.TempDir()
+	validEvidence := filepath.Join("..", "..", "examples", "self-check-all.jsonl")
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{"legacy header", "tract: '0.1'\nscope: tract.run\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"unknown invariant key", "spec: tract/0.1\nscope: tract.run\ninvariants:\n  - id: a\n    requires: [x]\n    bogus: 1\n"},
+		{"extra document", "spec: tract/0.1\nscope: tract.run\ninvariants:\n  - id: a\n    requires: [x]\n---\nscope: other\n"},
+		{"bad bound", "spec: tract/0.1\nscope: tract.run\ninvariants:\n  - id: a\n    count: x\n    bound: '<= -1'\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_")+".yaml")
+			if err := os.WriteFile(p, []byte(tc.yaml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			code, err := Run([]string{"check", p, validEvidence}, &out)
+			if err == nil || code != 3 {
+				t.Fatalf("code=%d err=%v out=%s, want exit 3 and error", code, err, out.String())
+			}
+		})
 	}
 }

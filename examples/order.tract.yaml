@@ -1,0 +1,18 @@
+spec: tract/0.1
+scope: order.process
+description: Executable contract for examples/order.behavior.yaml.
+rules:
+  - id: reject_unknown_item
+    when: 'any(order.line, !it.data.catalog_found)'
+    requires: [order.rejected]
+    forbids: [payment.attempt]
+invariants:
+  - id: keep_total_consistent
+    when: 'exists(discount.applied)'
+    assert: 'field(order.recorded, total) == sum(order.line, amount) - field(discount.applied, amount)'
+  - id: retry_transient_charge_once
+    when: 'any(payment.attempt, it.data.status == 503)'
+    assert: '!any(payment.attempt, it.data.status == 503 && followed_by(payment.attempt, 2))'
+  - id: hide_provider_errors
+    when: 'any(payment.attempt, it.err != null)'
+    assert: "!any(payment.attempt, it.err != null && it.err.message != '' && contains(field(order.response, body), it.err.message))"

@@ -207,6 +207,9 @@ func parseEvidence(r io.Reader) (*Evidence, error) {
 			if err := decodeUseNumber(line, &c); err != nil {
 				return nil, fmt.Errorf("line %d: %w", lineNo, err)
 			}
+			if c.PendingAsync < 0 {
+				return nil, fmt.Errorf("line %d: close.pending_async must be a non-negative integer", lineNo)
+			}
 			sub, ok := byScope[c.ScopeID]
 			if !ok {
 				sub = &Subtree{ScopeID: c.ScopeID, TraceID: c.TraceID}

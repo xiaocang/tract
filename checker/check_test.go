@@ -7,7 +7,7 @@ import (
 
 // The contract from the tract/0.1 spec, used as the executable baseline.
 const specContract = `
-tract: "0.1"
+spec: tract/0.1
 scope: job.process
 description: "Example job processing with branching, value preservation, and retry"
 hit_policy: first
@@ -286,16 +286,16 @@ func TestOnError_NeverTriggeredAnywhereIsInsuf(t *testing.T) {
 	}
 }
 
-func TestAsyncFrom_OrphanIsInsuf(t *testing.T) {
+func TestAsyncFrom_OrphanFailsOnClosedScope(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: chunk.split
 invariants:
   - id: lineage
     async_from: chunk.spawn
     target: chunk.done
 `)
-	// chunk.done appeared but its parent_id points nowhere.
+	// chunk.done appeared on a closed, healthy scope but its parent_id points nowhere.
 	orphan := `
 {"type":"event","id":"s_1","trace_id":"t_3","scope_id":"s_1","seq":1,"name":"chunk.split","kind":"scope"}
 {"type":"event","id":"s_2","trace_id":"t_3","scope_id":"s_1","parent_id":"s_1","seq":2,"name":"chunk.spawn","kind":"spawn"}
@@ -305,14 +305,14 @@ invariants:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := statuses(rep)["lineage"]; got != Insuf {
-		t.Fatalf("lineage = %s, want INSUF (spec lists an orphan child as an INSUF condition)", got)
+	if got := statuses(rep)["lineage"]; got != Fail || rep.Code != 1 {
+		t.Fatalf("lineage = %s (code %d), want FAIL (code 1): %s", got, rep.Code, reasonOf(rep, "lineage"))
 	}
 }
 
 func TestAsyncFrom_PendingAsyncIsInsuf(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: chunk.split
 invariants:
   - id: lineage
@@ -335,7 +335,7 @@ invariants:
 
 func TestHitPolicyUnique_TwoMatchesFails(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: pick
 hit_policy: unique
 rules:
@@ -362,7 +362,7 @@ rules:
 
 func TestWhenMissingDataIsInsuf(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: pick
 rules:
   - id: a
@@ -410,7 +410,7 @@ func TestSecondMetaRejected(t *testing.T) {
 }
 
 func TestEmptyContractRejected(t *testing.T) {
-	_, err := ParseContract([]byte("tract: \"0.1\"\nscope: nothing\n"))
+	_, err := ParseContract([]byte("spec: tract/0.1\nscope: nothing\n"))
 	if err == nil || !strings.Contains(err.Error(), "neither rules nor invariants") {
 		t.Fatalf("want an empty-contract error, got %v", err)
 	}
@@ -418,7 +418,7 @@ func TestEmptyContractRejected(t *testing.T) {
 
 func TestTwoPrimitivesRejected(t *testing.T) {
 	_, err := ParseContract([]byte(`
-tract: "0.1"
+spec: tract/0.1
 scope: x
 invariants:
   - id: bad
@@ -630,7 +630,7 @@ func TestPreserveLargeIntegersAreExact(t *testing.T) {
 
 func TestWhenComparesLargeIntegersExactly(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: pick
 rules:
   - id: a
@@ -710,7 +710,7 @@ func TestDanglingScopeIDRejected(t *testing.T) {
 
 func TestHitPolicyFirstShortCircuits(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: pick
 hit_policy: first
 rules:
@@ -790,7 +790,7 @@ func TestListItemsMustBeLiterals(t *testing.T) {
 	// reporting bad input.
 	for _, when := range []string{"true in [exists(x)]", "1 in [count(x)]", "true in [x.y]"} {
 		_, err := ParseContract([]byte(`
-tract: "0.1"
+spec: tract/0.1
 scope: s
 rules:
   - id: r
@@ -810,7 +810,7 @@ func TestInvalidWhenFailsAtContractLoad(t *testing.T) {
 	// Invalid input must be exit 3 (contract error), not INSUF: a contract that
 	// cannot be parsed is wrong, not under-evidenced.
 	_, err := ParseContract([]byte(`
-tract: "0.1"
+spec: tract/0.1
 scope: s
 rules:
   - id: r
@@ -826,7 +826,7 @@ func TestDegradedDependencyThroughExists(t *testing.T) {
 	// `lost` is reported degraded and never occurs. The rule's condition
 	// depends on its absence, so its absence proves nothing: INSUF, not PASS.
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: s
 rules:
   - id: no_lost
@@ -851,7 +851,7 @@ rules:
 
 func TestDegradedDependencyThroughCount(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: s
 rules:
   - id: no_retries
@@ -876,7 +876,7 @@ func TestOnErrorUnknownFilterIsInsuf(t *testing.T) {
 	// status at all. That second error might also have required a retry, so the
 	// invariant cannot be declared to hold.
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: s
 invariants:
   - id: retry_on_429
@@ -905,7 +905,7 @@ invariants:
 func TestOnErrorObservedViolationStillFails(t *testing.T) {
 	// An observed violation keeps FAIL precedence over an unreadable sibling.
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: s
 invariants:
   - id: retry_on_429
@@ -927,11 +927,172 @@ invariants:
 	}
 }
 
+func TestOnErrorUncertaintyAcrossScopes(t *testing.T) {
+	c := mustParse(t, `
+spec: tract/0.1
+scope: s
+invariants:
+  - id: retry_on_429
+    on_error: worker.execute
+    when: "err.status == 429"
+    requires: [worker.retry]
+`)
+	scopeAUnreadable := `
+{"type":"event","id":"scope_a","trace_id":"t_a","scope_id":"scope_a","seq":1,"name":"s","kind":"scope"}
+{"type":"event","id":"a_2","trace_id":"t_a","scope_id":"scope_a","parent_id":"scope_a","seq":2,"name":"worker.execute","kind":"emit","err":{"message":"upstream reset"}}
+{"type":"close","trace_id":"t_a","scope_id":"scope_a","complete":true,"pending_async":0}`
+	scopeANoError := `
+{"type":"event","id":"scope_a","trace_id":"t_a","scope_id":"scope_a","seq":1,"name":"s","kind":"scope"}
+{"type":"event","id":"a_2","trace_id":"t_a","scope_id":"scope_a","parent_id":"scope_a","seq":2,"name":"worker.execute","kind":"emit"}
+{"type":"close","trace_id":"t_a","scope_id":"scope_a","complete":true,"pending_async":0}`
+	scopeBRetried := `
+{"type":"event","id":"scope_b","trace_id":"t_b","scope_id":"scope_b","seq":1,"name":"s","kind":"scope"}
+{"type":"event","id":"b_2","trace_id":"t_b","scope_id":"scope_b","parent_id":"scope_b","seq":2,"name":"worker.execute","kind":"emit","err":{"status":429}}
+{"type":"event","id":"b_3","trace_id":"t_b","scope_id":"scope_b","parent_id":"scope_b","seq":3,"name":"worker.retry","kind":"emit"}
+{"type":"close","trace_id":"t_b","scope_id":"scope_b","complete":true,"pending_async":0}`
+	scopeBMissingRetry := `
+{"type":"event","id":"scope_b","trace_id":"t_b","scope_id":"scope_b","seq":1,"name":"s","kind":"scope"}
+{"type":"event","id":"b_2","trace_id":"t_b","scope_id":"scope_b","parent_id":"scope_b","seq":2,"name":"worker.execute","kind":"emit","err":{"status":429}}
+{"type":"close","trace_id":"t_b","scope_id":"scope_b","complete":true,"pending_async":0}`
+
+	t.Run("unreadable A with passing B is INSUF naming A", func(t *testing.T) {
+		rep, err := Check(c, mustEvidence(t, meta+scopeAUnreadable+scopeBRetried))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["retry_on_429"]; got != Insuf {
+			t.Fatalf("retry_on_429 = %s, want INSUF (reason: %s)", got, reasonOf(rep, "retry_on_429"))
+		}
+		if rep.Code != 2 {
+			t.Errorf("code = %d, want 2", rep.Code)
+		}
+		if r := reasonOf(rep, "retry_on_429"); !strings.Contains(r, "scope_a") {
+			t.Errorf("reason must name scope_a, got: %q", r)
+		}
+	})
+
+	t.Run("unreadable A with failing B is FAIL", func(t *testing.T) {
+		rep, err := Check(c, mustEvidence(t, meta+scopeAUnreadable+scopeBMissingRetry))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["retry_on_429"]; got != Fail {
+			t.Fatalf("retry_on_429 = %s, want FAIL (reason: %s)", got, reasonOf(rep, "retry_on_429"))
+		}
+		if rep.Code != 1 {
+			t.Errorf("code = %d, want 1", rep.Code)
+		}
+	})
+
+	t.Run("no-error A with passing B is PASS", func(t *testing.T) {
+		rep, err := Check(c, mustEvidence(t, meta+scopeANoError+scopeBRetried))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["retry_on_429"]; got != Pass {
+			t.Fatalf("retry_on_429 = %s, want PASS (reason: %s)", got, reasonOf(rep, "retry_on_429"))
+		}
+		if rep.Code != 0 {
+			t.Errorf("code = %d, want 0", rep.Code)
+		}
+	})
+
+	t.Run("only unreadable A preserves scope-specific reason", func(t *testing.T) {
+		rep, err := Check(c, mustEvidence(t, meta+scopeAUnreadable))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["retry_on_429"]; got != Insuf {
+			t.Fatalf("retry_on_429 = %s, want INSUF", got)
+		}
+		if rep.Code != 2 {
+			t.Errorf("code = %d, want 2", rep.Code)
+		}
+		r := reasonOf(rep, "retry_on_429")
+		if !strings.Contains(r, "scope_a") || strings.Contains(r, "never carried an error matching") {
+			t.Errorf("want scope-specific reason for scope_a, got: %q", r)
+		}
+	})
+}
+
+func TestClosePendingAsyncValidation(t *testing.T) {
+	c := mustParse(t, `
+spec: tract/0.1
+scope: s
+invariants:
+  - id: no_bad
+    forbids: [bad]
+`)
+	root := `{"type":"event","id":"s_1","trace_id":"t_1","scope_id":"s_1","seq":1,"name":"s","kind":"scope"}`
+
+	for _, tc := range []struct {
+		name    string
+		closeJS string
+		wantErr string
+	}{
+		{"negative", `{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true,"pending_async":-1}`, "line 3: close.pending_async must be a non-negative integer"},
+		{"fractional", `{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true,"pending_async":0.5}`, "line 3:"},
+		{"null", `{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true,"pending_async":null}`, "line 3:"},
+		{"omitted", `{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true}`, "line 3:"},
+		{"quoted", `{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true,"pending_async":"0"}`, "line 3:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseEvidence(strings.NewReader(meta + "\n" + root + "\n" + tc.closeJS))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got err %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("zero establishes closure", func(t *testing.T) {
+		ev := mustEvidence(t, meta+"\n"+root+"\n"+`{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true,"pending_async":0}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["no_bad"]; got != Pass {
+			t.Fatalf("no_bad = %s, want PASS", got)
+		}
+	})
+
+	t.Run("positive preserves pending diagnostic", func(t *testing.T) {
+		ev := mustEvidence(t, meta+"\n"+root+"\n"+`{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true,"pending_async":1}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["no_bad"]; got != Insuf {
+			t.Fatalf("no_bad = %s, want INSUF", got)
+		}
+		if r := reasonOf(rep, "no_bad"); !strings.Contains(r, "1 async task(s) still pending") {
+			t.Errorf("want pending diagnostic, got: %q", r)
+		}
+	})
+
+	t.Run("hand-built negative close rejected by Check", func(t *testing.T) {
+		ev := &Evidence{
+			Subtrees: []*Subtree{{
+				ScopeID: "hand_scope",
+				TraceID: "t_1",
+				Root:    &Event{ID: "hand_scope", ScopeID: "hand_scope", Name: "s", Kind: "scope"},
+				Close:   &Close{ScopeID: "hand_scope", Complete: true, PendingAsync: -1},
+			}},
+		}
+		rep, err := Check(c, ev)
+		if err == nil || !strings.Contains(err.Error(), "hand_scope") || !strings.Contains(err.Error(), "non-negative") {
+			t.Fatalf("want error naming hand_scope and non-negative, got rep=%+v err=%v", rep, err)
+		}
+		if rep != nil {
+			t.Fatalf("expected nil report on input error, got %+v", rep)
+		}
+	})
+}
+
 func TestCountLowerBoundOnUnclosedScopeIsInsuf(t *testing.T) {
 	// Nothing has been emitted yet and the scope never closed: more events may
 	// still arrive, so ">= 1 was violated" is not yet a fact.
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: s
 invariants:
   - id: at_least_one
@@ -956,7 +1117,7 @@ func TestCountUpperBoundOnUnclosedScopeStillFails(t *testing.T) {
 	// Too many events cannot be undone by later evidence, so this stays FAIL
 	// even though the scope never closed.
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: s
 invariants:
   - id: at_most_one
@@ -978,7 +1139,7 @@ invariants:
 
 func TestCountLowerBoundOnClosedScopeFails(t *testing.T) {
 	c := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: s
 invariants:
   - id: at_least_one

@@ -4,23 +4,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"sort"
 	"strconv"
 	"strings"
 )
 
-// The `when` micro-syntax. Deliberately closed: no function calls beyond
-// exists()/count(), no scripting, so that verdicts are reproducible.
+// The shared `when` / `assert` micro-syntax. Deliberately closed: no arbitrary
+// function calls or scripting, so verdicts are reproducible.
 //
 //	expr    := or
 //	or      := and ('||' and)*
 //	and     := cmp ('&&' cmp)*
-//	cmp     := unary [('==' | '!=' | '>=' | '<=' | '>' | '<' | 'in') unary]
+//	cmp     := add [('==' | '!=' | '>=' | '<=' | '>' | '<' | 'in') add]
+//	add     := unary (('+' | '-') unary)*
 //	unary   := '!' unary | primary
-//	primary := '(' expr ')' | 'exists' '(' name ')' | 'count' '(' name ')' | operand
+//	primary := '(' expr ')'
+//	         | 'exists' '(' name ')'
+//	         | 'count' '(' name ')'
+//	         | 'field' '(' name ',' name ')'
+//	         | 'any' '(' name ',' expr ')'
+//	         | 'followed_by' '(' name ',' posint ')'
+//	         | 'sum' '(' name ',' name ')'
+//	         | 'contains' '(' expr ',' expr ')'
+//	         | operand
 //	operand := literal | path
 //	path    := ident ('.' ident)*
 //
-// A path names an event and then fields inside its data: `cache.lookup.hit`
+// A bare path names an event and then fields inside its data: `cache.lookup.hit`
 // means the `hit` field of the event named `cache.lookup`. Because event names
 // themselves contain dots, resolution takes the longest prefix that matches an
 // event present in the subtree.
@@ -41,10 +51,40 @@ type node interface {
 	eval(*evalCtx) (any, resolve)
 }
 
+type subtreeIndex struct {
+	byName map[string][]*Event
+}
+
+func newSubtreeIndex(sub *Subtree) *subtreeIndex {
+	byName := make(map[string][]*Event)
+	unsorted := make(map[string]bool)
+	for _, e := range sub.Events {
+		list := byName[e.Name]
+		if len(list) > 0 && list[len(list)-1].Seq > e.Seq {
+			unsorted[e.Name] = true
+		}
+		byName[e.Name] = append(list, e)
+	}
+	for name := range unsorted {
+		list := byName[name]
+		sort.Slice(list, func(i, j int) bool { return list[i].Seq < list[j].Seq })
+	}
+	return &subtreeIndex{byName: byName}
+}
+
 type evalCtx struct {
 	sub      *Subtree
+	idx      *subtreeIndex
 	err      map[string]any // err object of the event an on_error prerequisite refers to
+	it       *Event         // bound occurrence inside an any(...) predicate
 	degraded map[string]bool
+}
+
+func (c *evalCtx) named(name string) []*Event {
+	if c.idx != nil {
+		return c.idx.byName[name]
+	}
+	return c.sub.named(name)
 }
 
 type litNode struct{ v any }
@@ -128,10 +168,38 @@ func (n cmpNode) eval(c *evalCtx) (any, resolve) {
 	return res, resolveFound
 }
 
+type addNode struct {
+	op   string
+	l, r node
+}
+
+func (n addNode) eval(c *evalCtx) (any, resolve) {
+	lv, lSt := n.l.eval(c)
+	if lSt != resolveFound {
+		return nil, lSt
+	}
+	rv, rSt := n.r.eval(c)
+	if rSt != resolveFound {
+		return nil, rSt
+	}
+	ln, lok := numeric(lv)
+	rn, rok := numeric(rv)
+	if !lok || !rok {
+		return nil, resolveMissing
+	}
+	res := new(big.Rat)
+	if n.op == "+" {
+		res.Add(ln, rn)
+	} else {
+		res.Sub(ln, rn)
+	}
+	return res, resolveFound
+}
+
 type existsNode struct{ name string }
 
 func (n existsNode) eval(c *evalCtx) (any, resolve) {
-	if len(c.sub.named(n.name)) > 0 {
+	if len(c.named(n.name)) > 0 {
 		return true, resolveFound
 	}
 	if !c.sub.Closed() || c.degraded[n.name] {
@@ -146,7 +214,124 @@ func (n countNode) eval(c *evalCtx) (any, resolve) {
 	if !c.sub.Closed() || c.degraded[n.name] {
 		return nil, resolveMissing
 	}
-	return json.Number(strconv.Itoa(len(c.sub.named(n.name)))), resolveFound
+	return json.Number(strconv.Itoa(len(c.named(n.name)))), resolveFound
+}
+
+type fieldNode struct {
+	event string
+	path  []string
+}
+
+func (n fieldNode) eval(c *evalCtx) (any, resolve) {
+	if c == nil || c.sub == nil || c.degraded[n.event] {
+		return nil, resolveMissing
+	}
+	events := c.named(n.event)
+	if len(events) == 0 {
+		return nil, resolveMissing
+	}
+	return agreedField(events, n.path)
+}
+
+type anyNode struct {
+	event string
+	pred  node
+}
+
+func (n anyNode) eval(c *evalCtx) (any, resolve) {
+	if c == nil || c.sub == nil {
+		return nil, resolveMissing
+	}
+	events := c.named(n.event)
+	hadMissing := false
+	hadAmbiguous := false
+	for _, e := range events {
+		child := *c
+		child.it = e
+		ok, st := evalBool(n.pred, &child)
+		if st == resolveFound && ok {
+			return true, resolveFound
+		}
+		if st == resolveAmbiguous {
+			hadAmbiguous = true
+		} else if st == resolveMissing {
+			hadMissing = true
+		}
+	}
+	if hadAmbiguous {
+		return nil, resolveAmbiguous
+	}
+	if hadMissing || !c.sub.Closed() || c.degraded[n.event] {
+		return nil, resolveMissing
+	}
+	return false, resolveFound
+}
+
+type followedByNode struct {
+	event string
+	min   int
+}
+
+func (n followedByNode) eval(c *evalCtx) (any, resolve) {
+	if c == nil || c.sub == nil || c.it == nil {
+		return nil, resolveMissing
+	}
+	events := c.named(n.event)
+	first := sort.Search(len(events), func(i int) bool {
+		return events[i].Seq > c.it.Seq
+	})
+	if len(events)-first >= n.min {
+		return true, resolveFound
+	}
+	if !c.sub.Closed() || c.degraded[n.event] {
+		return nil, resolveMissing
+	}
+	return false, resolveFound
+}
+
+type sumNode struct {
+	event string
+	path  []string
+}
+
+func (n sumNode) eval(c *evalCtx) (any, resolve) {
+	if c == nil || c.sub == nil || !c.sub.Closed() || c.degraded[n.event] {
+		return nil, resolveMissing
+	}
+	total := new(big.Rat)
+	for _, e := range c.named(n.event) {
+		v, st := walk(e.Data, n.path)
+		if st != resolveFound {
+			return nil, resolveMissing
+		}
+		r, ok := numeric(v)
+		if !ok {
+			return nil, resolveMissing
+		}
+		total.Add(total, r)
+	}
+	return total, resolveFound
+}
+
+type containsNode struct {
+	text, fragment node
+}
+
+func (n containsNode) eval(c *evalCtx) (any, resolve) {
+	tv, tSt := n.text.eval(c)
+	if tSt != resolveFound {
+		return nil, tSt
+	}
+	fv, fSt := n.fragment.eval(c)
+	if fSt != resolveFound {
+		return nil, fSt
+	}
+	ts, tok := tv.(string)
+	fs, fok := fv.(string)
+	if !tok || !fok {
+		return nil, resolveMissing
+	}
+	return strings.Contains(ts, fs), resolveFound
 }
 
 func evalBool(n node, c *evalCtx) (bool, resolve) {
@@ -200,11 +385,16 @@ func compare(op string, l, r any) (bool, bool) {
 	return false, false
 }
 
-// numeric converts a JSON number to an exact rational. Never float64: two
-// integers above 2^53 differ but collapse to the same float, which would let a
-// value-preservation invariant pass on changed data.
+// numeric converts a JSON number or exact rational to *big.Rat. Never float64:
+// two integers above 2^53 differ but collapse to the same float, which would
+// let a value-preservation invariant pass on changed data.
 func numeric(v any) (*big.Rat, bool) {
 	switch x := v.(type) {
+	case *big.Rat:
+		if x == nil {
+			return nil, false
+		}
+		return x, true
 	case json.Number:
 		r, ok := new(big.Rat).SetString(x.String())
 		return r, ok
@@ -316,6 +506,9 @@ func tokenize(s string) ([]token, error) {
 		case c == ',':
 			out = append(out, token{tokComma, ","})
 			i++
+		case c == '+' || c == '-':
+			out = append(out, token{tokOp, string(c)})
+			i++
 		case c == '\'' || c == '"':
 			j := i + 1
 			for j < len(s) && s[j] != c {
@@ -342,7 +535,7 @@ func tokenize(s string) ([]token, error) {
 			}
 			out = append(out, token{tokOp, string(c)})
 			i++
-		case c >= '0' && c <= '9' || (c == '-' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9'):
+		case c >= '0' && c <= '9':
 			j := i + 1
 			for j < len(s) && (s[j] >= '0' && s[j] <= '9' || s[j] == '.') {
 				j++
@@ -370,6 +563,24 @@ func isIdentStart(c byte) bool {
 
 func isIdentPart(c byte) bool {
 	return isIdentStart(c) || c >= '0' && c <= '9' || c == '.'
+}
+
+func validDottedName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, seg := range strings.Split(s, ".") {
+		if seg == "" || !isIdentStart(seg[0]) {
+			return false
+		}
+		for i := 1; i < len(seg); i++ {
+			c := seg[i]
+			if !(isIdentStart(c) || (c >= '0' && c <= '9')) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ---- parser ----
@@ -419,6 +630,22 @@ func (p *parser) acceptOp(ops ...string) (string, bool) {
 	return "", false
 }
 
+func (p *parser) expect(kind tokKind, desc string) (token, error) {
+	t := p.next()
+	if t.kind != kind {
+		return t, fmt.Errorf("expected %s, got %q", desc, t.text)
+	}
+	return t, nil
+}
+
+func (p *parser) expectDottedName(fn, argName string) (string, error) {
+	t := p.next()
+	if t.kind != tokIdent || !validDottedName(t.text) {
+		return "", fmt.Errorf("%s requires a valid %s, got %q", fn, argName, t.text)
+	}
+	return t.text, nil
+}
+
 func (p *parser) parseOr() (node, error) {
 	l, err := p.parseAnd()
 	if err != nil {
@@ -454,18 +681,36 @@ func (p *parser) parseAnd() (node, error) {
 }
 
 func (p *parser) parseCmp() (node, error) {
-	l, err := p.parseUnary()
+	l, err := p.parseAdd()
 	if err != nil {
 		return nil, err
 	}
 	if op, ok := p.acceptOp("==", "!=", ">=", "<=", ">", "<", "in"); ok {
-		r, err := p.parseUnary()
+		r, err := p.parseAdd()
 		if err != nil {
 			return nil, err
 		}
 		return cmpNode{op: op, l: l, r: r}, nil
 	}
 	return l, nil
+}
+
+func (p *parser) parseAdd() (node, error) {
+	l, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		op, ok := p.acceptOp("+", "-")
+		if !ok {
+			return l, nil
+		}
+		r, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		l = addNode{op: op, l: l, r: r}
+	}
 }
 
 func (p *parser) parseUnary() (node, error) {
@@ -496,6 +741,20 @@ func (p *parser) parsePrimary() (node, error) {
 	case tokString:
 		p.next()
 		return litNode{t.text}, nil
+	case tokOp:
+		if t.text == "-" {
+			p.next()
+			num := p.peek()
+			if num.kind != tokNumber {
+				return nil, fmt.Errorf("unary '-' requires a numeric literal, got %q", num.text)
+			}
+			p.next()
+			signed := "-" + num.text
+			if _, ok := new(big.Rat).SetString(signed); !ok {
+				return nil, fmt.Errorf("bad number %q", signed)
+			}
+			return litNode{json.Number(signed)}, nil
+		}
 	case tokNumber:
 		p.next()
 		// Keep the literal's exact text: parsing to float64 here would silently
@@ -548,27 +807,178 @@ func (p *parser) parsePrimary() (node, error) {
 			return litNode{nil}, nil
 		case "exists", "count":
 			p.next()
-			if p.peek().kind != tokLParen {
-				return nil, fmt.Errorf("%s requires '('", name)
+			if _, err := p.expect(tokLParen, "'('"); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			p.next()
-			arg := p.next()
-			if arg.kind != tokIdent {
-				return nil, fmt.Errorf("%s requires an event name", name)
+			evName, err := p.expectDottedName(name, "event name")
+			if err != nil {
+				return nil, err
 			}
-			if p.peek().kind != tokRParen {
-				return nil, fmt.Errorf("missing ')' after %s(%s", name, arg.text)
+			if _, err := p.expect(tokRParen, "')'"); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			p.next()
 			if name == "exists" {
-				return existsNode{arg.text}, nil
+				return existsNode{evName}, nil
 			}
-			return countNode{arg.text}, nil
+			return countNode{evName}, nil
+		case "field", "sum":
+			p.next()
+			if _, err := p.expect(tokLParen, "'('"); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			evName, err := p.expectDottedName(name, "event name")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokComma, "','"); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			pathStr, err := p.expectDottedName(name, "field path")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokRParen, "')'"); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			segs := strings.Split(pathStr, ".")
+			if name == "field" {
+				return fieldNode{event: evName, path: segs}, nil
+			}
+			return sumNode{event: evName, path: segs}, nil
+		case "any":
+			p.next()
+			if _, err := p.expect(tokLParen, "'('"); err != nil {
+				return nil, fmt.Errorf("any: %w", err)
+			}
+			evName, err := p.expectDottedName("any", "event name")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokComma, "','"); err != nil {
+				return nil, fmt.Errorf("any: %w", err)
+			}
+			pred, err := p.parseOr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokRParen, "')'"); err != nil {
+				return nil, fmt.Errorf("any: %w", err)
+			}
+			return anyNode{event: evName, pred: pred}, nil
+		case "followed_by":
+			p.next()
+			if _, err := p.expect(tokLParen, "'('"); err != nil {
+				return nil, fmt.Errorf("followed_by: %w", err)
+			}
+			evName, err := p.expectDottedName("followed_by", "event name")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokComma, "','"); err != nil {
+				return nil, fmt.Errorf("followed_by: %w", err)
+			}
+			minTok := p.next()
+			if minTok.kind != tokNumber {
+				return nil, fmt.Errorf("followed_by requires a positive integer minimum, got %q", minTok.text)
+			}
+			for i := range len(minTok.text) {
+				if minTok.text[i] < '0' || minTok.text[i] > '9' {
+					return nil, fmt.Errorf("followed_by requires a positive integer minimum, got %q", minTok.text)
+				}
+			}
+			minVal, err := strconv.Atoi(minTok.text)
+			if err != nil || minVal <= 0 {
+				return nil, fmt.Errorf("followed_by requires a positive integer minimum, got %q", minTok.text)
+			}
+			if _, err := p.expect(tokRParen, "')'"); err != nil {
+				return nil, fmt.Errorf("followed_by: %w", err)
+			}
+			return followedByNode{event: evName, min: minVal}, nil
+		case "contains":
+			p.next()
+			if _, err := p.expect(tokLParen, "'('"); err != nil {
+				return nil, fmt.Errorf("contains: %w", err)
+			}
+			textExpr, err := p.parseOr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokComma, "','"); err != nil {
+				return nil, fmt.Errorf("contains: %w", err)
+			}
+			fragExpr, err := p.parseOr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokRParen, "')'"); err != nil {
+				return nil, fmt.Errorf("contains: %w", err)
+			}
+			return containsNode{text: textExpr, fragment: fragExpr}, nil
+		}
+		if !validDottedName(name) {
+			return nil, fmt.Errorf("invalid path %q", name)
 		}
 		p.next()
 		return pathNode{segs: strings.Split(name, ".")}, nil
 	}
 	return nil, fmt.Errorf("unexpected token %q", t.text)
+}
+
+// validateExprBindings checks that `it.data`/`it.err` and `followed_by` only
+// appear inside an `any(...)` predicate, and that `err`/`err.*` only appear in
+// `on_error.when`.
+func validateExprBindings(n node, allowErr, inAny bool) error {
+	if n == nil {
+		return nil
+	}
+	switch x := n.(type) {
+	case pathNode:
+		if len(x.segs) > 0 && x.segs[0] == "it" {
+			if !inAny {
+				return fmt.Errorf("%q is only valid inside any(...)", strings.Join(x.segs, "."))
+			}
+			if len(x.segs) < 2 || (x.segs[1] != "data" && x.segs[1] != "err") {
+				return fmt.Errorf("invalid occurrence path %q: must be it.data or it.err", strings.Join(x.segs, "."))
+			}
+		}
+		if len(x.segs) > 0 && x.segs[0] == "err" && !allowErr {
+			return fmt.Errorf("%q is only valid in on_error.when", strings.Join(x.segs, "."))
+		}
+	case followedByNode:
+		if !inAny {
+			return fmt.Errorf("followed_by(%s, %d) is only valid inside any(...)", x.event, x.min)
+		}
+	case anyNode:
+		return validateExprBindings(x.pred, allowErr, true)
+	case notNode:
+		return validateExprBindings(x.x, allowErr, inAny)
+	case andNode:
+		if err := validateExprBindings(x.l, allowErr, inAny); err != nil {
+			return err
+		}
+		return validateExprBindings(x.r, allowErr, inAny)
+	case orNode:
+		if err := validateExprBindings(x.l, allowErr, inAny); err != nil {
+			return err
+		}
+		return validateExprBindings(x.r, allowErr, inAny)
+	case cmpNode:
+		if err := validateExprBindings(x.l, allowErr, inAny); err != nil {
+			return err
+		}
+		return validateExprBindings(x.r, allowErr, inAny)
+	case addNode:
+		if err := validateExprBindings(x.l, allowErr, inAny); err != nil {
+			return err
+		}
+		return validateExprBindings(x.r, allowErr, inAny)
+	case containsNode:
+		if err := validateExprBindings(x.text, allowErr, inAny); err != nil {
+			return err
+		}
+		return validateExprBindings(x.fragment, allowErr, inAny)
+	}
+	return nil
 }
 
 // describeNode names a node kind for error messages.
@@ -578,6 +988,18 @@ func describeNode(n node) string {
 		return fmt.Sprintf("exists(%s)", x.name)
 	case countNode:
 		return fmt.Sprintf("count(%s)", x.name)
+	case fieldNode:
+		return fmt.Sprintf("field(%s, %s)", x.event, strings.Join(x.path, "."))
+	case sumNode:
+		return fmt.Sprintf("sum(%s, %s)", x.event, strings.Join(x.path, "."))
+	case anyNode:
+		return fmt.Sprintf("any(%s, ...)", x.event)
+	case followedByNode:
+		return fmt.Sprintf("followed_by(%s, %d)", x.event, x.min)
+	case containsNode:
+		return "contains(...)"
+	case addNode:
+		return fmt.Sprintf("a %s expression", x.op)
 	case pathNode:
 		return strings.Join(x.segs, ".")
 	case notNode:
@@ -598,6 +1020,32 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 	if c == nil || c.sub == nil {
 		return nil, resolveMissing
 	}
+	// `it.data` / `it.err` refer to the bound occurrence inside `any(...)`.
+	if n.segs[0] == "it" {
+		if c.it == nil || len(n.segs) < 2 {
+			return nil, resolveMissing
+		}
+		switch n.segs[1] {
+		case "data":
+			if len(n.segs) == 2 {
+				if c.it.Data == nil {
+					return nil, resolveFound
+				}
+				return c.it.Data, resolveFound
+			}
+			return walk(c.it.Data, n.segs[2:])
+		case "err":
+			if len(n.segs) == 2 {
+				if c.it.Err == nil {
+					return nil, resolveFound
+				}
+				return c.it.Err, resolveFound
+			}
+			return walk(c.it.Err, n.segs[2:])
+		default:
+			return nil, resolveMissing
+		}
+	}
 	// `err.<field>` refers to the error object of the event a primitive is about.
 	if n.segs[0] == "err" {
 		if c.err == nil {
@@ -611,7 +1059,7 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 	// Longest event-name prefix that actually occurs in this subtree.
 	for cut := len(n.segs); cut >= 1; cut-- {
 		name := strings.Join(n.segs[:cut], ".")
-		events := c.sub.named(name)
+		events := c.named(name)
 		if len(events) == 0 {
 			continue
 		}

@@ -1,4 +1,4 @@
-tract: "0.1"
+spec: tract/0.1
 scope: tract.run
 description: Check that the observed verdict and process exit code agree.
 rules:

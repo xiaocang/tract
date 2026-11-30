@@ -9,7 +9,7 @@ func TestConditionsWaitForReliableAbsenceAndCount(t *testing.T) {
 	for _, condition := range []string{"!exists(cancel)", "count(cancel) == 0"} {
 		for _, state := range []string{"open", "closed", "degraded"} {
 			t.Run(condition+"/"+state, func(t *testing.T) {
-				contract := mustParse(t, fmt.Sprintf("tract: '0.1'\nscope: work\ninvariants:\n  - id: check\n    when: '%s'\n    forbids: [bad]\n", condition))
+				contract := mustParse(t, fmt.Sprintf("spec: tract/0.1\nscope: work\ninvariants:\n  - id: check\n    when: '%s'\n    forbids: [bad]\n", condition))
 				header := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0`
 				if state == "degraded" {
 					header += `,"degraded":["cancel"]`
@@ -37,7 +37,7 @@ func TestConditionsWaitForReliableAbsenceAndCount(t *testing.T) {
 }
 
 func TestFirstHitWaitsForEarlierUnknownCondition(t *testing.T) {
-	contract := mustParse(t, `tract: "0.1"
+	contract := mustParse(t, `spec: tract/0.1
 scope: work
 hit_policy: first
 rules:
@@ -74,7 +74,7 @@ rules:
 }
 
 func TestObservedExistsRemainsDecidableBeforeClose(t *testing.T) {
-	contract := mustParse(t, "tract: '0.1'\nscope: work\ninvariants:\n  - id: check\n    when: 'exists(started)'\n    forbids: [bad]\n")
+	contract := mustParse(t, "spec: tract/0.1\nscope: work\ninvariants:\n  - id: check\n    when: 'exists(started)'\n    forbids: [bad]\n")
 	evidence := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
 {"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
 {"type":"event","id":"a","trace_id":"t","scope_id":"s","seq":2,"name":"started","kind":"emit"}
@@ -89,7 +89,7 @@ func TestObservedExistsRemainsDecidableBeforeClose(t *testing.T) {
 }
 
 func TestFirstHitIgnoresUnreachableMissingCondition(t *testing.T) {
-	contract := mustParse(t, `tract: "0.1"
+	contract := mustParse(t, `spec: tract/0.1
 scope: work
 hit_policy: first
 rules:

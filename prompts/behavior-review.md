@@ -15,7 +15,7 @@ unless asked.
 
 ## Rules of the format
 
-- `spec: kontract/0.1`, `kind: behavior`, and a non-empty `rules` list.
+- `spec: tract-behavior/0.1`, `kind: behavior`, and a non-empty `rules` list.
 - Each rule has an `id` and a `description`. No downstream targets, no
   `applies_to`: a behavior rule says what must be observable, never where it is
   implemented.
@@ -53,6 +53,8 @@ Act as a lazy implementer who wants to satisfy the text and break the intent:
 Without reading source code, translate the rule into `tract/0.1`:
 
 ```yaml
+spec: tract/0.1
+scope: <scope event name>
 rules:
   - id: <rule id>
     when: "<condition over recorded event fields>"
@@ -61,7 +63,7 @@ invariants:
   - id: <invariant id>
     when: "<condition>"
     requires: [<event>]      # one of: requires, forbids, precedes, preserve,
-                             # count, on_error, async_from
+                             # count, on_error, async_from, assert
 ```
 
 List every event name or data field you had to invent. Each invented assumption

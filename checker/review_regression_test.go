@@ -19,7 +19,7 @@ func TestEvidenceRejectsTrailingContent(t *testing.T) {
 
 func TestPreservedFieldIsNotDegradedEvent(t *testing.T) {
 	contract := mustParse(t, `
-tract: "0.1"
+spec: tract/0.1
 scope: job
 invariants:
   - id: preserved
@@ -71,31 +71,31 @@ func TestAsyncLineageRequiresParentID(t *testing.T) {
 		},
 		Close: &Close{Complete: true},
 	}
-	_, insufs := evalAsyncFrom(sub, Invariant{AsyncFrom: "spawn", Target: "target"})
-	if len(insufs) == 0 {
-		t.Fatal("expected insufficient evidence for missing parent ID")
+	fails, insufs := evalAsyncFrom(sub, Invariant{AsyncFrom: "spawn", Target: "target"}, nil)
+	if len(fails) == 0 || len(insufs) != 0 {
+		t.Fatalf("expected FAIL for missing parent ID, got fails=%v insufs=%v", fails, insufs)
 	}
 }
 
 func TestInvariantRejectsCombinedRequiresAndForbids(t *testing.T) {
 	contract := &Contract{
-		Tract: "0.1",
+		Spec:  "tract/0.1",
 		Scope: "work",
 		Invariants: []Invariant{{
 			ID: "mixed", Requires: []string{"done"}, Forbids: []string{"bad"},
 		}},
 	}
-	if err := validate(contract); err == nil {
+	if _, err := prepareContract(contract); err == nil {
 		t.Fatal("expected combined invariant primitives to be rejected")
 	}
 	contract.Invariants[0].OnError = "error"
-	if err := validate(contract); err != nil {
+	if _, err := prepareContract(contract); err != nil {
 		t.Fatalf("on_error may combine requires and forbids: %v", err)
 	}
 }
 
 func TestParseContractRejectsAdditionalYAMLDocuments(t *testing.T) {
-	contract := "tract: '0.1'\nscope: work\ninvariants:\n  - id: check\n    forbids: [bad]\n"
+	contract := "spec: tract/0.1\nscope: work\ninvariants:\n  - id: check\n    forbids: [bad]\n"
 	for _, suffix := range []string{"---\nscope: other\n", "---\n", "---\n[invalid\n"} {
 		if _, err := ParseContract([]byte(contract + suffix)); err == nil {
 			t.Errorf("expected trailing document %q to be rejected", suffix)
@@ -103,5 +103,18 @@ func TestParseContractRejectsAdditionalYAMLDocuments(t *testing.T) {
 	}
 	if _, err := ParseContract([]byte(contract + "\n# comment\n")); err != nil {
 		t.Fatalf("trailing comment should be accepted: %v", err)
+	}
+}
+
+func TestCheckSkipsNilSubtrees(t *testing.T) {
+	contract := mustParse(t, specContract)
+	evidence := mustEvidence(t, meta+hitScope+missScope)
+	evidence.Subtrees = append(evidence.Subtrees, nil)
+	report, err := Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Scopes != 2 || report.Code != 0 {
+		t.Fatalf("got %d scopes and code %d, want 2 scopes and code 0: %+v", report.Scopes, report.Code, report.Rules)
 	}
 }

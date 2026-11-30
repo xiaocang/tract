@@ -84,11 +84,13 @@ Keep it out of CI; only the deterministic lint gates a merge.
 ```
 
 Start with [the example contract](examples/self-check.tract.yaml) and
-[evidence](examples/self-check-all.jsonl). A contract selects a scope by
-event name, then specifies rules and invariants for the events in that scope.
-The evidence begins with a `meta` record and contains `event` and `close`
-records. Each event belongs to a `trace_id` and a `scope_id`; a complete close
-with no pending asynchronous work lets tract establish that an event is absent.
+[evidence](examples/self-check-all.jsonl), or read [SPEC.md](SPEC.md) for the
+normative `tract/0.1`, `tract-behavior/0.1`, and `tract-evidence/0.1` formats.
+A contract selects a scope by event name, then specifies rules and invariants
+for the events in that scope. The evidence begins with a `meta` record and
+contains `event` and `close` records. Each event belongs to a `trace_id` and a
+`scope_id`; a complete close with no pending asynchronous work lets tract
+establish that an event is absent.
 
 The checker supports conditional rules and invariants for required and
 forbidden events, ordering, value preservation, counts, error handling, and

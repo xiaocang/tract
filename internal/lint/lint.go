@@ -107,8 +107,9 @@ var implementationTerms = []struct {
 }
 
 const (
-	maxWords = 50
-	maxMust  = 2
+	BehaviorSpec = "tract-behavior/0.1"
+	maxWords     = 50
+	maxMust      = 2
 )
 
 // File reads and lints one behavior contract.
@@ -147,12 +148,33 @@ func Bytes(name string, b []byte) (Report, error) {
 	fields := mappingFields(root)
 
 	report := Report{}
+	rootKeys := make([]string, 0, len(fields))
+	for key := range fields {
+		rootKeys = append(rootKeys, key)
+	}
+	sort.Strings(rootKeys)
+	for _, key := range rootKeys {
+		switch key {
+		case "spec", "kind", "domain", "rules":
+		default:
+			report.add(name, "", Error, "unknown-field", fmt.Sprintf("unknown root field %q", key))
+		}
+	}
+
+	spec := fields["spec"]
+	if spec == nil || spec.Kind != yaml.ScalarNode || spec.Tag != "!!str" || spec.Value != BehaviorSpec {
+		report.add(name, "", Error, "spec", fmt.Sprintf("contract spec must be %q", BehaviorSpec))
+	}
+
+	if domain := fields["domain"]; domain != nil && (domain.Kind != yaml.ScalarNode || domain.Tag != "!!str") {
+		report.add(name, "", Error, "domain", "contract domain must be a string")
+	}
+
 	kind := fields["kind"]
-	if kind == nil || kind.Tag != "!!str" || kind.Value != "behavior" {
+	if kind == nil || kind.Kind != yaml.ScalarNode || kind.Tag != "!!str" || kind.Value != "behavior" {
 		report.add(name, "", Error, "kind", `contract kind must be "behavior"`)
 		return report, nil
 	}
-
 	rules := fields["rules"]
 	if rules == nil || rules.Kind != yaml.SequenceNode || len(rules.Content) == 0 {
 		report.add(name, "", Error, "rules", "contract has no rules")

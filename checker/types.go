@@ -8,9 +8,12 @@
 // evaluated by expr.go.
 package checker
 
+// ContractSpec is the only executable contract format this checker accepts.
+const ContractSpec = "tract/0.1"
+
 // Contract is one *.tract.yaml file.
 type Contract struct {
-	Tract       string      `yaml:"tract"`
+	Spec        string      `yaml:"spec"`
 	Scope       string      `yaml:"scope"`
 	Description string      `yaml:"description"`
 	HitPolicy   string      `yaml:"hit_policy"` // "first" (default) | "unique"
@@ -46,8 +49,9 @@ type Invariant struct {
 	OnError   string `yaml:"on_error"`   // on_error
 	AsyncFrom string `yaml:"async_from"` // async_from
 	Target    string `yaml:"target"`     // async_from
+	Assert    string `yaml:"assert"`     // assert
 
-	When string `yaml:"when"` // requires / forbids / on_error
+	When string `yaml:"when"` // optional filter for invariants
 }
 
 // Status is one of the three verdicts.

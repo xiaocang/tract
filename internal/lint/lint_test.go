@@ -23,7 +23,7 @@ func codes(report Report) map[string]int {
 }
 
 func TestAcceptsPreciseRule(t *testing.T) {
-	report := lintText(t, `spec: kontract/0.1
+	report := lintText(t, `spec: tract-behavior/0.1
 kind: behavior
 domain: billing
 rules:
@@ -41,7 +41,8 @@ rules:
 }
 
 func TestBlocksMissingNormativeKeyword(t *testing.T) {
-	report := lintText(t, `kind: behavior
+	report := lintText(t, `spec: tract-behavior/0.1
+kind: behavior
 rules:
   - id: vague
     description: "When the cache is warm, the response includes the cached body."
@@ -55,7 +56,8 @@ rules:
 }
 
 func TestBlocksVagueTerms(t *testing.T) {
-	report := lintText(t, `kind: behavior
+	report := lintText(t, `spec: tract-behavior/0.1
+kind: behavior
 rules:
   - id: quick
     description: "When a request arrives, the service MUST handle it fast and properly."
@@ -66,7 +68,8 @@ rules:
 }
 
 func TestRejectsDownstreamCoupling(t *testing.T) {
-	report := lintText(t, `kind: behavior
+	report := lintText(t, `spec: tract-behavior/0.1
+kind: behavior
 rules:
   - id: coupled
     description: "When config changes, the gateway MUST apply it."
@@ -78,7 +81,8 @@ rules:
 }
 
 func TestWarnsWithoutBlocking(t *testing.T) {
-	report := lintText(t, `kind: behavior
+	report := lintText(t, `spec: tract-behavior/0.1
+kind: behavior
 rules:
   - id: leaky
     description: "When a request arrives, the service MUST write the result to Redis and return it."
@@ -92,7 +96,8 @@ rules:
 }
 
 func TestFindingFormat(t *testing.T) {
-	report := lintText(t, `kind: behavior
+	report := lintText(t, `spec: tract-behavior/0.1
+kind: behavior
 rules:
   - id: vague
     description: "When the cache is warm, the response includes the cached body."
@@ -107,7 +112,8 @@ rules:
 }
 
 func TestRejectsUnknownKind(t *testing.T) {
-	report := lintText(t, `kind: binding
+	report := lintText(t, `spec: tract-behavior/0.1
+kind: binding
 rules:
   - id: x
     description: "When x happens, it MUST do y."
@@ -118,14 +124,15 @@ rules:
 }
 
 func TestRejectsEmptyRules(t *testing.T) {
-	report := lintText(t, "kind: behavior\n")
+	report := lintText(t, "spec: tract-behavior/0.1\nkind: behavior\n")
 	if got := codes(report)["rules"]; got != 1 {
 		t.Fatalf("rules findings = %d, want 1: %+v", got, report.Findings)
 	}
 }
 
 func TestRejectsMultipleDocuments(t *testing.T) {
-	_, err := Bytes("contract.yaml", []byte(`kind: behavior
+	_, err := Bytes("contract.yaml", []byte(`spec: tract-behavior/0.1
+kind: behavior
 rules:
   - id: first
     description: "When x happens, the service MUST respond."
@@ -159,6 +166,77 @@ rules:
 			_, err := Bytes("contract.yaml", []byte(text))
 			if err == nil || !strings.Contains(err.Error(), "duplicate key") {
 				t.Fatalf("err = %v, want a duplicate-key error", err)
+			}
+		})
+	}
+}
+
+func TestRejectsMissingMistypedAndLegacySpec(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{"missing", "kind: behavior\nrules:\n  - id: r\n    description: \"When x happens, it MUST respond.\"\n"},
+		{"mistyped number", "spec: 0.1\nkind: behavior\nrules:\n  - id: r\n    description: \"When x happens, it MUST respond.\"\n"},
+		{"mistyped list", "spec: [tract-behavior/0.1]\nkind: behavior\nrules:\n  - id: r\n    description: \"When x happens, it MUST respond.\"\n"},
+		{"legacy kontract", "spec: kontract/0.1\nkind: behavior\nrules:\n  - id: r\n    description: \"When x happens, it MUST respond.\"\n"},
+		{"wrong spec", "spec: tract/0.1\nkind: behavior\nrules:\n  - id: r\n    description: \"When x happens, it MUST respond.\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := lintText(t, tc.yaml)
+			if got := codes(report)["spec"]; got != 1 {
+				t.Fatalf("spec findings = %d, want 1: %+v", got, report.Findings)
+			}
+			if report.Errors() == 0 {
+				t.Fatal("expected error severity for invalid spec")
+			}
+		})
+	}
+}
+
+func TestRejectsUnknownRootFieldsDeterministically(t *testing.T) {
+	report := lintText(t, `spec: tract-behavior/0.1
+kind: behavior
+zeta: 1
+alpha: 2
+rules:
+  - id: r
+    description: "When x happens, the service MUST respond."
+`)
+	var unknown []string
+	for _, f := range report.Findings {
+		if f.Code == "unknown-field" && f.Severity == Error && f.Rule == "" {
+			unknown = append(unknown, f.Message)
+		}
+	}
+	if len(unknown) != 2 || !strings.Contains(unknown[0], `"alpha"`) || !strings.Contains(unknown[1], `"zeta"`) {
+		t.Fatalf("unknown root findings = %v, want sorted alpha then zeta", unknown)
+	}
+}
+
+func TestOptionalDomainMustBeString(t *testing.T) {
+	const header = "spec: tract-behavior/0.1\nkind: behavior\n"
+	const rules = "rules:\n  - id: reply\n    description: When a request arrives, the service MUST respond.\n"
+	for _, tc := range []struct {
+		name, field string
+		wantErrors  int
+	}{
+		{"omitted", "", 0},
+		{"string", "domain: billing\n", 0},
+		{"number", "domain: 42\n", 1},
+		{"sequence", "domain: [billing]\n", 1},
+		{"null", "domain: null\n", 1},
+		{"mapping", "domain: {name: billing}\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := lintText(t, header+tc.field+rules)
+			if len(report.Findings) != tc.wantErrors {
+				t.Fatalf("want %d findings, got %+v", tc.wantErrors, report.Findings)
+			}
+			for _, finding := range report.Findings {
+				if finding.Code != "domain" || finding.Severity != Error || finding.Rule != "" {
+					t.Fatalf("want a file-level domain error, got %+v", finding)
+				}
 			}
 		})
 	}

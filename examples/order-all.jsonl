@@ -1,0 +1,15 @@
+{"type":"meta","spec":"tract-evidence/0.1","run_id":"order-example","sdk":"example/0.1","ts":0}
+{"type":"event","id":"rejected","seq":1,"name":"order.process","kind":"scope","trace_id":"trace_rejected","scope_id":"rejected"}
+{"type":"event","id":"rejected_line_1","seq":2,"name":"order.line","kind":"emit","data":{"sku":"X","catalog_found":false,"amount":6},"trace_id":"trace_rejected","scope_id":"rejected"}
+{"type":"event","id":"rejected_done","seq":3,"name":"order.rejected","kind":"emit","trace_id":"trace_rejected","scope_id":"rejected"}
+{"type":"close","complete":true,"pending_async":0,"trace_id":"trace_rejected","scope_id":"rejected"}
+{"type":"event","id":"checkout","seq":1,"name":"order.process","kind":"scope","trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_line_1","seq":2,"name":"order.line","kind":"emit","data":{"sku":"A","catalog_found":true,"amount":12.50},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_line_2","seq":3,"name":"order.line","kind":"emit","data":{"sku":"B","catalog_found":true,"amount":7.25},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_discount","seq":4,"name":"discount.applied","kind":"emit","data":{"amount":2.25},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_recorded","seq":5,"name":"order.recorded","kind":"emit","data":{"total":17.50},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_pay_1","seq":6,"name":"payment.attempt","kind":"emit","data":{"status":500},"err":{"message":"issuer unavailable"},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_pay_2","seq":7,"name":"payment.attempt","kind":"emit","data":{"status":503},"err":{"message":"provider busy"},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_pay_3","seq":8,"name":"payment.attempt","kind":"emit","data":{"status":200},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"event","id":"checkout_response","seq":9,"name":"order.response","kind":"emit","data":{"body":"accepted"},"trace_id":"trace_checkout","scope_id":"checkout"}
+{"type":"close","complete":true,"pending_async":0,"trace_id":"trace_checkout","scope_id":"checkout"}

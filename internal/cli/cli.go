@@ -4,10 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/xiaocang/tract/checker"
-	"github.com/xiaocang/tract/internal/contract"
 	"github.com/xiaocang/tract/internal/lint"
 )
 
@@ -33,12 +31,7 @@ func checkCommand(args []string, output io.Writer) (int, error) {
 	if len(args) != 2 {
 		return 3, fmt.Errorf("check needs a contract and an evidence file\n%s", usage)
 	}
-	contractFile, err := os.Open(args[0])
-	if err != nil {
-		return 3, err
-	}
-	defer contractFile.Close()
-	spec, err := contract.Read(contractFile)
+	spec, err := checker.LoadContract(args[0])
 	if err != nil {
 		return 3, fmt.Errorf("contract: %w", err)
 	}
