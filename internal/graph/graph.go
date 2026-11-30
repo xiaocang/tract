@@ -573,7 +573,17 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 				if !scope.Closed() {
 					x := 12 + float64(len(events))*width
-					ghostText := "incomplete closure"
+					ghostText := "no close record"
+					if scope.Close != nil {
+						var reasons []string
+						if !scope.Close.Complete {
+							reasons = append(reasons, "complete=false")
+						}
+						if scope.Close.PendingAsync > 0 {
+							reasons = append(reasons, fmt.Sprintf("pending_async=%d", scope.Close.PendingAsync))
+						}
+						ghostText = strings.Join(reasons, " · ")
+					}
 					if input.Contract != nil && scopeReports[scope] != nil {
 						observed := make(map[string]bool, len(scope.Events))
 						for _, event := range scope.Events {
@@ -591,7 +601,7 @@ func Render(inputs []Input) ([]byte, error) {
 							}
 						}
 						if len(missing) > 0 {
-							ghostText = "not observed: " + strings.Join(missing, ", ") + " · no close"
+							ghostText = "not observed: " + strings.Join(missing, ", ") + " · " + ghostText
 						}
 					}
 					fmt.Fprintf(&body, `<g class="ghost"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" fill="url(#ghost-stripe)" stroke="#BF8700" stroke-dasharray="4 2"/><text x="%.2f" y="%d" fill="#6A4B00">%s</text></g>`,

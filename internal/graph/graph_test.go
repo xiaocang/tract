@@ -231,8 +231,16 @@ func TestContractEvaluatesEachScopeSeparately(t *testing.T) {
 			t.Errorf("missing scope-only %s", verdict)
 		}
 	}
-	if !strings.Contains(string(svg), `<title>not observed: done · no close</title>`) {
+	if !strings.Contains(string(svg), `<title>not observed: done · no close record</title>`) {
 		t.Error("missing unobserved required event in incomplete scope")
+	}
+	evidence.Subtrees[2].Close = &checker.Close{Complete: false, PendingAsync: 1}
+	svg, err = Render([]Input{{Evidence: evidence, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(svg), `<title>not observed: done · complete=false · pending_async=1</title>`) {
+		t.Error("missing actual incomplete close reasons")
 	}
 }
 
