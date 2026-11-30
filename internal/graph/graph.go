@@ -259,7 +259,7 @@ func Render(inputs []Input) ([]byte, error) {
 		if input.Report != nil {
 			for _, verdict := range input.Report.Rules {
 				text := fmt.Sprintf("%s %s: %s", verdict.Status, verdict.ID, verdict.Reason)
-				fmt.Fprintf(&body, `<text x="18" y="%d" fill="#57606A"><title>%s</title>%s</text>`, y+13, escape(text), escape(label(text, 140)))
+				fmt.Fprintf(&body, `<text class="rule-filter" tabindex="0" role="button" data-input="%d" data-rule="%s" x="18" y="%d" fill="#57606A"><title>Show available event relationships for %s</title>%s</text>`, index, escape(verdict.ID), y+13, escape(verdict.ID), escape(label(text, 140)))
 				y += 18
 			}
 		}
@@ -273,6 +273,7 @@ func Render(inputs []Input) ([]byte, error) {
 		}
 		scopes := append([]*checker.Subtree(nil), input.Evidence.Subtrees...)
 		scopeVerdicts := make(map[*checker.Subtree]string, len(scopes))
+		scopeReports := make(map[*checker.Subtree]*checker.Report, len(scopes))
 		forbiddenEvents := make(map[*checker.Subtree]map[string]bool, len(scopes))
 		for _, scope := range scopes {
 			if scope == nil {
@@ -287,6 +288,7 @@ func Render(inputs []Input) ([]byte, error) {
 					return nil, fmt.Errorf("scope %s: %w", scope.ScopeID, err)
 				}
 				verdict = scopeVerdict(Input{Report: scopeReport}, scope, 1)
+				scopeReports[scope] = scopeReport
 				for _, result := range scopeReport.Rules {
 					if result.Status != checker.Fail || result.Kind != "invariant" {
 						continue
@@ -476,6 +478,48 @@ func Render(inputs []Input) ([]byte, error) {
 					fmt.Fprintf(&body, `<path class="async-link" data-scope="%d" data-from="%s" data-to="%s" d="M %.2f %d C %.2f %d %.2f %d %.2f %d" fill="none" stroke="#8250DF" stroke-width="1.5" stroke-dasharray="3 2" pointer-events="none" visibility="hidden"/>`,
 						scopeNumber, escape(parent.ID), escape(event.ID), parentPoint.x, parentPoint.y+20, parentPoint.x, childPoint.y, childPoint.x, parentPoint.y+20, childPoint.x, childPoint.y)
 				}
+				if input.Contract != nil && scopeReports[scope] != nil {
+					for _, invariant := range input.Contract.Invariants {
+						if len(invariant.Precedes) != 2 || invariant.When != "" {
+							continue
+						}
+						var status checker.Status
+						for _, result := range scopeReports[scope].Rules {
+							if result.ID == invariant.ID {
+								status = result.Status
+								break
+							}
+						}
+						if status != checker.Pass && status != checker.Fail {
+							continue
+						}
+						var first, second *checker.Event
+						firstCount, secondCount := 0, 0
+						for _, event := range scope.Events {
+							if event.Name == invariant.Precedes[0] {
+								first, firstCount = event, firstCount+1
+							}
+							if event.Name == invariant.Precedes[1] {
+								second, secondCount = event, secondCount+1
+							}
+						}
+						if firstCount != 1 || secondCount != 1 {
+							continue
+						}
+						from, fromOK := points[first.ID]
+						to, toOK := points[second.ID]
+						if !fromOK || !toOK {
+							continue
+						}
+						color, operator := "#0969DA", "<"
+						if status == checker.Fail {
+							color, operator = "#CF222E", ">="
+						}
+						arcY := min(from.y, to.y) - 8
+						fmt.Fprintf(&body, `<g class="rule-link" data-input="%d" data-rule="%s" visibility="hidden" pointer-events="none"><path d="M %.2f %d Q %.2f %d %.2f %d" fill="none" stroke="%s" stroke-width="2" marker-end="url(#rule-arrow)"/><text x="%.2f" y="%d" text-anchor="middle" fill="%s">seq %d %s %d</text></g>`,
+							index, escape(invariant.ID), from.x, from.y, (from.x+to.x)/2, arcY, to.x, to.y, color, (from.x+to.x)/2, arcY-2, color, first.Seq, escape(operator), second.Seq)
+					}
+				}
 				if !scope.Closed() {
 					x := 12 + float64(len(events))*width
 					fmt.Fprintf(&body, `<g class="ghost"><rect x="%.2f" y="%d" width="%.2f" height="20" fill="url(#ghost-stripe)" stroke="#BF8700" stroke-dasharray="4 2"/><text x="%.2f" y="%d" fill="#6A4B00">%s</text></g>`,
@@ -492,7 +536,7 @@ func Render(inputs []Input) ([]byte, error) {
 	var result bytes.Buffer
 	health := fmt.Sprintf("scope-only: %d FAIL · %d INSUF · %d PASS · %d unrated", counts["FAIL"], counts["INSUF"], counts["PASS"], counts[""])
 	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><style><![CDATA[.node{cursor:pointer}.dark .background{fill:#171b21}.dark text{fill:#e6edf3}.dark .bar{fill:#252a31}.dark .panel{fill:#252a31;stroke:#51606e}.dark .node rect:first-of-type{fill:#29434d;stroke:#171b21}.dark .scope-header rect{fill:#163829}.dark .scope-header.incomplete rect{fill:#4e3410}.match rect:first-of-type{stroke:#0969da;stroke-width:2}]]></style><rect class="background" width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect class="bar" width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="610" y="18" text-anchor="end" fill="#57606A">%s</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect class="panel" x="630" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="685" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Reset view"><rect class="panel" x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Reset</text></g><g id="theme" tabindex="0" role="button" aria-label="Toggle theme"><rect class="panel" x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Light / Dark</text></g>`, height, height, height, health)
-	result.WriteString(`<defs><pattern id="ghost-stripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff1c2"/><rect width="2" height="6" fill="#f3dfaa"/></pattern></defs><style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}.dark .lane .node.violation rect:first-of-type{fill:#c92a2a}.dark .ghost rect{fill:#4a3c22}.dark #drawer-content{color:#e6edf3!important}]]></style>`)
+	result.WriteString(`<defs><pattern id="ghost-stripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff1c2"/><rect width="2" height="6" fill="#f3dfaa"/></pattern><marker id="rule-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M 0 0 L 6 3 L 0 6 z" fill="context-stroke"/></marker></defs><style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}.dark .lane .node.violation rect:first-of-type{fill:#c92a2a}.dark .ghost rect{fill:#4a3c22}.dark #drawer-content{color:#e6edf3!important}.rule-filter{cursor:pointer;text-decoration:underline}]]></style>`)
 	if scopeNumber > 0 {
 		x := 0.0
 		for _, item := range []struct{ verdict, color string }{
@@ -527,6 +571,7 @@ func Render(inputs []Input) ([]byte, error) {
   let timer = null;
   let hidePassing = false;
   let selected = null;
+  let selectedRule = null;
   function layoutLanes() {
     const offsets = new Map();
     lanes.forEach(lane => {
@@ -543,7 +588,7 @@ func Render(inputs []Input) ([]byte, error) {
   function search() {
     const query = window.prompt('Search event details');
     if (query === null) return;
-    if (focused || hidePassing || selected !== null) reset();
+    if (focused || hidePassing || selected !== null || selectedRule !== null) reset();
     const term = query.toLowerCase();
     let count = 0;
     events.forEach(event => {
@@ -570,11 +615,13 @@ func Render(inputs []Input) ([]byte, error) {
     focused = null;
     hidePassing = false;
     selected = null;
+    selectedRule = null;
     lanes.forEach(lane => { lane.style.display = ''; });
     layoutLanes();
     drawer.setAttribute('visibility', 'hidden');
     card.setAttribute('visibility', 'hidden');
     document.querySelectorAll('.async-link').forEach(link => link.setAttribute('visibility', 'hidden'));
+    document.querySelectorAll('.rule-link').forEach(link => link.setAttribute('visibility', 'hidden'));
     status.textContent = initial;
   }
   function activate(id, action) {
@@ -587,6 +634,27 @@ func Render(inputs []Input) ([]byte, error) {
   activate('search', search);
   activate('reset', reset);
   activate('theme', () => root.classList.toggle('dark'));
+  document.querySelectorAll('.rule-filter').forEach(control => {
+    function selectRule() {
+      const key = control.dataset.input + ':' + control.dataset.rule;
+      const next = selectedRule === key ? null : key;
+      reset();
+      selectedRule = next;
+      if (next === null) return;
+      let count = 0;
+      document.querySelectorAll('.rule-link').forEach(link => {
+        if (link.dataset.input === control.dataset.input && link.dataset.rule === control.dataset.rule) {
+          link.setAttribute('visibility', 'visible');
+          count++;
+        }
+      });
+      status.textContent = count ? count + ' scope relationships for ' + control.dataset.rule : 'No unambiguous event relationships available';
+    }
+    control.addEventListener('click', selectRule);
+    control.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectRule(); }
+    });
+  });
   document.querySelectorAll('.status-filter').forEach(control => {
     function select() {
       const next = selected === control.dataset.status ? null : control.dataset.status;
@@ -664,14 +732,14 @@ func Render(inputs []Input) ([]byte, error) {
       if (event.classList.contains('scope-header')) {
         const lane = event.closest('.lane');
         if (focused === event) { reset(); return; }
-        if (focused) reset();
+        if (focused || selectedRule !== null) reset();
         focused = event;
         lanes.forEach(other => { other.style.display = other === lane ? '' : 'none'; });
         layoutLanes();
         drawer.setAttribute('visibility', 'visible');
       }
       if (event.classList.contains('node')) {
-        if (focused) reset();
+        if (focused || selectedRule !== null) reset();
         focused = event;
         const lane = event.closest('.lane');
         lanes.forEach(other => { other.style.display = other === lane ? '' : 'none'; });

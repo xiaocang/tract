@@ -269,3 +269,35 @@ func TestAsyncLinksUseActualSpawnParent(t *testing.T) {
 		t.Fatal("expected only the recorded spawn-to-child link")
 	}
 }
+
+func TestPrecedesLinkRequiresUniqueObservedEvents(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", Seq: 1}
+	first := &checker.Event{ID: "first", Name: "begin", Kind: "emit", ParentID: "root", Seq: 2}
+	second := &checker.Event{ID: "second", Name: "finish", Kind: "emit", ParentID: "root", Seq: 3}
+	scope := &checker.Subtree{ScopeID: "root", Root: root, Events: []*checker.Event{root, first, second}, Close: &checker.Close{Complete: true}}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}
+	contract := &checker.Contract{Spec: checker.ContractSpec, Scope: "run", Invariants: []checker.Invariant{{ID: "ordered", Precedes: []string{"begin", "finish"}}}}
+	report, err := checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err := Render([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(svg), `class="rule-link" data-input="0" data-rule="ordered"`) || !strings.Contains(string(svg), `seq 2 &lt; 3`) {
+		t.Fatal("missing proven precedes link")
+	}
+	scope.Events = append(scope.Events, &checker.Event{ID: "duplicate", Name: "finish", Kind: "emit", ParentID: "root", Seq: 4})
+	report, err = checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err = Render([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(svg), `class="rule-link"`) {
+		t.Fatal("drew a link for ambiguous events")
+	}
+}
