@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release tag
+        id: tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "major_tag=v${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+-rc[0-9]+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "major_tag=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Tag '$TAG' does not match vX.Y.Z or vX.Y.Z-rcN" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify Go build and tests
+        run: |
+          go build ./...
+          go test ./...
+          go vet ./...
+
+      - name: Verify root action
+        uses: ./
+        with:
+          contract: examples/self-check.tract.yaml
+          evidence: examples/self-check-all.jsonl
+
+      - name: Verify lint action
+        uses: ./lint
+        with:
+          contracts: 'examples/*.behavior.yaml'
+
+      - name: Create GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping creation."
+            exit 0
+          fi
+          args=(release create "$TAG" --title "$TAG" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
+
+      - name: Update moving major tag
+        if: steps.tag.outputs.prerelease == 'false'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          MAJOR_TAG: ${{ steps.tag.outputs.major_tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -fa "$MAJOR_TAG" -m "Release $TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$MAJOR_TAG"
