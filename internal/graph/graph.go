@@ -838,35 +838,14 @@ func Render(inputs []Input) ([]byte, error) {
         const lane = event.closest('.lane');
         lanes.forEach(other => { other.style.display = other === lane ? '' : 'none'; });
         layoutLanes();
-        const nodes = events.filter(other => other.classList.contains('node'));
-        const children = new Map();
-        nodes.filter(node => node.dataset.scope === event.dataset.scope).forEach(node => {
-          if (!children.has(node.dataset.parent)) children.set(node.dataset.parent, []);
-          children.get(node.dataset.parent).push(node);
-        });
-        const subtree = new Set();
-        const pending = [event];
-        while (pending.length) {
-          const node = pending.pop();
-          if (subtree.has(node)) continue;
-          subtree.add(node);
-          (children.get(node.dataset.id) || []).forEach(child => pending.push(child));
-        }
-        let left = Infinity; let right = -Infinity;
-        subtree.forEach(node => {
-          const rect = node.querySelector('rect');
-          left = Math.min(left, Number(rect.getAttribute('x')));
-          right = Math.max(right, Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')));
-        });
-        if (!(right > left)) return;
-        nodes.forEach(node => {
-          if (!subtree.has(node)) { node.style.display = 'none'; return; }
-          const rect = node.querySelector('rect'); const text = node.querySelector('text');
-          rect.dataset.originalX = rect.getAttribute('x'); rect.dataset.originalWidth = rect.getAttribute('width');
-          const x = 12 + (Number(rect.dataset.originalX) - left) * 976 / (right - left);
-          rect.setAttribute('x', String(x)); rect.setAttribute('width', String(Number(rect.dataset.originalWidth) * 976 / (right - left)));
-          if (text) { text.dataset.originalX = text.getAttribute('x'); text.setAttribute('x', String(x + 4)); }
-          node.querySelectorAll('rect:not(:first-of-type)').forEach(marker => { marker.style.display = 'none'; });
+        let reached = false;
+        lane.querySelectorAll('.node').forEach(node => {
+          if (node === event) {
+            reached = true;
+            node.classList.add('match');
+          } else if (reached) {
+            node.style.opacity = '0.3';
+          }
         });
         drawer.setAttribute('visibility', 'visible');
       }
