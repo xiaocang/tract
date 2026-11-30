@@ -47,9 +47,22 @@ Each sample provides different evidence:
 
 ![Illustrative view of the Hello World evidence and verdicts](examples/hello/graph-preview.svg)
 
-This is a static design illustration of the sample recordings. tract does not
-yet generate graphs. Each row is a separate recording; missing blocks are
-annotations rather than recorded events.
+This illustration shows the sample recordings. Each row is a separate recording;
+missing blocks are annotations rather than recorded events.
+
+Generate an SVG from one or more evidence files:
+
+```sh
+./tract graph examples/hello/pass.jsonl examples/hello/fail.jsonl examples/hello/insuf.jsonl -o graph.svg
+./tract check examples/hello/hello.tract.yaml examples/hello/fail.jsonl --svg report.svg
+```
+
+Open the SVG in a browser and hover over a frame to inspect its event. Files
+remain separate, events are ordered only within their scope, and frame widths do
+not represent time. A check report includes the overall rule verdicts; closure
+colors show whether evidence is complete, not whether a scope passed. The
+illustration above is a design preview: zoom, filtering, folding and detailed
+rule-to-event links are not yet available in generated graphs.
 
 ```text
 $ ./tract check examples/hello/hello.tract.yaml examples/hello/pass.jsonl

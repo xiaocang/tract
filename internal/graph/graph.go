@@ -1,0 +1,115 @@
+package graph
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"sort"
+
+	"github.com/xiaocang/tract/checker"
+)
+
+type Input struct {
+	Path     string
+	Evidence *checker.Evidence
+	Report   *checker.Report
+}
+
+func escape(value string) string {
+	var output bytes.Buffer
+	_ = xml.EscapeText(&output, []byte(value))
+	return output.String()
+}
+
+func label(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
+	}
+	return value
+}
+
+func Render(inputs []Input) ([]byte, error) {
+	var body bytes.Buffer
+	y := 44
+	for index, input := range inputs {
+		if input.Evidence == nil || input.Evidence.Meta == nil {
+			return nil, fmt.Errorf("input %d has no evidence", index)
+		}
+		summary := fmt.Sprintf("File %d: %s · run %s · %s", index+1, input.Path, input.Evidence.Meta.RunID, input.Evidence.Meta.SDK)
+		if input.Report != nil {
+			status := []string{"PASS", "FAIL", "INSUF"}
+			if input.Report.Code >= 0 && input.Report.Code < len(status) {
+				summary += " · overall " + status[input.Report.Code]
+			}
+		}
+		fmt.Fprintf(&body, `<text x="12" y="%d" fill="#1F2328" font-weight="bold">%s</text>`, y, escape(label(summary, 125)))
+		y += 9
+		if input.Report != nil {
+			for _, verdict := range input.Report.Rules {
+				text := fmt.Sprintf("%s %s: %s", verdict.Status, verdict.ID, verdict.Reason)
+				fmt.Fprintf(&body, `<text x="18" y="%d" fill="#57606A"><title>%s</title>%s</text>`, y+13, escape(text), escape(label(text, 140)))
+				y += 18
+			}
+		}
+		for _, scope := range input.Evidence.Subtrees {
+			if scope == nil {
+				continue
+			}
+			closeText := "NO CLOSE RECORD"
+			if scope.Close != nil {
+				closeText = fmt.Sprintf("complete=%t pending_async=%d", scope.Close.Complete, scope.Close.PendingAsync)
+			}
+			name := scope.ScopeID
+			if scope.Root != nil {
+				name = scope.Root.Name + " · " + scope.ScopeID
+			}
+			color := "#DAFBE1"
+			if !scope.Closed() {
+				color = "#FFF1C2"
+			}
+			fmt.Fprintf(&body, `<g><title>%s</title><rect x="12" y="%d" width="976" height="20" rx="1" fill="%s"/><text x="18" y="%d" fill="#1F2328">%s</text><text x="985" y="%d" text-anchor="end" fill="#57606A">%s</text></g>`,
+				escape("trace "+scope.TraceID+" · scope "+scope.ScopeID+" · "+closeText), y, color, y+14, escape(label(name, 80)), y+14, escape(closeText))
+			y += 21
+			events := append([]*checker.Event(nil), scope.Events...)
+			sort.SliceStable(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
+			if len(events) > 0 {
+				width := 976.0 / float64(len(events))
+				for position, event := range events {
+					x := 12 + float64(position)*width
+					detail, err := json.Marshal(event)
+					if err != nil {
+						return nil, err
+					}
+					fill := "#EAF7EE"
+					if !scope.Closed() {
+						fill = "#FEF6D8"
+					} else if position%2 != 0 {
+						fill = "#DCEFE2"
+					}
+					text := fmt.Sprintf("#%d %s", event.Seq, event.Name)
+					limit := int((width - 8) / 7)
+					fmt.Fprintf(&body, `<g tabindex="0"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
+						escape(string(detail)), x, y, width, fill)
+					if event.Kind == "spawn" {
+						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, y)
+					}
+					if limit > 1 {
+						fmt.Fprintf(&body, `<text x="%.2f" y="%d" fill="#1F2328">%s</text>`, x+4, y+14, escape(label(text, limit)))
+					}
+					body.WriteString(`</g>`)
+				}
+				y += 21
+			}
+			y += 10
+		}
+		y += 8
+	}
+	height := y + 15
+	var result bytes.Buffer
+	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><rect width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="988" y="18" text-anchor="end" fill="#57606A">event order within each scope · widths are not durations</text>`, height, height, height)
+	result.Write(body.Bytes())
+	result.WriteString(`</g></svg>`)
+	return result.Bytes(), nil
+}

@@ -4,13 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 
 	"github.com/xiaocang/tract/checker"
+	"github.com/xiaocang/tract/internal/graph"
 	"github.com/xiaocang/tract/internal/lint"
 )
 
 const usage = `usage:
-  tract check <contract.tract.yaml> <evidence.jsonl>
+  tract check <contract.tract.yaml> <evidence.jsonl> [--svg <report.svg>]
+  tract graph <evidence.jsonl>... -o <graph.svg>
   tract lint [--strict] <behavior.yaml>...`
 
 // Run executes one CLI command and returns its documented exit code.
@@ -23,11 +27,18 @@ func Run(args []string, output io.Writer) (int, error) {
 		return checkCommand(args[1:], output)
 	case "lint":
 		return lintCommand(args[1:], output)
+	case "graph":
+		return graphCommand(args[1:])
 	}
 	return 3, fmt.Errorf("unknown command %q\n%s", args[0], usage)
 }
 
 func checkCommand(args []string, output io.Writer) (int, error) {
+	var svgPath string
+	if len(args) == 4 && args[2] == "--svg" {
+		svgPath = args[3]
+		args = args[:2]
+	}
 	if len(args) != 2 {
 		return 3, fmt.Errorf("check needs a contract and an evidence file\n%s", usage)
 	}
@@ -42,6 +53,11 @@ func checkCommand(args []string, output io.Writer) (int, error) {
 	report, err := checker.Check(spec, evidence)
 	if err != nil {
 		return 3, fmt.Errorf("check: %w", err)
+	}
+	if svgPath != "" {
+		if err := writeGraph(svgPath, args, []graph.Input{{Path: args[1], Evidence: evidence, Report: report}}); err != nil {
+			return 3, fmt.Errorf("svg: %w", err)
+		}
 	}
 	for _, verdict := range report.Rules {
 		fmt.Fprintf(output, "%s %s", verdict.Status, verdict.ID)
@@ -63,6 +79,51 @@ func checkCommand(args []string, output io.Writer) (int, error) {
 	}
 	fmt.Fprintf(output, "missing_closure: %d\n", len(report.ClosureMissing))
 	return report.Code, nil
+}
+
+func graphCommand(args []string) (int, error) {
+	if len(args) < 3 || args[len(args)-2] != "-o" || args[len(args)-1] == "" {
+		return 3, fmt.Errorf("graph needs evidence files and -o <graph.svg>\n%s", usage)
+	}
+	paths, output := args[:len(args)-2], args[len(args)-1]
+	var inputs []graph.Input
+	for _, path := range paths {
+		evidence, err := checker.LoadEvidence(path)
+		if err != nil {
+			return 3, fmt.Errorf("evidence %s: %w", path, err)
+		}
+		inputs = append(inputs, graph.Input{Path: path, Evidence: evidence})
+	}
+	if err := writeGraph(output, paths, inputs); err != nil {
+		return 3, fmt.Errorf("svg: %w", err)
+	}
+	return 0, nil
+}
+
+func writeGraph(path string, inputs []string, sources []graph.Input) error {
+	out, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	for _, input := range inputs {
+		in, err := filepath.Abs(input)
+		if err != nil {
+			return err
+		}
+		if in == out {
+			return fmt.Errorf("output must not overwrite an input file")
+		}
+		if a, err := os.Stat(in); err == nil {
+			if b, err := os.Stat(out); err == nil && os.SameFile(a, b) {
+				return fmt.Errorf("output must not overwrite an input file")
+			}
+		}
+	}
+	data, err := graph.Render(sources)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0644)
 }
 
 func lintCommand(args []string, output io.Writer) (int, error) {
