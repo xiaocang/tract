@@ -313,7 +313,7 @@ func Render(inputs []Input) ([]byte, error) {
 			}
 			scopeNumber++
 			verdict := scopeVerdicts[scope]
-			fmt.Fprintf(&body, `<g class="lane" data-verdict="%s">`, verdict)
+			fmt.Fprintf(&body, `<g class="lane" data-input="%d" data-verdict="%s">`, index, verdict)
 			closeText := "NO CLOSE RECORD"
 			if scope.Close != nil {
 				closeText = fmt.Sprintf("complete=%t pending_async=%d", scope.Close.Complete, scope.Close.PendingAsync)
@@ -479,7 +479,11 @@ func Render(inputs []Input) ([]byte, error) {
 		} {
 			width := 1000 * float64(counts[item.verdict]) / float64(scopeNumber)
 			if width > 0 {
-				fmt.Fprintf(&result, `<rect x="%.2f" y="27" width="%.2f" height="4" fill="%s"><title>%s: %d</title></rect>`, x, width, item.color, escape(item.verdict), counts[item.verdict])
+				name := item.verdict
+				if name == "" {
+					name = "UNATTRIBUTED"
+				}
+				fmt.Fprintf(&result, `<rect class="status-filter" data-status="%s" tabindex="0" role="button" aria-label="Show %s scopes" x="%.2f" y="27" width="%.2f" height="4" fill="%s"><title>%s: %d</title></rect>`, escape(item.verdict), escape(name), x, width, item.color, escape(name), counts[item.verdict])
 				x += width
 			}
 		}
@@ -492,6 +496,7 @@ func Render(inputs []Input) ([]byte, error) {
   const root = document.documentElement;
   const events = Array.from(document.querySelectorAll('.event'));
   const lanes = Array.from(document.querySelectorAll('.lane'));
+  const laneHeights = new Map(lanes.map(lane => [lane, lane.getBBox().height + 10]));
   const drawer = document.getElementById('drawer');
   const card = document.getElementById('card');
   const status = document.getElementById('status');
@@ -500,6 +505,19 @@ func Render(inputs []Input) ([]byte, error) {
   let focused = null;
   let timer = null;
   let hidePassing = false;
+  let selected = null;
+  function layoutLanes() {
+    const offsets = new Map();
+    lanes.forEach(lane => {
+      const input = lane.dataset.input;
+      const offset = offsets.get(input) || 0;
+      if (lane.style.display === 'none') {
+        offsets.set(input, offset + laneHeights.get(lane));
+      } else {
+        lane.setAttribute('transform', 'translate(0 ' + (-offset) + ')');
+      }
+    });
+  }
   function clear() { events.forEach(event => { event.style.opacity = ''; event.classList.remove('match'); }); }
   function search() {
     const query = window.prompt('Search event details');
@@ -530,7 +548,9 @@ func Render(inputs []Input) ([]byte, error) {
     });
     focused = null;
     hidePassing = false;
+    selected = null;
     lanes.forEach(lane => { lane.style.display = ''; });
+    layoutLanes();
     drawer.setAttribute('visibility', 'hidden');
     card.setAttribute('visibility', 'hidden');
     status.textContent = initial;
@@ -545,9 +565,25 @@ func Render(inputs []Input) ([]byte, error) {
   activate('search', search);
   activate('reset', reset);
   activate('theme', () => root.classList.toggle('dark'));
+  document.querySelectorAll('.status-filter').forEach(control => {
+    function select() {
+      const next = selected === control.dataset.status ? null : control.dataset.status;
+      reset();
+      selected = next;
+      lanes.forEach(lane => { lane.style.display = selected !== null && lane.dataset.verdict !== selected ? 'none' : ''; });
+      layoutLanes();
+    }
+    control.addEventListener('click', select);
+    control.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(); }
+    });
+  });
   activate('filter', () => {
-    hidePassing = !hidePassing;
+    const next = !hidePassing;
+    reset();
+    hidePassing = next;
     lanes.forEach(lane => { lane.style.display = hidePassing && lane.dataset.verdict === 'PASS' ? 'none' : ''; });
+    layoutLanes();
   });
   activate('copy', async () => {
     try { await navigator.clipboard.writeText(current); document.getElementById('copy-status').textContent = 'Copied'; }
@@ -602,6 +638,7 @@ func Render(inputs []Input) ([]byte, error) {
         if (focused) reset();
         focused = event;
         lanes.forEach(other => { other.style.display = other === lane ? '' : 'none'; });
+        layoutLanes();
         drawer.setAttribute('visibility', 'visible');
       }
       if (event.classList.contains('node')) {
@@ -609,6 +646,7 @@ func Render(inputs []Input) ([]byte, error) {
         focused = event;
         const lane = event.closest('.lane');
         lanes.forEach(other => { other.style.display = other === lane ? '' : 'none'; });
+        layoutLanes();
         const nodes = events.filter(other => other.classList.contains('node'));
         const children = new Map();
         nodes.filter(node => node.dataset.scope === event.dataset.scope).forEach(node => {
