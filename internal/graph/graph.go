@@ -199,6 +199,7 @@ func Render(inputs []Input) ([]byte, error) {
 	var body bytes.Buffer
 	y := 44
 	scopeNumber := 0
+	counts := map[string]int{}
 	for index, input := range inputs {
 		if input.Evidence == nil || input.Evidence.Meta == nil {
 			return nil, fmt.Errorf("input %d has no evidence", index)
@@ -229,6 +230,7 @@ func Render(inputs []Input) ([]byte, error) {
 		}
 		scopes := append([]*checker.Subtree(nil), input.Evidence.Subtrees...)
 		scopeVerdicts := make(map[*checker.Subtree]string, len(scopes))
+		forbiddenEvents := make(map[*checker.Subtree]map[string]bool, len(scopes))
 		for _, scope := range scopes {
 			if scope == nil {
 				continue
@@ -242,8 +244,25 @@ func Render(inputs []Input) ([]byte, error) {
 					return nil, fmt.Errorf("scope %s: %w", scope.ScopeID, err)
 				}
 				verdict = scopeVerdict(Input{Report: scopeReport}, scope, 1)
+				for _, result := range scopeReport.Rules {
+					if result.Status != checker.Fail || result.Kind != "invariant" {
+						continue
+					}
+					for _, invariant := range input.Contract.Invariants {
+						if invariant.ID != result.ID || invariant.When != "" || invariant.OnError != "" {
+							continue
+						}
+						for _, name := range invariant.Forbids {
+							if forbiddenEvents[scope] == nil {
+								forbiddenEvents[scope] = make(map[string]bool)
+							}
+							forbiddenEvents[scope][name] = true
+						}
+					}
+				}
 			}
 			scopeVerdicts[scope] = verdict
+			counts[verdict]++
 		}
 		rank := map[string]int{"FAIL": 0, "INSUF": 1, "PASS": 2, "": 3}
 		sort.SliceStable(scopes, func(left, right int) bool {
@@ -353,6 +372,11 @@ func Render(inputs []Input) ([]byte, error) {
 					} else if verdict == "INSUF" {
 						fill = "#FEF6D8"
 					}
+					textColor := "#1F2328"
+					if forbiddenEvents[scope][event.Name] {
+						fill = "#CF222E"
+						textColor = "#FFFFFF"
+					}
 					text := fmt.Sprintf("#%d %s", event.Seq, event.Name)
 					if len(event.Data) > 0 {
 						data, err := json.Marshal(event.Data)
@@ -377,19 +401,23 @@ func Render(inputs []Input) ([]byte, error) {
 					if err != nil {
 						return nil, err
 					}
-					fmt.Fprintf(&body, `<g class="event node" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"%s><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
-						scopeNumber, escape(event.ID), escape(event.ParentID), extra, escape(detailText), x, eventY, frameWidth, fill)
+					nodeClass := "event node"
+					if forbiddenEvents[scope][event.Name] {
+						nodeClass += " violation"
+					}
+					fmt.Fprintf(&body, `<g class="%s" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"%s><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
+						nodeClass, scopeNumber, escape(event.ID), escape(event.ParentID), extra, escape(detailText), x, eventY, frameWidth, fill)
 					if parent := byID[event.ParentID]; parent != nil && parent.Kind == "spawn" {
 						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, eventY)
 					}
 					if limit > 1 {
-						fmt.Fprintf(&body, `<text x="%.2f" y="%d" fill="#1F2328">%s</text>`, x+4, eventY+14, escape(label(text, limit)))
+						fmt.Fprintf(&body, `<text x="%.2f" y="%d" fill="%s">%s</text>`, x+4, eventY+14, textColor, escape(label(text, limit)))
 					}
 					body.WriteString(`</g>`)
 				}
 				if !scope.Closed() {
 					x := 12 + float64(len(events))*width
-					fmt.Fprintf(&body, `<g class="ghost"><rect x="%.2f" y="%d" width="%.2f" height="20" fill="#FEF6D8" stroke="#BF8700" stroke-dasharray="4 2"/><text x="%.2f" y="%d" fill="#6A4B00">%s</text></g>`,
+					fmt.Fprintf(&body, `<g class="ghost"><rect x="%.2f" y="%d" width="%.2f" height="20" fill="url(#ghost-stripe)" stroke="#BF8700" stroke-dasharray="4 2"/><text x="%.2f" y="%d" fill="#6A4B00">%s</text></g>`,
 						x, y, width, x+4, y+14, escape(label("incomplete closure", int((width-8)/7))))
 				}
 				y += 21 * (maxDepth + 1)
@@ -402,7 +430,19 @@ func Render(inputs []Input) ([]byte, error) {
 	height := y + 160
 	var result bytes.Buffer
 	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><style><![CDATA[.node{cursor:pointer}.dark .background{fill:#171b21}.dark text{fill:#e6edf3}.dark .bar{fill:#252a31}.dark .panel{fill:#252a31;stroke:#51606e}.dark .node rect:first-of-type{fill:#29434d;stroke:#171b21}.dark .scope-header rect{fill:#163829}.dark .scope-header.incomplete rect{fill:#4e3410}.match rect:first-of-type{stroke:#0969da;stroke-width:2}]]></style><rect class="background" width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect class="bar" width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="610" y="18" text-anchor="end" fill="#57606A">order within scope · widths are not durations</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect class="panel" x="630" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="685" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Reset view"><rect class="panel" x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Reset</text></g><g id="theme" tabindex="0" role="button" aria-label="Toggle theme"><rect class="panel" x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Light / Dark</text></g>`, height, height, height)
-	result.WriteString(`<style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}]]></style>`)
+	result.WriteString(`<defs><pattern id="ghost-stripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff1c2"/><rect width="2" height="6" fill="#f3dfaa"/></pattern></defs><style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}.dark .lane .node.violation rect:first-of-type{fill:#c92a2a}.dark .ghost rect{fill:#4a3c22}]]></style>`)
+	if scopeNumber > 0 {
+		x := 0.0
+		for _, item := range []struct{ verdict, color string }{
+			{"FAIL", "#cf222e"}, {"INSUF", "#bf8700"}, {"PASS", "#2da44e"}, {"", "#8c959f"},
+		} {
+			width := 1000 * float64(counts[item.verdict]) / float64(scopeNumber)
+			if width > 0 {
+				fmt.Fprintf(&result, `<rect x="%.2f" y="27" width="%.2f" height="4" fill="%s"><title>%s: %d</title></rect>`, x, width, item.color, escape(item.verdict), counts[item.verdict])
+				x += width
+			}
+		}
+	}
 	result.Write(body.Bytes())
 	fmt.Fprintf(&result, `<rect class="bar" x="0" y="%d" width="1000" height="24" fill="#F6F8FA"/><text id="status" x="12" y="%d" fill="#57606A">Hover for details · click to inspect · Esc resets · / searches</text><g id="drawer" visibility="hidden"><rect class="panel" x="10" y="%d" width="980" height="105" fill="#FFFFFF" stroke="#D0D7DE"/><text x="20" y="%d" fill="#1F2328">Selected event details</text><text id="drawer-text" x="20" y="%d" fill="#57606A"></text><g id="copy" role="button" tabindex="0"><rect class="panel" x="20" y="%d" width="110" height="22" fill="#FFFFFF" stroke="#D0D7DE"/><text x="28" y="%d" fill="#0969DA">Copy details</text></g><text id="copy-status" x="145" y="%d" fill="#57606A"></text></g>`, y, y+16, y+29, y+47, y+66, y+76, y+91, y+91)
 	fmt.Fprintf(&result, `<g id="filter" role="button" tabindex="0" aria-label="Toggle passing scopes"><rect class="panel" x="862" y="%d" width="126" height="19" fill="#FFFFFF" stroke="#D0D7DE"/><text x="873" y="%d" fill="#0969DA">Hide PASS</text></g>`, y+2, y+16)

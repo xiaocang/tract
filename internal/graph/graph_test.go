@@ -166,3 +166,23 @@ func TestContractEvaluatesEachScopeSeparately(t *testing.T) {
 		}
 	}
 }
+
+func TestForbiddenEventIsMarkedOnlyForUnconditionalInvariant(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope"}
+	event := &checker.Event{ID: "bad", Name: "bad", Kind: "emit", ParentID: "root"}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{{
+		ScopeID: "root", Root: root, Events: []*checker.Event{root, event}, Close: &checker.Close{Complete: true},
+	}}}
+	contract := &checker.Contract{Spec: checker.ContractSpec, Scope: "run", Invariants: []checker.Invariant{{ID: "no_bad", Forbids: []string{"bad"}}}}
+	report, err := checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err := Render([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(svg), `class="event node violation"`) {
+		t.Fatal("forbidden event was not marked")
+	}
+}
