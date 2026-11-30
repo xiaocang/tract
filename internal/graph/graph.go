@@ -248,22 +248,6 @@ func Render(inputs []Input) ([]byte, error) {
 		if input.Evidence == nil || input.Evidence.Meta == nil {
 			return nil, fmt.Errorf("input %d has no evidence", index)
 		}
-		summary := fmt.Sprintf("File %d: %s · run %s · %s", index+1, input.Path, input.Evidence.Meta.RunID, input.Evidence.Meta.SDK)
-		if input.Report != nil {
-			status := []string{"PASS", "FAIL", "INSUF"}
-			if input.Report.Code >= 0 && input.Report.Code < len(status) {
-				summary += " · overall " + status[input.Report.Code]
-			}
-		}
-		fmt.Fprintf(&body, `<text x="12" y="%d" fill="#1F2328" font-weight="bold">%s</text>`, y, escape(label(summary, 125)))
-		y += 9
-		if input.Report != nil {
-			for _, verdict := range input.Report.Rules {
-				text := fmt.Sprintf("%s %s: %s", verdict.Status, verdict.ID, verdict.Reason)
-				fmt.Fprintf(&body, `<text class="rule-filter" tabindex="0" role="button" data-input="%d" data-rule="%s" x="18" y="%d" fill="#57606A"><title>Show available event relationships for %s</title>%s</text>`, index, escape(verdict.ID), y+13, escape(verdict.ID), escape(label(text, 140)))
-				y += 18
-			}
-		}
 		matches := 0
 		if input.Report != nil {
 			for _, candidate := range input.Evidence.Subtrees {
@@ -599,6 +583,25 @@ func Render(inputs []Input) ([]byte, error) {
 		}
 		y += 8
 	}
+	for index, input := range inputs {
+		summary := fmt.Sprintf("File %d: %s · run %s · %s", index+1, input.Path, input.Evidence.Meta.RunID, input.Evidence.Meta.SDK)
+		if input.Report != nil {
+			status := []string{"PASS", "FAIL", "INSUF"}
+			if input.Report.Code >= 0 && input.Report.Code < len(status) {
+				summary += " · overall " + status[input.Report.Code]
+			}
+		}
+		fmt.Fprintf(&body, `<text x="12" y="%d" fill="#1F2328" font-weight="bold">%s</text>`, y, escape(label(summary, 125)))
+		y += 9
+		if input.Report != nil {
+			for _, verdict := range input.Report.Rules {
+				text := fmt.Sprintf("%s %s: %s", verdict.Status, verdict.ID, verdict.Reason)
+				fmt.Fprintf(&body, `<text class="rule-filter" tabindex="0" role="button" data-input="%d" data-rule="%s" x="18" y="%d" fill="#57606A"><title>Show available event relationships for %s</title>%s</text>`, index, escape(verdict.ID), y+13, escape(verdict.ID), escape(label(text, 140)))
+				y += 18
+			}
+		}
+		y += 8
+	}
 	height := y + 360
 	var result bytes.Buffer
 	health := fmt.Sprintf("scope-only: %d FAIL · %d INSUF · %d PASS · %d unrated", counts["FAIL"], counts["INSUF"], counts["PASS"], counts[""])
@@ -769,6 +772,9 @@ func Render(inputs []Input) ([]byte, error) {
   });
   events.forEach(event => {
     const json = event.dataset.json;
+    event.addEventListener('dblclick', () => {
+      if (focused === event) reset();
+    });
     event.addEventListener('mouseenter', pointer => {
       let summary = {};
       try { summary = JSON.parse(json); } catch (_) {}
