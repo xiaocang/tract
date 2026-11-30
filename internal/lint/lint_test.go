@@ -241,3 +241,18 @@ func TestOptionalDomainMustBeString(t *testing.T) {
 		})
 	}
 }
+
+func TestInvalidFieldsIncludeGuidance(t *testing.T) {
+	report := lintText(t, "spec: tract-behavior/0.1\nkind: behavior\ndomain: 42\nrules:\n  - broken\n  - id: ''\n")
+	for _, code := range []string{"domain", "rule-shape", "rule-id", "description"} {
+		found := false
+		for _, finding := range report.Findings {
+			if finding.Code == code && strings.Contains(finding.Message, "; ") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing guidance for %s: %+v", code, report.Findings)
+		}
+	}
+}
