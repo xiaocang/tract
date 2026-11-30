@@ -573,8 +573,29 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 				if !scope.Closed() {
 					x := 12 + float64(len(events))*width
-					fmt.Fprintf(&body, `<g class="ghost"><rect x="%.2f" y="%d" width="%.2f" height="20" fill="url(#ghost-stripe)" stroke="#BF8700" stroke-dasharray="4 2"/><text x="%.2f" y="%d" fill="#6A4B00">%s</text></g>`,
-						x, y, width, x+4, y+14, escape(label("incomplete closure", int((width-8)/7))))
+					ghostText := "incomplete closure"
+					if input.Contract != nil && scopeReports[scope] != nil {
+						observed := make(map[string]bool, len(scope.Events))
+						for _, event := range scope.Events {
+							observed[event.Name] = true
+						}
+						var missing []string
+						for _, invariant := range input.Contract.Invariants {
+							if invariant.When != "" || invariant.OnError != "" {
+								continue
+							}
+							for _, name := range invariant.Requires {
+								if !observed[name] {
+									missing = append(missing, name)
+								}
+							}
+						}
+						if len(missing) > 0 {
+							ghostText = "not observed: " + strings.Join(missing, ", ") + " · no close"
+						}
+					}
+					fmt.Fprintf(&body, `<g class="ghost"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" fill="url(#ghost-stripe)" stroke="#BF8700" stroke-dasharray="4 2"/><text x="%.2f" y="%d" fill="#6A4B00">%s</text></g>`,
+						escape(ghostText), x, y, width, x+4, y+14, escape(label(ghostText, int((width-8)/7))))
 				}
 				y += 21 * (maxDepth + 1)
 			}

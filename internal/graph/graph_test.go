@@ -231,6 +231,9 @@ func TestContractEvaluatesEachScopeSeparately(t *testing.T) {
 			t.Errorf("missing scope-only %s", verdict)
 		}
 	}
+	if !strings.Contains(string(svg), `<title>not observed: done · no close</title>`) {
+		t.Error("missing unobserved required event in incomplete scope")
+	}
 }
 
 func TestForbiddenEventIsMarkedOnlyForUnconditionalInvariant(t *testing.T) {
