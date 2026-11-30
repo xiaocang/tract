@@ -834,6 +834,13 @@ func TestInvalidIDsExplainAcceptedFormat(t *testing.T) {
 	}
 }
 
+func TestDuplicateIDsExplainHowToFix(t *testing.T) {
+	_, err := ParseContract([]byte("spec: tract/0.1\nscope: s\nrules:\n  - id: same\n    when: 'true'\n    requires: [x]\ninvariants:\n  - id: same\n    requires: [x]\n"))
+	if err == nil || !strings.Contains(err.Error(), "give each rule and invariant a unique id") {
+		t.Fatalf("expected duplicate ID guidance, got %v", err)
+	}
+}
+
 func TestDegradedDependencyThroughExists(t *testing.T) {
 	// `lost` is reported degraded and never occurs. The rule's condition
 	// depends on its absence, so its absence proves nothing: INSUF, not PASS.

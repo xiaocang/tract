@@ -206,7 +206,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 			return nil, fmt.Errorf("invalid rule id %q; use a lowercase letter followed by lowercase letters, digits, or underscores", r.ID)
 		}
 		if prev, dup := seen[r.ID]; dup {
-			return nil, fmt.Errorf("duplicate id %q (also a %s)", r.ID, prev)
+			return nil, fmt.Errorf("duplicate id %q (also a %s); give each rule and invariant a unique id", r.ID, prev)
 		}
 		seen[r.ID] = "rule"
 		owner := fmt.Sprintf("rule %q", r.ID)
@@ -246,7 +246,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 			return nil, fmt.Errorf("invalid invariant id %q; use a lowercase letter followed by lowercase letters, digits, or underscores", inv.ID)
 		}
 		if prev, dup := seen[inv.ID]; dup {
-			return nil, fmt.Errorf("duplicate id %q (also a %s)", inv.ID, prev)
+			return nil, fmt.Errorf("duplicate id %q (also a %s); give each rule and invariant a unique id", inv.ID, prev)
 		}
 		seen[inv.ID] = "invariant"
 		owner := fmt.Sprintf("invariant %q", inv.ID)
