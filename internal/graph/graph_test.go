@@ -61,7 +61,7 @@ func TestScopeHeaderPreservesRootEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `class="event"`) || !strings.Contains(string(data), "secret_key") || !strings.Contains(string(data), "external") {
+	if !strings.Contains(string(data), `class="scope-header incomplete event"`) || !strings.Contains(string(data), "secret_key") || !strings.Contains(string(data), "external") {
 		t.Fatal("root event details are not searchable in the scope header")
 	}
 }
