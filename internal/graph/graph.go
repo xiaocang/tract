@@ -311,7 +311,7 @@ func Render(inputs []Input) ([]byte, error) {
 				closeText = fmt.Sprintf("complete=%t pending_async=%d", scope.Close.Complete, scope.Close.PendingAsync)
 			}
 			name := scope.ScopeID
-			detail := "trace " + scope.TraceID + " · scope " + scope.ScopeID + " · " + closeText
+			detail := fmt.Sprintf("file %d: %s · run %s · trace %s · scope %s · %s", index+1, input.Path, input.Evidence.Meta.RunID, scope.TraceID, scope.ScopeID, closeText)
 			class := "scope-header"
 			if !scope.Closed() {
 				class += " incomplete"
@@ -332,6 +332,7 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 				attributes += extra
 			}
+			name = fmt.Sprintf("File %d · %s", index+1, name)
 			color := "#DAFBE1"
 			if !scope.Closed() {
 				color = "#FFF1C2"
