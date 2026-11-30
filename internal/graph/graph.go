@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/xiaocang/tract/checker"
 )
@@ -524,6 +525,65 @@ func Render(inputs []Input) ([]byte, error) {
 						arcY := min(from.y, to.y) - 8
 						fmt.Fprintf(&body, `<g class="rule-link" data-input="%d" data-rule="%s" visibility="hidden" pointer-events="none"><path d="M %.2f %d Q %.2f %d %.2f %d" fill="none" stroke="%s" stroke-width="2" marker-end="url(#rule-arrow)"/><text x="%.2f" y="%d" text-anchor="middle" fill="%s">seq %d %s %d</text></g>`,
 							index, escape(invariant.ID), from.x, from.y, (from.x+to.x)/2, arcY, to.x, to.y, color, (from.x+to.x)/2, arcY-2, color, first.Seq, escape(operator), second.Seq)
+					}
+					for _, invariant := range input.Contract.Invariants {
+						if len(invariant.Preserve) == 0 || invariant.When != "" {
+							continue
+						}
+						var status checker.Status
+						for _, result := range scopeReports[scope].Rules {
+							if result.ID == invariant.ID {
+								status = result.Status
+								break
+							}
+						}
+						var first, second *checker.Event
+						firstCount, secondCount := 0, 0
+						for _, event := range scope.Events {
+							if event.Name == invariant.From {
+								first, firstCount = event, firstCount+1
+							}
+							if event.Name == invariant.To {
+								second, secondCount = event, secondCount+1
+							}
+						}
+						if firstCount != 1 || secondCount != 1 {
+							continue
+						}
+						from, fromOK := points[first.ID]
+						to, toOK := points[second.ID]
+						if !fromOK || !toOK {
+							continue
+						}
+						var fields []string
+						for _, field := range invariant.Preserve {
+							firstValue, firstOK := first.Data[field]
+							secondValue, secondOK := second.Data[field]
+							if !firstOK || !secondOK {
+								continue
+							}
+							firstJSON, err := json.Marshal(firstValue)
+							if err != nil {
+								return nil, err
+							}
+							secondJSON, err := json.Marshal(secondValue)
+							if err != nil {
+								return nil, err
+							}
+							fields = append(fields, fmt.Sprintf("%s: %s → %s", field, firstJSON, secondJSON))
+						}
+						if len(fields) == 0 {
+							continue
+						}
+						color := "#0969DA"
+						if status == checker.Fail {
+							color = "#CF222E"
+						} else if status != checker.Pass {
+							color = "#9A6700"
+						}
+						arcY := min(from.y, to.y) - 8
+						fmt.Fprintf(&body, `<g class="rule-link" data-input="%d" data-rule="%s" visibility="hidden" pointer-events="none"><path d="M %.2f %d Q %.2f %d %.2f %d" fill="none" stroke="%s" stroke-width="2" marker-end="url(#rule-arrow)"/><text x="%.2f" y="%d" text-anchor="middle" fill="%s">%s</text></g>`,
+							index, escape(invariant.ID), from.x, from.y, (from.x+to.x)/2, arcY, to.x, to.y, color, (from.x+to.x)/2, arcY-2, color, escape(label(strings.Join(fields, " · "), 100)))
 					}
 				}
 				if !scope.Closed() {

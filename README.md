@@ -71,8 +71,9 @@ scope alone, so this diagnostic can differ from the overall result across all
 scopes. Without a contract, colors show closure rather than whether a scope
 passed. Hide PASS hides only scopes with a scope-only PASS.
 Click a rule in a check report to display available event relationships.
-Currently only `precedes` invariants with one unambiguous occurrence of each
-event are drawn; other rules do not yet have relationship overlays. The
+Currently `precedes` and `preserve` invariants with one unambiguous occurrence
+of each event are drawn when the necessary data is present. Other rules do
+not yet have relationship overlays. The
 illustration above is a design preview, and folding is not yet available.
 
 ```text

@@ -320,3 +320,35 @@ func TestPrecedesLinkCanUseScopeRoot(t *testing.T) {
 		t.Fatal("missing relationship from scope root")
 	}
 }
+
+func TestPreserveLinkShowsExactObservedValues(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", Seq: 1}
+	first := &checker.Event{ID: "first", Name: "before", Kind: "emit", ParentID: "root", Seq: 2, Data: map[string]any{"value": json.Number("9007199254740993")}}
+	second := &checker.Event{ID: "second", Name: "after", Kind: "emit", ParentID: "root", Seq: 3, Data: map[string]any{"value": json.Number("9007199254740992")}}
+	scope := &checker.Subtree{ScopeID: "root", Root: root, Events: []*checker.Event{root, first, second}, Close: &checker.Close{Complete: true}}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}
+	contract := &checker.Contract{Spec: checker.ContractSpec, Scope: "run", Invariants: []checker.Invariant{{ID: "unchanged", Preserve: []string{"value"}, From: "before", To: "after"}}}
+	report, err := checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err := Render([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(svg), `data-rule="unchanged"`) || !strings.Contains(string(svg), `value: 9007199254740993 → 9007199254740992`) {
+		t.Fatal("missing exact preserve values")
+	}
+	delete(second.Data, "value")
+	report, err = checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err = Render([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(svg), `class="rule-link"`) {
+		t.Fatal("drew a value comparison for a missing field")
+	}
+}
