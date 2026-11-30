@@ -30,25 +30,50 @@ func label(value string, limit int) string {
 	return value
 }
 
-func eventDepth(event *checker.Event, byID map[string]*checker.Event, rootID string) (int, bool) {
-	seen := map[string]bool{event.ID: true}
-	depth := 0
-	parentID := event.ParentID
-	for parentID != "" && parentID != rootID {
-		parent := byID[parentID]
-		if parent == nil || seen[parentID] {
-			return 0, false
+type depthResult struct {
+	depth int
+	valid bool
+}
+
+func eventDepth(event *checker.Event, byID map[string]*checker.Event, rootID string, cache map[string]depthResult) (int, bool) {
+	path := []*checker.Event{}
+	seen := map[string]bool{}
+	current := event
+	base := depthResult{depth: -1, valid: true}
+	for {
+		if result, ok := cache[current.ID]; ok {
+			base = result
+			break
 		}
-		seen[parentID] = true
-		depth++
-		parentID = parent.ParentID
+		if seen[current.ID] {
+			base = depthResult{}
+			break
+		}
+		seen[current.ID] = true
+		path = append(path, current)
+		if current.ParentID == "" || current.ParentID == rootID {
+			break
+		}
+		current = byID[current.ParentID]
+		if current == nil {
+			base = depthResult{}
+			break
+		}
 	}
-	return depth, true
+	for index := len(path) - 1; index >= 0; index-- {
+		if base.valid {
+			base.depth++
+		}
+		cache[path[index].ID] = base
+	}
+	result := cache[event.ID]
+	return result.depth, result.valid
 }
 
 func Render(inputs []Input) ([]byte, error) {
 	var body bytes.Buffer
 	y := 44
+	scopeNumber := 0
 	for index, input := range inputs {
 		if input.Evidence == nil || input.Evidence.Meta == nil {
 			return nil, fmt.Errorf("input %d has no evidence", index)
@@ -73,6 +98,7 @@ func Render(inputs []Input) ([]byte, error) {
 			if scope == nil {
 				continue
 			}
+			scopeNumber++
 			closeText := "NO CLOSE RECORD"
 			if scope.Close != nil {
 				closeText = fmt.Sprintf("complete=%t pending_async=%d", scope.Close.Complete, scope.Close.PendingAsync)
@@ -121,9 +147,10 @@ func Render(inputs []Input) ([]byte, error) {
 			if len(events) > 0 {
 				width := 976.0 / float64(len(events))
 				maxDepth := 0
+				depthCache := make(map[string]depthResult, len(events))
 				for position, event := range events {
 					x := 12 + float64(position)*width
-					depth, resolved := eventDepth(event, byID, rootID)
+					depth, resolved := eventDepth(event, byID, rootID, depthCache)
 					if depth > maxDepth {
 						maxDepth = depth
 					}
@@ -144,8 +171,8 @@ func Render(inputs []Input) ([]byte, error) {
 					if !resolved {
 						detailText += " (parent chain unresolved within this scope)"
 					}
-					fmt.Fprintf(&body, `<g class="event node" tabindex="0"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
-						escape(detailText), x, eventY, width, fill)
+					fmt.Fprintf(&body, `<g class="event node" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
+						scopeNumber, escape(event.ID), escape(event.ParentID), escape(detailText), x, eventY, width, fill)
 					if event.Kind == "spawn" {
 						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, eventY)
 					}
@@ -198,6 +225,7 @@ func Render(inputs []Input) ([]byte, error) {
         rect.setAttribute('x', rect.dataset.originalX);
         rect.setAttribute('width', rect.dataset.originalWidth);
         if (text) text.setAttribute('x', text.dataset.originalX);
+        event.querySelectorAll('rect:not(:first-of-type)').forEach(marker => { marker.style.display = ''; });
       }
     });
     focused = null;
@@ -248,11 +276,36 @@ func Render(inputs []Input) ([]byte, error) {
       if (event.classList.contains('node')) {
         if (focused) reset();
         focused = event;
-        events.forEach(other => { if (other.classList.contains('node') && other !== event) other.style.display = 'none'; });
-        const rect = event.querySelector('rect'); const text = event.querySelector('text');
-        rect.dataset.originalX = rect.getAttribute('x'); rect.dataset.originalWidth = rect.getAttribute('width');
-        rect.setAttribute('x', '12'); rect.setAttribute('width', '976');
-        if (text) { text.dataset.originalX = text.getAttribute('x'); text.setAttribute('x', '18'); }
+        const nodes = events.filter(other => other.classList.contains('node'));
+        const children = new Map();
+        nodes.filter(node => node.dataset.scope === event.dataset.scope).forEach(node => {
+          if (!children.has(node.dataset.parent)) children.set(node.dataset.parent, []);
+          children.get(node.dataset.parent).push(node);
+        });
+        const subtree = new Set();
+        const pending = [event];
+        while (pending.length) {
+          const node = pending.pop();
+          if (subtree.has(node)) continue;
+          subtree.add(node);
+          (children.get(node.dataset.id) || []).forEach(child => pending.push(child));
+        }
+        let left = Infinity; let right = -Infinity;
+        subtree.forEach(node => {
+          const rect = node.querySelector('rect');
+          left = Math.min(left, Number(rect.getAttribute('x')));
+          right = Math.max(right, Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')));
+        });
+        if (!(right > left)) return;
+        nodes.forEach(node => {
+          if (!subtree.has(node)) { node.style.display = 'none'; return; }
+          const rect = node.querySelector('rect'); const text = node.querySelector('text');
+          rect.dataset.originalX = rect.getAttribute('x'); rect.dataset.originalWidth = rect.getAttribute('width');
+          const x = 12 + (Number(rect.dataset.originalX) - left) * 976 / (right - left);
+          rect.setAttribute('x', String(x)); rect.setAttribute('width', String(Number(rect.dataset.originalWidth) * 976 / (right - left)));
+          if (text) { text.dataset.originalX = text.getAttribute('x'); text.setAttribute('x', String(x + 4)); }
+          node.querySelectorAll('rect:not(:first-of-type)').forEach(marker => { marker.style.display = 'none'; });
+        });
         drawer.setAttribute('visibility', 'visible');
       }
     });

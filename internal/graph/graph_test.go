@@ -3,6 +3,7 @@ package graph
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -42,15 +43,34 @@ func TestEventDepthUsesOnlyKnownParentChains(t *testing.T) {
 	orphan := &checker.Event{ID: "orphan", ParentID: "other-file"}
 	cycle := &checker.Event{ID: "cycle", ParentID: "cycle"}
 	byID := map[string]*checker.Event{"root": root, "parent": parent, "child": child, "orphan": orphan, "cycle": cycle}
+	cache := make(map[string]depthResult)
 	for _, tc := range []struct {
 		event *checker.Event
 		depth int
 		valid bool
 	}{{parent, 0, true}, {child, 1, true}, {orphan, 0, false}, {cycle, 0, false}} {
-		depth, valid := eventDepth(tc.event, byID, root.ID)
+		depth, valid := eventDepth(tc.event, byID, root.ID, cache)
 		if depth != tc.depth || valid != tc.valid {
 			t.Errorf("%s: got (%d, %t), want (%d, %t)", tc.event.ID, depth, valid, tc.depth, tc.valid)
 		}
+	}
+}
+
+func TestEventDepthCachesLongCycle(t *testing.T) {
+	const count = 8000
+	byID := make(map[string]*checker.Event, count)
+	for index := 0; index < count; index++ {
+		id := fmt.Sprint(index)
+		byID[id] = &checker.Event{ID: id, ParentID: fmt.Sprint((index + 1) % count)}
+	}
+	cache := make(map[string]depthResult, count)
+	for _, event := range byID {
+		if _, valid := eventDepth(event, byID, "root", cache); valid {
+			t.Fatal("cycle unexpectedly resolved")
+		}
+	}
+	if len(cache) != count {
+		t.Fatalf("cached %d of %d events", len(cache), count)
 	}
 }
 
