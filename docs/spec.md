@@ -1,0 +1,171 @@
+# RFC 0001 — Tract 0.1
+
+**Status:** Draft, implemented in part by the current proof of concept.
+
+Tract checks whether recorded program behavior satisfies a contract. It evaluates a versioned executable contract against one evidence session and reports `PASS`, `FAIL`, or `INSUF` for each rule and invariant. This RFC defines the contract formats and evaluation model. [RFC 0002](evidence-protocol.md) defines the evidence format.
+
+## 1. Inputs and responsibilities
+
+| Document | File convention | Format identifier | Role |
+| --- | --- | --- | --- |
+| Behavior contract | `*.behavior.yaml` | `spec: tract-behavior/0.1`, `kind: behavior` | Describe requirements in prose and lint their wording. |
+| Executable contract | `*.tract.yaml` | `spec: tract/0.1` | Define how to select scopes and decide requirements from evidence. |
+| Evidence session | `*.jsonl` | First record has `type: "meta"` and `spec: "tract-evidence/0.1"` | Supply observed events and the information needed to judge completeness. |
+
+The format identifiers are required. Missing, mistyped, legacy, mixed, or unsupported headers are invalid. The filenames are conventions. A behavior contract and an executable contract may share a filename stem and rule IDs for review. The checker takes the executable contract and evidence as its two inputs. The association with behavior prose is maintained by the author.
+
+A test driver, SDK, or adapter records raw facts such as amounts, error objects, and response bodies. The checker derives counts, comparisons, and verdicts from those facts. Evidence collection and the accuracy of the producer's instrumentation are outside the checker. The same valid contract and evidence can be checked locally or by the composite GitHub Action.
+
+## 2. Behavior contracts (`tract-behavior/0.1`)
+
+A behavior contract is a single YAML mapping document with unique keys.
+
+| Root key | Requirement |
+| --- | --- |
+| `spec` | Required string `tract-behavior/0.1`. |
+| `kind` | Required string `behavior`. |
+| `domain` | Optional string. |
+| `rules` | Required non-empty sequence of rule mappings. |
+
+Each rule has a unique, non-empty string `id` and a non-empty string `description` that uses uppercase [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords such as `MUST`, `MUST NOT`, `SHOULD`, and `MAY`.
+
+The reference `tract lint` reports the following schema findings. Unknown root keys are reported in key order.
+
+| Code | Severity | Condition |
+| --- | --- | --- |
+| `spec` | `ERROR` | Missing, mistyped, or unsupported format identifier. |
+| `kind` | `ERROR` | Missing or invalid `kind`. |
+| `domain` | `ERROR` | Supplied `domain` is not a string. |
+| `rules` | `ERROR` | Missing, empty, or non-sequence `rules`. |
+| `rule-shape` | `ERROR` | A rule entry is not a mapping. |
+| `rule-id` | `ERROR` | Missing, empty, or non-string rule ID. |
+| `duplicate-id` | `ERROR` | A rule ID already appears in this document. |
+| `description` | `ERROR` | Missing, blank, or non-string rule description. |
+| `dependency-inversion` | `ERROR` | A rule supplies `applies_to`. |
+| `unknown-field` | `ERROR` at the root, `WARN` in a rule | An unrecognized key. |
+
+Beyond the schema and the exit codes in §6, the deterministic wording checks are defined by the implementation. The current catalog emits `ERROR` for `rfc2119-keyword` (no uppercase keyword) and `vague-term` (a catalogued vague term). It emits `WARN` for `rfc2119-lowercase` (non-uppercase keyword), `missing-condition` (no recognized trigger word), `implementation-leak` (a recognized implementation detail), `compound-rule` (more than two `MUST` tokens), and `long-rule` (more than 50 whitespace-delimited words). The [reference linter](../internal/lint/lint.go) defines the exact recognizers.
+
+## 3. Executable contracts (`tract/0.1`)
+
+An executable contract is a single YAML mapping document with unique, known keys.
+
+| Root key | Requirement |
+| --- | --- |
+| `spec` | Required string `tract/0.1`. |
+| `scope` | Required non-blank scope event name. |
+| `description` | Optional string. |
+| `hit_policy` | Optional `first` (default) or `unique`. |
+| `rules` | Optional sequence of decision rules. |
+| `invariants` | Optional sequence of independent checks. |
+
+At least one rule or invariant is required. Their IDs share one namespace and must match `^[a-z][a-z0-9_]*$`.
+
+Scope selectors and event-name operands in rules and invariant primitives accept non-blank strings. Use dot-separated identifier names such as `payment.attempt` throughout a contract so those names can also appear in expressions (see §5).
+
+Use explicit keys and omit unused optional fields for portability. The stricter YAML validation in §3.2 applies to invariant mappings. At the root and in decision rules, the Go reader accepts YAML merge keys subject to known-field checks. A null or empty `hit_policy` selects `first`, and null `rules`, `invariants`, `requires`, or `forbids` is treated as omitted. Empty root sequences are allowed if the other sequence contains a check. A supplied empty decision-rule event list is invalid.
+
+### 3.1. Decision rules
+
+A rule has a required `id` and a non-blank `when` expression. It must specify `requires`, `forbids`, or both. Each supplied list must contain at least one non-blank event name. `note` is an optional string. The rule checks those event names over the entire matching scope.
+
+### 3.2. Invariants
+
+An invariant has a required `id`, an optional `when` expression, and exactly one primitive. Unknown keys (including YAML merge key `<<`), duplicate keys, explicit nulls, blank scalars, empty sequences, and operands outside the selected primitive are invalid.
+
+| Primitive | Operands | What it checks |
+| --- | --- | --- |
+| `requires` | Non-empty list of event names. | Every named event occurs. |
+| `forbids` | Non-empty list of event names. | Every named event is absent. |
+| `precedes` | Exactly two event names `[a, b]`. | One occurrence of each is needed. `a.seq < b.seq` passes, reverse order or a tie fails, and missing or repeated occurrences give `INSUF`. |
+| `preserve` | Non-empty list of field names, plus `from` and `to` event names. | One occurrence of each event is needed. Compare the named top-level keys of their `data` objects. Different observed values fail. Missing keys or missing or repeated events give `INSUF` unless another field establishes a failure. |
+| `count` | Event name and `bound` as a string with `==`, `<=`, `>=`, `<`, or `>` followed by a non-negative integer fitting the checker's `int`. | Check a bound on occurrences. An observed excess can fail before closure. A shortfall needs reliable closure and healthy instrumentation to fail. A pass needs both. |
+| `on_error` | Event name and at least one of `requires` or `forbids`, each supplied as a non-empty event list. | Check events strictly after each matching error occurrence. |
+| `async_from` | Spawn event name and `target` event name. | Check the immediate parent of every observed target occurrence. |
+| `assert` | Non-blank expression. | `true` gives `PASS`, `false` gives `FAIL`, and an unknown or non-boolean result gives `INSUF`. |
+
+The `count` invariant treats a count as final only after reliable closure. This applies even when an observed count already satisfies a `>=` or `>` bound and later events could only increase it.
+
+For `on_error`, the triggering event must carry a non-null `err` object. The optional `when` is evaluated for each error event, with `err` bound to that occurrence. An unknown filter contributes `INSUF`. A known `false` skips the occurrence. Follow-up checks use only same-scope events whose `seq` is strictly greater than the trigger's. At least one error must exercise the invariant across the selected scopes to pass.
+
+Scopes with no matching observed error are neutral, including scopes that are still open, provided no error filter was unknown. Closure can still matter for an observed trigger when a required or forbidden follow-up is absent.
+
+For `async_from`, the scope must be reliably closed, the target must occur at least once, and instrumentation for both names must be healthy. Otherwise the scope contributes `INSUF`. With those conditions met, each target must have a non-empty `parent_id` equal to the `id` of a same-scope event whose name matches `async_from` and whose `kind` is `spawn`. A missing, unknown, wrong-name, wrong-kind, or cross-scope parent fails the check. The invariant uses the recorded link and does not compare the parent and target `seq` values.
+
+## 4. Evaluation and verdicts
+
+1. Select every scope whose root event name equals the contract's `scope`. Each check reads only the events with that scope's exact `scope_id`.
+2. Evaluate decision rules per scope. With `first`, only the first rule whose `when` is true can apply, provided every earlier condition was known false. An earlier unknown condition prevents a later true condition from claiming the scope. A rule that only matched after a selected rule was preempted. With `unique`, every true condition is a match, and multiple matches in any scope fail all decision rules.
+3. Evaluate invariants independently. A false `when` skips a scope and an unknown `when` contributes `INSUF`. The `on_error` primitive evaluates its filter per error occurrence as specified above.
+4. Aggregate each rule or invariant across the selected scopes with precedence `FAIL` > `INSUF` > `PASS`. Unexercised checks give `INSUF`, including checks with no selected scopes and rules with only preempted matches.
+
+Under `unique`, an unknown condition contributes `INSUF` to its own rule. It does not block a different rule with a known true condition from being evaluated and potentially passing. Only two or more known true conditions in the same scope establish a uniqueness violation.
+
+A reliable close record and healthy instrumentation for the event name are required to prove absence. For `requires`, a missing event with that proof yields `FAIL`, otherwise it yields `INSUF`. For `forbids`, an observed event yields `FAIL`, and its absence needs that proof to pass. The same rules apply to the eligible follow-ups of an `on_error` check. See [scope closure and degraded instrumentation](evidence-protocol.md#4-closure-and-degraded-instrumentation).
+
+A verdict that references a degraded event becomes `INSUF` unless a failure has already been established. This includes primitive operands and exact event names in `exists`, `count`, `field`, `sum`, `any`, and `followed_by`. Bare dotted paths contribute the event prefixes resolved against the selected scopes. Checks that need reliable evidence to establish a failure, such as a missing required event or `async_from`, apply that requirement before deciding the verdict.
+
+If `payment.attempt` is degraded and never appears in the selected scopes, the bare path in `payment.attempt.status == 503 || other.ok` cannot register that dependency. With `other.ok` true, the expression can support a `PASS`. Using `field(payment.attempt, status)` in the same expression registers the exact event name and makes the otherwise passing verdict `INSUF`. Use explicit functions such as `field` and `exists` when the dependency must be tracked even without an observed event.
+
+The contract's `scope` selector is not itself a dependency. Listing the scope root's name in `meta.degraded` does not downgrade a verdict that only reads other event names, because a scope root that was recorded is still evidence that the scope ran. If a rule or invariant names the scope root as an operand, or reads it through `exists` or `field`, that reference makes the degraded name count. To downgrade an otherwise passing verdict when the producer reports degraded scope capture, explicitly reference the scope root, for example with `exists(order.process)`.
+
+## 5. Expressions
+
+`when` and `assert` share a closed expression language. Operators in descending precedence are `!`, `+` and `-`, comparisons (`==`, `!=`, `>`, `>=`, `<`, `<=`, `in`), `&&`, and `||`. Parentheses group expressions. Arithmetic is left-associative. A comparison accepts at most one comparison operator at its level, so `a < b < c` is a syntax error.
+
+### 5.1. Literals
+
+| Literal | Syntax |
+| --- | --- |
+| String | `'...'` or `"..."`. The opening quote determines the closing quote. The other quote is allowed inside the string. Backslashes are ordinary characters and cannot escape the delimiter. These rules apply after decoding the YAML scalar. |
+| Number | One or more ASCII digits, optionally followed by `.` and zero or more digits. A preceding `-` token makes a negative literal. `0`, `2.`, `0.5`, and `-2.5` are valid. A missing leading digit, scientific notation, a leading `+`, and unary `-` on a non-literal are invalid. |
+| Boolean or null | `true`, `false`, or `null`. |
+| List | Comma-separated literals in brackets, such as `[1, 'ready', null]`. An empty list, nested lists, and a trailing comma are allowed. A member may be parenthesized, but must still be a literal. Paths, function calls, and computed members are invalid. |
+
+### 5.2. Operators and types
+
+| Operator | Evaluation |
+| --- | --- |
+| `+`, `-` | Exact rational addition or subtraction. Both operands must be numeric. Unknown or non-numeric operands produce `unknown`. |
+| `<`, `<=`, `>`, `>=` | Exact rational ordering. Both operands must be numeric. Unknown or non-numeric operands produce `unknown`. |
+| `==`, `!=` | Equality and its negation. Numbers compare as exact rationals (`1 == 1.0`). Arrays compare element by element in order. Objects compare recursively by key and value, independent of key order. Different types compare unequal (`1 == "1"` is `false`). An unknown operand produces `unknown`. |
+| `in` | Tests whether the left operand equals any element of the right-hand list using the equality rules above. An unknown operand or a right-hand value that is not a list produces `unknown`. |
+
+Boolean expressions use `true`, `false`, and `unknown`. Negation preserves `unknown`. Conjunction yields `false` if either side is false and `true` only when both sides are true. Disjunction yields `true` if either side is true and `false` only when both sides are false. All other combinations yield `unknown`.
+
+A non-boolean value is `unknown` in a predicate, including a `when`, an `assert`, an operand of `!`, `&&`, or `||`, and the predicate in `any`. The surrounding boolean operator can still decide a result, as in `false && 1`, which is `false`.
+
+### 5.3. Paths and built-in functions
+
+A bare dotted path uses the longest prefix that matches a recorded event name in the current scope. If the entire path is the event name, it is `true` when present and `unknown` when absent. A remaining path reads from that event's `data` object. When an event occurs more than once, every occurrence must provide the field and agree on its value. Missing fields and conflicting values are unknown. An explicit JSON `null` at the leaf is a known value and compares equal to `null`. Event name and field path arguments to functions are dot-separated identifiers, with each segment matching `[A-Za-z_][A-Za-z0-9_]*`.
+
+| Form | Result |
+| --- | --- |
+| `exists(event)` | `true` for an observed event. On a miss, `false` requires reliable closure and healthy instrumentation for the name, otherwise `unknown`. |
+| `count(event)` | Number of occurrences. Requires reliable closure and healthy instrumentation for the name. |
+| `field(event, path)` | Reads `event.data` using repeated-event agreement. A missing event or field, conflicting values, or degraded instrumentation yields `unknown`. |
+| `any(event, predicate)` | Evaluates the predicate per occurrence with `it.data` and `it.err` bound to that occurrence. One `true` decides `true`. Otherwise a false result requires reliable closure, healthy instrumentation for the name, and no unknown predicate results. A closed, healthy empty set returns `false`. |
+| `followed_by(event, minimum)` | Inside `any`, counts occurrences of `event` with `seq` strictly greater than the bound occurrence's. The positive integer literal `minimum` is satisfied once enough occurrences are observed. With a shortfall, `false` requires reliable closure and healthy instrumentation for the name, otherwise `unknown`. |
+| `sum(event, path)` | Exact sum of the numeric field values. Requires reliable closure and healthy instrumentation for the name. The empty set sums to zero. Missing, null, or non-numeric fields yield `unknown`. |
+| `contains(text, fragment)` | Case-sensitive substring test. An empty string fragment is valid. Missing, null, or non-string operands yield `unknown`. |
+
+`it.data`, `it.err`, and `followed_by` bind to the nearest enclosing `any`. At the occurrence level, an absent or null `data` or `err` resolves to `null`, an empty object is a distinct value, and a child path through null or an absent key is unknown. `err` and `err.*` are valid only inside `on_error.when`.
+
+## 6. CLI and CI
+
+Run the binary against the repository's [order contract](../examples/order.tract.yaml) and [evidence](../examples/order-all.jsonl). The [behavior contract](../examples/order.behavior.yaml) documents the associated requirements. The two scopes cover order rejection and successful checkout, and the checks derive totals, later attempt counts, and response checks from raw event fields.
+
+```sh
+go build -o tract ./cmd/tract
+./tract lint --strict examples/order.behavior.yaml
+./tract check examples/order.tract.yaml examples/order-all.jsonl
+```
+
+| Exit code | `tract check` | `tract lint` |
+| --- | --- | --- |
+| `0` | Every verdict is `PASS`. | No errors, and no warnings with `--strict`. |
+| `1` | At least one verdict is `FAIL`. | Errors, or warnings with `--strict`. |
+| `2` | At least one verdict is `INSUF` and none is `FAIL`. | Unused. |
+| `3` | Invalid contract or evidence, file I/O error, or CLI usage error. | Malformed YAML, duplicate keys, multiple YAML documents, file I/O error, or CLI usage error. |
+
+The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands write human-readable reports. The `check` report includes `missing_closure`, which counts selected scopes that lack a `close` record. The stdout layout and diagnostic wording are outside the stable CLI contract. Automation can use the exit codes above and run the checker and linter as separate [GitHub Actions steps](ci.md).

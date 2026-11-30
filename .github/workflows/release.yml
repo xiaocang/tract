@@ -32,6 +32,8 @@ jobs:
           fi
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
@@ -54,23 +56,22 @@ jobs:
         with:
           contracts: 'examples/*.behavior.yaml'
 
-      - name: Create GitHub release
+      - name: Prepare dependency license notices
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; skipping creation."
-            exit 0
-          fi
-          args=(release create "$TAG" --title "$TAG" --generate-notes)
-          if [ "$PRERELEASE" = "true" ]; then
-            args+=(--prerelease)
-          fi
-          gh "${args[@]}"
+          go mod download gopkg.in/yaml.v3
+          yaml_dir="$(go list -m -f '{{.Dir}}' gopkg.in/yaml.v3)"
+          mkdir -p third_party/yaml
+          cp "$yaml_dir/LICENSE" "$yaml_dir/NOTICE" third_party/yaml/
+
+      - name: Build and publish release packages
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: v2.20.3
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Update moving major tag
         if: steps.tag.outputs.prerelease == 'false'

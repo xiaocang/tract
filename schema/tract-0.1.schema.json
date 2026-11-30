@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/xiaocang/tract/master/schema/tract-0.1.schema.json",
+  "title": "Tract executable contract 0.1",
+  "description": "Structural editor assistance for tract/0.1 contracts. Expression strings are validated by tract itself.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec",
+    "scope"
+  ],
+  "properties": {
+    "spec": {
+      "const": "tract/0.1",
+      "description": "Executable contract format version."
+    },
+    "scope": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "description": "Root event name selecting scope subtrees."
+    },
+    "description": {
+      "type": "string"
+    },
+    "hit_policy": {
+      "enum": [
+        "first",
+        "unique"
+      ],
+      "default": "first"
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/invariant"
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "rules"
+      ],
+      "properties": {
+        "rules": {
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "required": [
+        "invariants"
+      ],
+      "properties": {
+        "invariants": {
+          "minItems": 1
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "eventName": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*"
+    },
+    "nameList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/eventName"
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "when"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": ".*\\S.*",
+          "description": "Closed tract expression; syntax is checked by tract."
+        },
+        "requires": {
+          "$ref": "#/$defs/nameList"
+        },
+        "forbids": {
+          "$ref": "#/$defs/nameList"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "requires"
+          ]
+        },
+        {
+          "required": [
+            "forbids"
+          ]
+        }
+      ]
+    },
+    "invariantBase": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": ".*\\S.*",
+          "description": "Optional closed tract expression; syntax is checked by tract."
+        }
+      }
+    },
+    "invariant": {
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "requires"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "requires": {
+                  "$ref": "#/$defs/nameList"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "forbids"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "forbids": {
+                  "$ref": "#/$defs/nameList"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "precedes"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "precedes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "$ref": "#/$defs/eventName"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "preserve",
+                "from",
+                "to"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "preserve": {
+                  "$ref": "#/$defs/nameList"
+                },
+                "from": {
+                  "$ref": "#/$defs/eventName"
+                },
+                "to": {
+                  "$ref": "#/$defs/eventName"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "count",
+                "bound"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "count": {
+                  "$ref": "#/$defs/eventName"
+                },
+                "bound": {
+                  "type": "string",
+                  "pattern": "^\\s*(==|<=|>=|<|>)\\s*\\d+\\s*$"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "on_error"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "on_error": {
+                  "$ref": "#/$defs/eventName"
+                },
+                "requires": {
+                  "$ref": "#/$defs/nameList"
+                },
+                "forbids": {
+                  "$ref": "#/$defs/nameList"
+                }
+              },
+              "anyOf": [
+                {
+                  "required": [
+                    "requires"
+                  ]
+                },
+                {
+                  "required": [
+                    "forbids"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "async_from",
+                "target"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "async_from": {
+                  "$ref": "#/$defs/eventName"
+                },
+                "target": {
+                  "$ref": "#/$defs/eventName"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/invariantBase"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "assert"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "assert": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": ".*\\S.*"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
