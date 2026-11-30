@@ -467,7 +467,7 @@ func Render(inputs []Input) ([]byte, error) {
 					if parent == nil || parent.Kind != "spawn" || !parentOK || !childOK {
 						continue
 					}
-					fmt.Fprintf(&body, `<path class="async-link" data-scope="%d" data-from="%s" data-to="%s" d="M %.2f %d C %.2f %d %.2f %d %.2f %d" fill="none" stroke="#8250DF" stroke-width="1.5" stroke-dasharray="3 2" pointer-events="none" visibility="hidden"/>`,
+					fmt.Fprintf(&body, `<path class="async-link" data-scope="%d" data-from="%s" data-to="%s" d="M %.2f %d C %.2f %d %.2f %d %.2f %d" fill="none" stroke="#8250DF" stroke-width="1.5" stroke-dasharray="3 2" pointer-events="none"/>`,
 						scopeNumber, escape(parent.ID), escape(event.ID), parentPoint.x, parentPoint.y+20, parentPoint.x, childPoint.y, childPoint.x, parentPoint.y+20, childPoint.x, childPoint.y)
 				}
 				if input.Contract != nil && scopeReports[scope] != nil {
@@ -583,6 +583,8 @@ func Render(inputs []Input) ([]byte, error) {
 		}
 		y += 8
 	}
+	fmt.Fprintf(&body, `<text x="12" y="%d" fill="#57606A">Left to right: sequence within each scope · width: subtree range, not duration · purple dashed line: async parent → child</text>`, y)
+	y += 20
 	for index, input := range inputs {
 		summary := fmt.Sprintf("File %d: %s · run %s · %s", index+1, input.Path, input.Evidence.Meta.RunID, input.Evidence.Meta.SDK)
 		if input.Report != nil {
@@ -710,7 +712,6 @@ func Render(inputs []Input) ([]byte, error) {
     layoutLanes();
     drawer.setAttribute('visibility', 'hidden');
     card.setAttribute('visibility', 'hidden');
-    document.querySelectorAll('.async-link').forEach(link => link.setAttribute('visibility', 'hidden'));
     document.querySelectorAll('.rule-link').forEach(link => link.setAttribute('visibility', 'hidden'));
     status.textContent = initial;
   }
@@ -779,11 +780,6 @@ func Render(inputs []Input) ([]byte, error) {
       let summary = {};
       try { summary = JSON.parse(json); } catch (_) {}
       status.textContent = (summary.name || 'scope') + ' · ' + (summary.kind || 'scope');
-      if ((!focused || focused.classList.contains('scope-header')) && event.classList.contains('node')) {
-        document.querySelectorAll('.async-link').forEach(link => {
-          if (link.dataset.scope === event.dataset.scope && (link.dataset.from === event.dataset.id || link.dataset.to === event.dataset.id)) link.setAttribute('visibility', 'visible');
-        });
-      }
       clearTimeout(timer);
       timer = setTimeout(() => {
         let data = {};
@@ -815,7 +811,7 @@ func Render(inputs []Input) ([]byte, error) {
         card.setAttribute('visibility', 'visible');
       }, 120);
     });
-    event.addEventListener('mouseleave', () => { clearTimeout(timer); card.setAttribute('visibility', 'hidden'); document.querySelectorAll('.async-link').forEach(link => link.setAttribute('visibility', 'hidden')); status.textContent = initial; });
+    event.addEventListener('mouseleave', () => { clearTimeout(timer); card.setAttribute('visibility', 'hidden'); status.textContent = initial; });
     event.addEventListener('click', () => {
       clearTimeout(timer);
       card.setAttribute('visibility', 'hidden');
