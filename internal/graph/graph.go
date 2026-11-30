@@ -320,6 +320,7 @@ func Render(inputs []Input) ([]byte, error) {
 			}
 			scopeNumber++
 			verdict := scopeVerdicts[scope]
+			laneStart := y
 			fmt.Fprintf(&body, `<g class="lane" data-input="%d" data-verdict="%s">`, index, verdict)
 			closeText := "NO CLOSE RECORD"
 			if scope.Close != nil {
@@ -593,7 +594,7 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 				y += 21 * (maxDepth + 1)
 			}
-			body.WriteString(`</g>`)
+			fmt.Fprintf(&body, `<metadata data-lane-height="%d"/></g>`, y-laneStart+10)
 			y += 10
 		}
 		y += 8
@@ -627,7 +628,7 @@ func Render(inputs []Input) ([]byte, error) {
   const root = document.documentElement;
   const events = Array.from(document.querySelectorAll('.event'));
   const lanes = Array.from(document.querySelectorAll('.lane'));
-  const laneHeights = new Map(lanes.map(lane => [lane, lane.getBBox().height + 10]));
+  const laneHeights = new Map(lanes.map(lane => [lane, Number(lane.querySelector('[data-lane-height]').dataset.laneHeight)]));
   const drawer = document.getElementById('drawer');
   const card = document.getElementById('card');
   const status = document.getElementById('status');
