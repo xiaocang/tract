@@ -321,10 +321,12 @@
                   "$ref": "#/$defs/eventName"
                 },
                 "requires": {
-                  "$ref": "#/$defs/nameList"
+                  "$ref": "#/$defs/nameList",
+                  "type": "array"
                 },
                 "forbids": {
-                  "$ref": "#/$defs/nameList"
+                  "$ref": "#/$defs/nameList",
+                  "type": "array"
                 }
               },
               "anyOf": [
