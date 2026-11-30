@@ -2,6 +2,7 @@ package graph
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -83,5 +84,16 @@ func TestScopeHeaderPreservesRootEvidence(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `class="scope-header incomplete event"`) || !strings.Contains(string(data), "secret_key") || !strings.Contains(string(data), "external") {
 		t.Fatal("root event details are not searchable in the scope header")
+	}
+}
+
+func TestEventAttributesPreserveNumericPrecision(t *testing.T) {
+	event := &checker.Event{Data: map[string]any{"large": json.Number("9007199254740993")}}
+	attributes, err := eventAttributes(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(attributes, "9007199254740993") {
+		t.Fatal("large number lost precision")
 	}
 }

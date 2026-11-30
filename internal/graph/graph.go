@@ -35,6 +35,55 @@ type depthResult struct {
 	valid bool
 }
 
+func eventAttributes(event *checker.Event) (string, error) {
+	type field struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	}
+	var fields []field
+	var collect func(string, any, bool) error
+	collect = func(key string, value any, flatten bool) error {
+		if object, ok := value.(map[string]any); ok && flatten {
+			keys := make([]string, 0, len(object))
+			for child := range object {
+				keys = append(keys, child)
+			}
+			sort.Strings(keys)
+			for _, child := range keys {
+				if err := collect(key+"."+child, object[child], false); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		fields = append(fields, field{Key: key, Value: string(raw)})
+		return nil
+	}
+	keys := make([]string, 0, len(event.Data))
+	for key := range event.Data {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if err := collect(key, event.Data[key], true); err != nil {
+			return "", err
+		}
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	errorJSON, err := json.Marshal(event.Err)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(` data-fields="%s" data-error="%s"`, escape(string(encoded)), escape(string(errorJSON))), nil
+}
+
 func eventDepth(event *checker.Event, byID map[string]*checker.Event, rootID string, cache map[string]depthResult) (int, bool) {
 	path := []*checker.Event{}
 	seen := map[string]bool{}
@@ -119,6 +168,11 @@ func Render(inputs []Input) ([]byte, error) {
 				detail += " · " + string(rootJSON)
 				class += " event"
 				attributes = ` tabindex="0"`
+				extra, err := eventAttributes(scope.Root)
+				if err != nil {
+					return nil, err
+				}
+				attributes += extra
 			}
 			color := "#DAFBE1"
 			if !scope.Closed() {
@@ -171,8 +225,12 @@ func Render(inputs []Input) ([]byte, error) {
 					if !resolved {
 						detailText += " (parent chain unresolved within this scope)"
 					}
-					fmt.Fprintf(&body, `<g class="event node" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
-						scopeNumber, escape(event.ID), escape(event.ParentID), escape(detailText), x, eventY, width, fill)
+					extra, err := eventAttributes(event)
+					if err != nil {
+						return nil, err
+					}
+					fmt.Fprintf(&body, `<g class="event node" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"%s><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
+						scopeNumber, escape(event.ID), escape(event.ParentID), extra, escape(detailText), x, eventY, width, fill)
 					if event.Kind == "spawn" {
 						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, eventY)
 					}
@@ -268,15 +326,11 @@ func Render(inputs []Input) ([]byte, error) {
         line((data.name || 'scope') + '  [' + (data.kind || 'scope') + ']  #' + (data.seq ?? ''), '#1f2328');
         line((data.trace_id || '') + ' · ' + (data.scope_id || '') + ' · id ' + (data.id || ''), '#57606a');
         if (data.parent_id) line('parent ' + data.parent_id, '#57606a');
-        if (data.err) line('ERR  see details', '#cf222e');
-        const fields = Object.entries(data.data || {}).flatMap(([key, value]) =>
-          value && typeof value === 'object' && !Array.isArray(value)
-            ? Object.entries(value).map(([child, item]) => [key + '.' + child, item])
-            : [[key, value]]);
+        if (event.dataset.error && event.dataset.error !== 'null') line('ERR  ' + event.dataset.error, '#cf222e');
+        const fields = JSON.parse(event.dataset.fields || 'null') || [];
         if (fields.length) line('DATA', '#57606a');
-        fields.slice(0, 6).forEach(([key, value]) => {
-          const display = typeof value === 'number' ? '[number: see details]' : JSON.stringify(value);
-          line(key + ': ' + display, typeof value === 'string' ? '#0a3069' : '#0550ae');
+        fields.slice(0, 6).forEach(({key, value}) => {
+          line(key + ': ' + value, value.startsWith('"') ? '#0a3069' : '#0550ae');
         });
         if (fields.length > 6) line('+' + (fields.length - 6) + ' more fields', '#57606a');
         document.getElementById('card-background').setAttribute('height', String(y + 4));
