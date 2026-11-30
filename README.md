@@ -84,8 +84,7 @@ Keep it out of CI; only the deterministic lint gates a merge.
 ```
 
 Start with [the example contract](examples/self-check.tract.yaml) and
-[evidence](examples/self-check-all.jsonl), or read [SPEC.md](SPEC.md) for the
-normative `tract/0.1`, `tract-behavior/0.1`, and `tract-evidence/0.1` formats.
+[evidence](examples/self-check-all.jsonl).
 A contract selects a scope by event name, then specifies rules and invariants
 for the events in that scope. The evidence begins with a `meta` record and
 contains `event` and `close` records. Each event belongs to a `trace_id` and a
@@ -110,6 +109,11 @@ are:
 
 Use the built binary to observe these exit codes; `go run` does not preserve a
 program's nonzero exit code.
+
+## Protocol RFCs
+
+- [RFC 0001 — Tract 0.1](docs/rfc-0001-tract.md) covers behavior contracts, executable contracts, and how Tract decides verdicts.
+- [RFC 0002 — Tract Evidence 0.1](docs/rfc-0002-tract-evidence.md) covers the JSON Lines format for evidence producers, with a worked example.
 
 ## Current limitations
 
