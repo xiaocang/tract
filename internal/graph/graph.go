@@ -465,11 +465,14 @@ func Render(inputs []Input) ([]byte, error) {
     if (query === null) return;
     if (focused) reset();
     const term = query.toLowerCase();
+    let count = 0;
     events.forEach(event => {
       const match = event.querySelector('title').textContent.toLowerCase().includes(term);
       event.style.opacity = match ? '1' : '0.2';
       event.classList.toggle('match', !!term && match);
+      if (term && match) count++;
     });
+    status.textContent = term ? count + ' matching events' : initial;
   }
   function reset() {
     clear();
@@ -552,9 +555,19 @@ func Render(inputs []Input) ([]byte, error) {
       document.getElementById('drawer-text').textContent = title.length > 120 ? title.slice(0, 117) + '…' : title;
       document.getElementById('copy-status').textContent = '';
       drawer.setAttribute('visibility', 'visible');
+      if (event.classList.contains('scope-header')) {
+        const lane = event.closest('.lane');
+        if (focused === event) { reset(); return; }
+        if (focused) reset();
+        focused = event;
+        lanes.forEach(other => { other.style.display = other === lane ? '' : 'none'; });
+        drawer.setAttribute('visibility', 'visible');
+      }
       if (event.classList.contains('node')) {
         if (focused) reset();
         focused = event;
+        const lane = event.closest('.lane');
+        lanes.forEach(other => { other.style.display = other === lane ? '' : 'none'; });
         const nodes = events.filter(other => other.classList.contains('node'));
         const children = new Map();
         nodes.filter(node => node.dataset.scope === event.dataset.scope).forEach(node => {
@@ -590,7 +603,7 @@ func Render(inputs []Input) ([]byte, error) {
     });
   });
   document.addEventListener('keydown', event => {
-    if (event.key === '/') { event.preventDefault(); search(); }
+    if (event.key === '/' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f')) { event.preventDefault(); search(); }
     if (event.key === 'Escape') reset();
     if (event.key.toLowerCase() === 'c' && current) document.getElementById('copy').dispatchEvent(new MouseEvent('click'));
   });
