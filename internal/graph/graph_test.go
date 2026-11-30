@@ -147,6 +147,46 @@ func TestEventAttributesPreserveNumericPrecision(t *testing.T) {
 	}
 }
 
+func TestEventDetailsArePrettyJSONWithoutNativeTooltip(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", Data: map[string]any{"large": json.Number("9007199254740993")}}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{{
+		ScopeID: "root", Root: root, Events: []*checker.Event{root},
+	}}}
+	svg, err := Render([]Input{{Evidence: evidence}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(svg))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			t.Fatalf("event not found: %v", err)
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok || start.Name.Local != "g" {
+			continue
+		}
+		attributes := make(map[string]string)
+		for _, attribute := range start.Attr {
+			attributes[attribute.Name.Local] = attribute.Value
+		}
+		if !strings.Contains(attributes["class"], "scope-header") {
+			continue
+		}
+		if !strings.Contains(attributes["data-json"], "\n  ") || !strings.Contains(attributes["data-json"], "9007199254740993") || !json.Valid([]byte(attributes["data-json"])) {
+			t.Fatalf("invalid or imprecise pretty JSON: %q", attributes["data-json"])
+		}
+		next, err := decoder.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if element, ok := next.(xml.StartElement); ok && element.Name.Local == "title" {
+			t.Fatal("native tooltip remains on event")
+		}
+		return
+	}
+}
+
 func TestScopeVerdictRequiresUniqueMatchingScope(t *testing.T) {
 	scope := &checker.Subtree{Root: &checker.Event{Name: "run"}}
 	input := Input{Evidence: &checker.Evidence{Subtrees: []*checker.Subtree{scope}}, Report: &checker.Report{Scope: "run", Code: 1}}

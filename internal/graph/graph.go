@@ -177,7 +177,11 @@ func eventAttributes(event *checker.Event) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(` data-fields="%s" data-error="%s"`, escape(string(encoded)), escape(string(errorJSON))), nil
+	prettyJSON, err := json.MarshalIndent(event, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(` data-fields="%s" data-error="%s" data-json="%s"`, escape(string(encoded)), escape(string(errorJSON)), escape(string(prettyJSON))), nil
 }
 
 func eventDepth(event *checker.Event, byID map[string]*checker.Event, rootID string, cache map[string]depthResult) (int, bool) {
@@ -355,7 +359,7 @@ func Render(inputs []Input) ([]byte, error) {
 			if verdict != "" {
 				closeText = verdict + " (scope-only) · " + closeText
 			}
-			fmt.Fprintf(&body, `<g class="%s"%s><title>%s</title><rect x="12" y="%d" width="976" height="20" rx="1" fill="%s"/><text x="18" y="%d" fill="#1F2328">%s</text><text x="985" y="%d" text-anchor="end" fill="#57606A">%s</text></g>`,
+			fmt.Fprintf(&body, `<g class="%s"%s data-detail="%s"><rect x="12" y="%d" width="976" height="20" rx="1" fill="%s"/><text x="18" y="%d" fill="#1F2328">%s</text><text x="985" y="%d" text-anchor="end" fill="#57606A">%s</text></g>`,
 				class, attributes, escape(detail), y, color, y+14, escape(label(name, 80)), y+14, escape(closeText))
 			y += 21
 			events := append([]*checker.Event(nil), scope.Events...)
@@ -452,7 +456,7 @@ func Render(inputs []Input) ([]byte, error) {
 					if forbiddenEvents[scope][event.Name] {
 						nodeClass += " violation"
 					}
-					fmt.Fprintf(&body, `<g class="%s" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"%s><title>%s</title><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
+					fmt.Fprintf(&body, `<g class="%s" tabindex="0" data-scope="%d" data-id="%s" data-parent="%s"%s data-detail="%s"><rect x="%.2f" y="%d" width="%.2f" height="20" rx="1" fill="%s" stroke="#FFFFFF"/>`,
 						nodeClass, scopeNumber, escape(event.ID), escape(event.ParentID), extra, escape(detailText), x, eventY, frameWidth, fill)
 					if parent := byID[event.ParentID]; parent != nil && parent.Kind == "spawn" {
 						fmt.Fprintf(&body, `<rect x="%.2f" y="%d" width="2" height="20" fill="#8250DF"/>`, x+1, eventY)
@@ -484,10 +488,10 @@ func Render(inputs []Input) ([]byte, error) {
 		}
 		y += 8
 	}
-	height := y + 160
+	height := y + 360
 	var result bytes.Buffer
 	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><style><![CDATA[.node{cursor:pointer}.dark .background{fill:#171b21}.dark text{fill:#e6edf3}.dark .bar{fill:#252a31}.dark .panel{fill:#252a31;stroke:#51606e}.dark .node rect:first-of-type{fill:#29434d;stroke:#171b21}.dark .scope-header rect{fill:#163829}.dark .scope-header.incomplete rect{fill:#4e3410}.match rect:first-of-type{stroke:#0969da;stroke-width:2}]]></style><rect class="background" width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect class="bar" width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="610" y="18" text-anchor="end" fill="#57606A">order within scope · widths are not durations</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect class="panel" x="630" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="685" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Reset view"><rect class="panel" x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Reset</text></g><g id="theme" tabindex="0" role="button" aria-label="Toggle theme"><rect class="panel" x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Light / Dark</text></g>`, height, height, height)
-	result.WriteString(`<defs><pattern id="ghost-stripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff1c2"/><rect width="2" height="6" fill="#f3dfaa"/></pattern></defs><style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}.dark .lane .node.violation rect:first-of-type{fill:#c92a2a}.dark .ghost rect{fill:#4a3c22}]]></style>`)
+	result.WriteString(`<defs><pattern id="ghost-stripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff1c2"/><rect width="2" height="6" fill="#f3dfaa"/></pattern></defs><style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}.dark .lane .node.violation rect:first-of-type{fill:#c92a2a}.dark .ghost rect{fill:#4a3c22}.dark #drawer-content{color:#e6edf3!important}]]></style>`)
 	if scopeNumber > 0 {
 		x := 0.0
 		for _, item := range []struct{ verdict, color string }{
@@ -505,7 +509,7 @@ func Render(inputs []Input) ([]byte, error) {
 		}
 	}
 	result.Write(body.Bytes())
-	fmt.Fprintf(&result, `<rect class="bar" x="0" y="%d" width="1000" height="24" fill="#F6F8FA"/><text id="status" x="12" y="%d" fill="#57606A">Hover for details · click to inspect · Esc resets · / searches</text><g id="drawer" visibility="hidden"><rect class="panel" x="10" y="%d" width="980" height="105" fill="#FFFFFF" stroke="#D0D7DE"/><text x="20" y="%d" fill="#1F2328">Selected event details</text><text id="drawer-text" x="20" y="%d" fill="#57606A"></text><g id="copy" role="button" tabindex="0"><rect class="panel" x="20" y="%d" width="110" height="22" fill="#FFFFFF" stroke="#D0D7DE"/><text x="28" y="%d" fill="#0969DA">Copy details</text></g><text id="copy-status" x="145" y="%d" fill="#57606A"></text></g>`, y, y+16, y+29, y+47, y+66, y+76, y+91, y+91)
+	fmt.Fprintf(&result, `<rect class="bar" x="0" y="%d" width="1000" height="24" fill="#F6F8FA"/><text id="status" x="12" y="%d" fill="#57606A">Hover for details · click to inspect · Esc resets · / searches</text><g id="drawer" visibility="hidden"><rect class="panel" x="10" y="%d" width="980" height="320" fill="#FFFFFF" stroke="#D0D7DE"/><text x="20" y="%d" fill="#1F2328">Selected event JSON</text><foreignObject x="20" y="%d" width="960" height="250"><div xmlns="http://www.w3.org/1999/xhtml" id="drawer-content" style="height:100%%;overflow:auto;color:#1f2328;font:11px ui-monospace,monospace"><pre id="drawer-text" style="margin:0;white-space:pre"></pre></div></foreignObject><g id="copy" role="button" tabindex="0"><rect class="panel" x="20" y="%d" width="110" height="22" fill="#FFFFFF" stroke="#D0D7DE"/><text x="28" y="%d" fill="#0969DA">Copy JSON</text></g><text id="copy-status" x="145" y="%d" fill="#57606A"></text></g>`, y, y+16, y+29, y+47, y+56, y+310, y+325, y+325)
 	fmt.Fprintf(&result, `<g id="filter" role="button" tabindex="0" aria-label="Toggle passing scopes"><rect class="panel" x="862" y="%d" width="126" height="19" fill="#FFFFFF" stroke="#D0D7DE"/><text x="873" y="%d" fill="#0969DA">Hide PASS</text></g>`, y+2, y+16)
 	result.WriteString(`<g id="card" visibility="hidden" pointer-events="none"><rect id="card-background" class="panel" x="0" y="0" width="320" height="74" rx="3" fill="#FFFFFF" stroke="#D0D7DE"/><g id="card-content"/></g></g><script><![CDATA[
 (() => {
@@ -542,7 +546,7 @@ func Render(inputs []Input) ([]byte, error) {
     const term = query.toLowerCase();
     let count = 0;
     events.forEach(event => {
-      const match = event.querySelector('title').textContent.toLowerCase().includes(term);
+      const match = event.dataset.detail.toLowerCase().includes(term);
       event.style.opacity = match ? '1' : '0.2';
       event.classList.toggle('match', !!term && match);
       if (term && match) count++;
@@ -607,9 +611,11 @@ func Render(inputs []Input) ([]byte, error) {
     catch (_) { document.getElementById('copy-status').textContent = 'Copy unavailable'; }
   });
   events.forEach(event => {
-    const title = event.querySelector('title').textContent;
+    const json = event.dataset.json;
     event.addEventListener('mouseenter', pointer => {
-      status.textContent = title.slice(0, 130);
+      let summary = {};
+      try { summary = JSON.parse(json); } catch (_) {}
+      status.textContent = (summary.name || 'scope') + ' · ' + (summary.kind || 'scope');
       if (focused && focused.classList.contains('scope-header') && event.classList.contains('node')) {
         document.querySelectorAll('.async-link').forEach(link => {
           if (link.dataset.scope === event.dataset.scope && (link.dataset.from === event.dataset.id || link.dataset.to === event.dataset.id)) link.setAttribute('visibility', 'visible');
@@ -617,9 +623,8 @@ func Render(inputs []Input) ([]byte, error) {
       }
       clearTimeout(timer);
       timer = setTimeout(() => {
-        const start = title.indexOf('{');
         let data = {};
-        try { data = JSON.parse(title.slice(start).replace(/ \(parent chain unresolved within this scope\)$/, '')); } catch (_) {}
+        try { data = JSON.parse(json); } catch (_) {}
         const content = document.getElementById('card-content');
         content.replaceChildren();
         let y = 18;
@@ -650,8 +655,8 @@ func Render(inputs []Input) ([]byte, error) {
     event.addEventListener('click', () => {
       clearTimeout(timer);
       card.setAttribute('visibility', 'hidden');
-      current = title;
-      document.getElementById('drawer-text').textContent = title.length > 120 ? title.slice(0, 117) + '…' : title;
+      current = json;
+      document.getElementById('drawer-text').textContent = json;
       document.getElementById('copy-status').textContent = '';
       drawer.setAttribute('visibility', 'visible');
       if (event.classList.contains('scope-header')) {
