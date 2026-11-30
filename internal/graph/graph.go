@@ -490,7 +490,8 @@ func Render(inputs []Input) ([]byte, error) {
 	}
 	height := y + 360
 	var result bytes.Buffer
-	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><style><![CDATA[.node{cursor:pointer}.dark .background{fill:#171b21}.dark text{fill:#e6edf3}.dark .bar{fill:#252a31}.dark .panel{fill:#252a31;stroke:#51606e}.dark .node rect:first-of-type{fill:#29434d;stroke:#171b21}.dark .scope-header rect{fill:#163829}.dark .scope-header.incomplete rect{fill:#4e3410}.match rect:first-of-type{stroke:#0969da;stroke-width:2}]]></style><rect class="background" width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect class="bar" width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="610" y="18" text-anchor="end" fill="#57606A">order within scope · widths are not durations</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect class="panel" x="630" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="685" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Reset view"><rect class="panel" x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Reset</text></g><g id="theme" tabindex="0" role="button" aria-label="Toggle theme"><rect class="panel" x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Light / Dark</text></g>`, height, height, height)
+	health := fmt.Sprintf("scope-only: %d FAIL · %d INSUF · %d PASS · %d unrated", counts["FAIL"], counts["INSUF"], counts["PASS"], counts[""])
+	fmt.Fprintf(&result, `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="%d" viewBox="0 0 1000 %d" role="img" aria-label="tract evidence graph"><style><![CDATA[.node{cursor:pointer}.dark .background{fill:#171b21}.dark text{fill:#e6edf3}.dark .bar{fill:#252a31}.dark .panel{fill:#252a31;stroke:#51606e}.dark .node rect:first-of-type{fill:#29434d;stroke:#171b21}.dark .scope-header rect{fill:#163829}.dark .scope-header.incomplete rect{fill:#4e3410}.match rect:first-of-type{stroke:#0969da;stroke-width:2}]]></style><rect class="background" width="1000" height="%d" fill="#FFFFFF"/><g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11"><rect class="bar" width="1000" height="27" fill="#F6F8FA"/><text x="12" y="18" fill="#1F2328" font-weight="bold">tract · evidence graph</text><text x="610" y="18" text-anchor="end" fill="#57606A">%s</text><g id="search" tabindex="0" role="button" aria-label="Search events"><rect class="panel" x="630" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="685" y="18" text-anchor="middle" fill="#0969DA">Search /</text></g><g id="reset" tabindex="0" role="button" aria-label="Reset view"><rect class="panel" x="750" y="4" width="110" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="805" y="18" text-anchor="middle" fill="#0969DA">Reset</text></g><g id="theme" tabindex="0" role="button" aria-label="Toggle theme"><rect class="panel" x="870" y="4" width="118" height="19" rx="2" fill="#FFFFFF" stroke="#D0D7DE"/><text x="929" y="18" text-anchor="middle" fill="#0969DA">Light / Dark</text></g>`, height, height, height, health)
 	result.WriteString(`<defs><pattern id="ghost-stripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff1c2"/><rect width="2" height="6" fill="#f3dfaa"/></pattern></defs><style><![CDATA[.dark .lane[data-verdict="FAIL"] .scope-header rect{fill:#5e191e}.dark .lane[data-verdict="INSUF"] .scope-header rect{fill:#4e3410}.dark .lane[data-verdict="FAIL"] .node rect:first-of-type{fill:#4a252a}.dark .lane[data-verdict="INSUF"] .node rect:first-of-type{fill:#4a3c22}.dark .lane .node.violation rect:first-of-type{fill:#c92a2a}.dark .ghost rect{fill:#4a3c22}.dark #drawer-content{color:#e6edf3!important}]]></style>`)
 	if scopeNumber > 0 {
 		x := 0.0
@@ -542,7 +543,7 @@ func Render(inputs []Input) ([]byte, error) {
   function search() {
     const query = window.prompt('Search event details');
     if (query === null) return;
-    if (focused) reset();
+    if (focused || hidePassing || selected !== null) reset();
     const term = query.toLowerCase();
     let count = 0;
     events.forEach(event => {
@@ -616,7 +617,7 @@ func Render(inputs []Input) ([]byte, error) {
       let summary = {};
       try { summary = JSON.parse(json); } catch (_) {}
       status.textContent = (summary.name || 'scope') + ' · ' + (summary.kind || 'scope');
-      if (focused && focused.classList.contains('scope-header') && event.classList.contains('node')) {
+      if ((!focused || focused.classList.contains('scope-header')) && event.classList.contains('node')) {
         document.querySelectorAll('.async-link').forEach(link => {
           if (link.dataset.scope === event.dataset.scope && (link.dataset.from === event.dataset.id || link.dataset.to === event.dataset.id)) link.setAttribute('visibility', 'visible');
         });
@@ -637,6 +638,7 @@ func Render(inputs []Input) ([]byte, error) {
         line((data.name || 'scope') + '  [' + (data.kind || 'scope') + ']  #' + (data.seq ?? ''), '#1f2328');
         line((data.trace_id || '') + ' · ' + (data.scope_id || '') + ' · id ' + (data.id || ''), '#57606a');
         if (data.parent_id) line('parent ' + data.parent_id, '#57606a');
+        if (event.dataset.detail.endsWith('(parent chain unresolved within this scope)')) line('parent chain unresolved', '#9a6700');
         if (event.dataset.error && event.dataset.error !== 'null') line('ERR  ' + event.dataset.error, '#cf222e');
         const fields = JSON.parse(event.dataset.fields || 'null') || [];
         if (fields.length) line('DATA', '#57606a');
