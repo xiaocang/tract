@@ -596,7 +596,7 @@ func Render(inputs []Input) ([]byte, error) {
 		if input.Report != nil {
 			for _, verdict := range input.Report.Rules {
 				text := fmt.Sprintf("%s %s: %s", verdict.Status, verdict.ID, verdict.Reason)
-				fmt.Fprintf(&body, `<text class="rule-filter" tabindex="0" role="button" data-input="%d" data-rule="%s" x="18" y="%d" fill="#57606A"><title>Show available event relationships for %s</title>%s</text>`, index, escape(verdict.ID), y+13, escape(verdict.ID), escape(label(text, 140)))
+				fmt.Fprintf(&body, `<text class="rule-filter" tabindex="0" role="button" data-input="%d" data-rule="%s" x="18" y="%d" fill="#57606A"><title>%s — click to show available event relationships</title>%s</text>`, index, escape(verdict.ID), y+13, escape(text), escape(label(text, 140)))
 				y += 18
 			}
 		}
