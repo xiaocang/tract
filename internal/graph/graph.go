@@ -92,6 +92,45 @@ func eventSpans(events []*checker.Event, byID map[string]*checker.Event, rootID 
 	return spans
 }
 
+func eventRows(events []*checker.Event, byID map[string]*checker.Event, rootID string, spans map[string]eventSpan) map[string]int {
+	cache := make(map[string]depthResult, len(events))
+	ordered := append([]*checker.Event(nil), events...)
+	for _, event := range ordered {
+		eventDepth(event, byID, rootID, cache)
+	}
+	sort.SliceStable(ordered, func(left, right int) bool {
+		return cache[ordered[left].ID].depth < cache[ordered[right].ID].depth
+	})
+	rows := make(map[string]int, len(events))
+	occupied := make(map[int][]eventSpan)
+	for _, event := range ordered {
+		row := cache[event.ID].depth
+		if cache[event.ID].valid && event.ParentID != rootID {
+			if parentRow, ok := rows[event.ParentID]; ok && row <= parentRow {
+				row = parentRow + 1
+			}
+		}
+		span := spans[event.ID]
+		position := 0
+		for {
+			intervals := occupied[row]
+			position = sort.Search(len(intervals), func(index int) bool {
+				return intervals[index].last >= span.first
+			})
+			if position == len(intervals) || intervals[position].first > span.last {
+				break
+			}
+			row++
+		}
+		rows[event.ID] = row
+		intervals := append(occupied[row], eventSpan{})
+		copy(intervals[position+1:], intervals[position:])
+		intervals[position] = span
+		occupied[row] = intervals
+	}
+	return rows
+}
+
 func eventAttributes(event *checker.Event) (string, error) {
 	type field struct {
 		Key   string `json:"key"`
@@ -345,15 +384,17 @@ func Render(inputs []Input) ([]byte, error) {
 				maxDepth := 0
 				depthCache := make(map[string]depthResult, len(events))
 				spans := eventSpans(events, byID, rootID)
+				rows := eventRows(events, byID, rootID, spans)
 				for position, event := range events {
 					span := spans[event.ID]
 					x := 12 + float64(span.first)*width
 					frameWidth := float64(span.last-span.first+1) * width
-					depth, resolved := eventDepth(event, byID, rootID, depthCache)
-					if depth > maxDepth {
-						maxDepth = depth
+					_, resolved := eventDepth(event, byID, rootID, depthCache)
+					row := rows[event.ID]
+					if row > maxDepth {
+						maxDepth = row
 					}
-					eventY := y + 21*depth
+					eventY := y + 21*row
 					detail, err := json.Marshal(event)
 					if err != nil {
 						return nil, err

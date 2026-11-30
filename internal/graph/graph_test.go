@@ -98,6 +98,32 @@ func TestEventSpansContainDescendants(t *testing.T) {
 	}
 }
 
+func TestInterleavedBranchesDoNotOverlap(t *testing.T) {
+	events := []*checker.Event{
+		{ID: "spawn_a", ParentID: "root"},
+		{ID: "spawn_b", ParentID: "root"},
+		{ID: "child_a", ParentID: "spawn_a"},
+		{ID: "child_b", ParentID: "spawn_b"},
+	}
+	byID := make(map[string]*checker.Event)
+	for _, event := range events {
+		byID[event.ID] = event
+	}
+	spans := eventSpans(events, byID, "root")
+	rows := eventRows(events, byID, "root", spans)
+	for index, event := range events {
+		if parentRow, ok := rows[event.ParentID]; ok && rows[event.ID] <= parentRow {
+			t.Errorf("%s is not below its parent", event.ID)
+		}
+		for _, other := range events[:index] {
+			first, second := spans[event.ID], spans[other.ID]
+			if rows[event.ID] == rows[other.ID] && first.first <= second.last && second.first <= first.last {
+				t.Errorf("%s overlaps %s", event.ID, other.ID)
+			}
+		}
+	}
+}
+
 func TestScopeHeaderPreservesRootEvidence(t *testing.T) {
 	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", ParentID: "external", Data: map[string]any{"secret_key": "searchable"}}
 	evidence := &checker.Evidence{Meta: &checker.Meta{RunID: "run"}, Subtrees: []*checker.Subtree{{ScopeID: "root", Root: root, Events: []*checker.Event{root}}}}
