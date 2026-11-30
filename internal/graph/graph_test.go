@@ -212,3 +212,20 @@ func TestForbiddenEventIsMarkedOnlyForUnconditionalInvariant(t *testing.T) {
 		t.Fatal("forbidden event was not marked")
 	}
 }
+
+func TestAsyncLinksUseActualSpawnParent(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope"}
+	spawn := &checker.Event{ID: "spawn", Kind: "spawn", ParentID: "root", Seq: 2}
+	child := &checker.Event{ID: "child", Kind: "emit", ParentID: "spawn", Seq: 3}
+	other := &checker.Event{ID: "other", Kind: "emit", ParentID: "root", Seq: 4}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{{
+		ScopeID: "root", Root: root, Events: []*checker.Event{root, spawn, child, other},
+	}}}
+	svg, err := Render([]Input{{Evidence: evidence}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(svg), `class="async-link"`) != 1 || !strings.Contains(string(svg), `data-from="spawn" data-to="child"`) {
+		t.Fatal("expected only the recorded spawn-to-child link")
+	}
+}

@@ -385,6 +385,11 @@ func Render(inputs []Input) ([]byte, error) {
 				depthCache := make(map[string]depthResult, len(events))
 				spans := eventSpans(events, byID, rootID)
 				rows := eventRows(events, byID, rootID, spans)
+				type point struct {
+					x float64
+					y int
+				}
+				points := make(map[string]point, len(events))
 				for position, event := range events {
 					span := spans[event.ID]
 					x := 12 + float64(span.first)*width
@@ -395,6 +400,7 @@ func Render(inputs []Input) ([]byte, error) {
 						maxDepth = row
 					}
 					eventY := y + 21*row
+					points[event.ID] = point{x: x + frameWidth/2, y: eventY}
 					detail, err := json.Marshal(event)
 					if err != nil {
 						return nil, err
@@ -455,6 +461,16 @@ func Render(inputs []Input) ([]byte, error) {
 						fmt.Fprintf(&body, `<text x="%.2f" y="%d" fill="%s">%s</text>`, x+4, eventY+14, textColor, escape(label(text, limit)))
 					}
 					body.WriteString(`</g>`)
+				}
+				for _, event := range events {
+					parent := byID[event.ParentID]
+					parentPoint, parentOK := points[event.ParentID]
+					childPoint, childOK := points[event.ID]
+					if parent == nil || parent.Kind != "spawn" || !parentOK || !childOK {
+						continue
+					}
+					fmt.Fprintf(&body, `<path class="async-link" data-scope="%d" data-from="%s" data-to="%s" d="M %.2f %d C %.2f %d %.2f %d %.2f %d" fill="none" stroke="#8250DF" stroke-width="1.5" stroke-dasharray="3 2" pointer-events="none" visibility="hidden"/>`,
+						scopeNumber, escape(parent.ID), escape(event.ID), parentPoint.x, parentPoint.y+20, parentPoint.x, childPoint.y, childPoint.x, parentPoint.y+20, childPoint.x, childPoint.y)
 				}
 				if !scope.Closed() {
 					x := 12 + float64(len(events))*width
@@ -553,6 +569,7 @@ func Render(inputs []Input) ([]byte, error) {
     layoutLanes();
     drawer.setAttribute('visibility', 'hidden');
     card.setAttribute('visibility', 'hidden');
+    document.querySelectorAll('.async-link').forEach(link => link.setAttribute('visibility', 'hidden'));
     status.textContent = initial;
   }
   function activate(id, action) {
@@ -593,6 +610,11 @@ func Render(inputs []Input) ([]byte, error) {
     const title = event.querySelector('title').textContent;
     event.addEventListener('mouseenter', pointer => {
       status.textContent = title.slice(0, 130);
+      if (focused && focused.classList.contains('scope-header') && event.classList.contains('node')) {
+        document.querySelectorAll('.async-link').forEach(link => {
+          if (link.dataset.scope === event.dataset.scope && (link.dataset.from === event.dataset.id || link.dataset.to === event.dataset.id)) link.setAttribute('visibility', 'visible');
+        });
+      }
       clearTimeout(timer);
       timer = setTimeout(() => {
         const start = title.indexOf('{');
@@ -624,7 +646,7 @@ func Render(inputs []Input) ([]byte, error) {
         card.setAttribute('visibility', 'visible');
       }, 120);
     });
-    event.addEventListener('mouseleave', () => { clearTimeout(timer); card.setAttribute('visibility', 'hidden'); status.textContent = initial; });
+    event.addEventListener('mouseleave', () => { clearTimeout(timer); card.setAttribute('visibility', 'hidden'); document.querySelectorAll('.async-link').forEach(link => link.setAttribute('visibility', 'hidden')); status.textContent = initial; });
     event.addEventListener('click', () => {
       clearTimeout(timer);
       card.setAttribute('visibility', 'hidden');
