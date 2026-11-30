@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="225" viewBox="0 0 1200 225" role="img" aria-labelledby="title description">
+  <title id="title">Illustrative TractGraph view of the Hello World samples</title>
+  <desc id="description">Three independent sample recordings show a failed rule, insufficient evidence with no close record, and a passing rule. The event order is local to each recording; widths do not represent time.</desc>
+  <defs>
+    <pattern id="missing" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#fffbeb"/>
+      <rect width="2" height="8" fill="#bf8700" fill-opacity=".16"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="225" fill="#fff"/>
+  <rect width="1200" height="28" fill="#f6f8fa"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#1f2328">
+    <text x="10" y="18" font-weight="bold">tract · Hello World samples</text>
+    <text x="320" y="18">1 FAIL · 1 INSUF · 1 PASS</text>
+    <text x="935" y="18" fill="#57606a">design illustration</text>
+    <rect x="10" y="28" width="393" height="3" fill="#cf222e"/>
+    <rect x="403" y="28" width="393" height="3" fill="#bf8700"/>
+    <rect x="796" y="28" width="394" height="3" fill="#2da44e"/>
+
+    <rect x="10" y="42" width="1180" height="20" rx="1" fill="#ffdce0" stroke="#f199a2"/>
+    <rect x="10" y="43" width="3" height="18" fill="#cf222e"/>
+    <text x="17" y="56">fail.jsonl · tract.run · hello_trace / hello_run</text>
+    <text x="1015" y="56" fill="#82071e">FAIL · pass_exits_zero</text>
+    <rect x="10" y="63" width="500" height="20" rx="1" fill="#fce8ea"/>
+    <text x="16" y="77">#2 verdict · status: "PASS"</text>
+    <rect x="511" y="63" width="350" height="20" rx="1" fill="#f9d5d9"/>
+    <text x="517" y="77">#3 exit.one · closed</text>
+    <rect x="862" y="63" width="328" height="20" rx="1" fill="#cf222e" stroke="#a40e26"/>
+    <text x="868" y="77" fill="#fff">missing: exit.zero</text>
+
+    <rect x="10" y="97" width="1180" height="20" rx="1" fill="#fff1c2" stroke="#d4a72c" stroke-dasharray="4 2"/>
+    <rect x="10" y="98" width="3" height="18" fill="#bf8700"/>
+    <text x="17" y="111">insuf.jsonl · tract.run · hello_trace / hello_run</text>
+    <text x="970" y="111" fill="#633c01">INSUF · missing_closure</text>
+    <rect x="10" y="118" width="500" height="20" rx="1" fill="#fef6d8"/>
+    <text x="16" y="132">#2 verdict · status: "PASS"</text>
+    <rect x="511" y="118" width="679" height="20" rx="1" fill="url(#missing)" stroke="#d4a72c" stroke-dasharray="4 2"/>
+    <text x="517" y="132" fill="#7d4e00">missing: exit.zero / close record</text>
+
+    <rect x="10" y="152" width="1180" height="20" rx="1" fill="#dafbe1" stroke="#82cfa0"/>
+    <rect x="10" y="153" width="3" height="18" fill="#1a7f37"/>
+    <text x="17" y="166">pass.jsonl · tract.run · hello_trace / hello_run</text>
+    <text x="1015" y="166" fill="#116329">PASS · pass_exits_zero</text>
+    <rect x="10" y="173" width="500" height="20" rx="1" fill="#eaf7ee"/>
+    <text x="16" y="187">#2 verdict · status: "PASS"</text>
+    <rect x="511" y="173" width="679" height="20" rx="1" fill="#cee7d6"/>
+    <text x="517" y="187">#3 exit.zero · closed</text>
+    <text x="10" y="216" fill="#57606a">Independent recordings · missing blocks are annotations, not events · widths do not encode time</text>
+  </g>
+</svg>

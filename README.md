@@ -45,6 +45,12 @@ Run these three examples without changing any application code. The contract
 checks one tract behavior: a run reporting `PASS` must exit with code 0.
 Each sample provides different evidence:
 
+![Illustrative view of the Hello World evidence and verdicts](examples/hello/graph-preview.svg)
+
+This is a static design illustration of the sample recordings. tract does not
+yet generate graphs. Each row is a separate recording; missing blocks are
+annotations rather than recorded events.
+
 ```text
 $ ./tract check examples/hello/hello.tract.yaml examples/hello/pass.jsonl
 PASS pass_exits_zero: 1 matching subtree(s) satisfied the branch
