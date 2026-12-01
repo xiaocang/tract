@@ -1,0 +1,483 @@
+package graph
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"strconv"
+
+	"github.com/xiaocang/tract/checker"
+)
+
+const (
+	svgWidth     = 1000
+	overviewTop  = 92
+	frameHeight  = 20
+	rowStride    = 22
+	drawerHeight = 260
+)
+
+type graphModel struct {
+	Files   []graphFile        `json:"files"`
+	Frames  []graphFrame       `json:"frames"`
+	Forests [][]*flameNode     `json:"-"`
+	NodeIDs map[*flameNode]int `json:"-"`
+}
+
+type graphFile struct {
+	Path        string          `json:"path"`
+	Run         string          `json:"run"`
+	SDK         string          `json:"sdk"`
+	Report      *checker.Report `json:"report,omitempty"`
+	Roots       []int           `json:"roots"`
+	Scopes      []graphScope    `json:"scopes"`
+	Incomplete  int             `json:"incomplete"`
+	CloseErrors int             `json:"closeErrors"`
+}
+
+type graphScope struct {
+	ID         string            `json:"id"`
+	Trace      string            `json:"trace"`
+	Verdict    string            `json:"verdict"`
+	Incomplete bool              `json:"incomplete"`
+	CloseError bool              `json:"closeError"`
+	Root       int               `json:"root"`
+	Close      *string           `json:"close"`
+	Events     []timelineEvent   `json:"events"`
+	Ghost      string            `json:"ghost"`
+	Links      []timelineLink    `json:"links"`
+	Rules      map[string]string `json:"rules,omitempty"`
+}
+
+type graphFrame struct {
+	File      int            `json:"file"`
+	Parent    int            `json:"parent"`
+	Name      string         `json:"name"`
+	Kind      string         `json:"kind"`
+	Synthetic string         `json:"synthetic"`
+	Ordinal   int            `json:"ordinal,omitempty"`
+	Children  []int          `json:"children"`
+	Refs      []frameRefJSON `json:"refs"`
+}
+
+type frameRefJSON struct {
+	Scope  int     `json:"scope"`
+	Event  int     `json:"event"`
+	Weight float64 `json:"weight"`
+	Self   float64 `json:"self"`
+}
+
+func reportRules(report *checker.Report) []checker.Verdict {
+	if report == nil {
+		return nil
+	}
+	return report.Rules
+}
+
+func buildGraph(inputs []Input) (*graphModel, error) {
+	forests, scopesByFile, err := buildTrees(inputs)
+	if err != nil {
+		return nil, err
+	}
+	model := &graphModel{
+		Files:   make([]graphFile, len(inputs)),
+		Frames:  make([]graphFrame, 0),
+		Forests: forests,
+		NodeIDs: make(map[*flameNode]int),
+	}
+	for fileIndex, input := range inputs {
+		sortForest(forests[fileIndex])
+		file := graphFile{
+			Path:   input.Path,
+			Run:    input.Evidence.Meta.RunID,
+			SDK:    input.Evidence.Meta.SDK,
+			Report: input.Report,
+			Roots:  make([]int, 0, len(forests[fileIndex])),
+			Scopes: make([]graphScope, 0, len(scopesByFile[fileIndex])),
+		}
+		matches := 0
+		if input.Report != nil {
+			for _, scope := range input.Evidence.Subtrees {
+				if scope != nil && scope.Root != nil && scope.Root.Name == input.Report.Scope {
+					matches++
+				}
+			}
+		}
+		for _, normalized := range scopesByFile[fileIndex] {
+			var report *checker.Report
+			if input.Contract != nil && normalized.scope.Root != nil && normalized.scope.Root.Name == input.Contract.Scope {
+				report, err = checker.Check(input.Contract, &checker.Evidence{Meta: input.Evidence.Meta, Subtrees: []*checker.Subtree{normalized.scope}})
+				if err != nil {
+					return nil, fmt.Errorf("scope %s: %w", normalized.scope.ScopeID, err)
+				}
+			}
+			occ := normalized.occurrence
+			timeline, err := buildTimeline(input, normalized.scope, occ.events, occ.root, occ.parents, occ.unresolved, report)
+			if err != nil {
+				return nil, fmt.Errorf("scope %s: %w", normalized.scope.ScopeID, err)
+			}
+			verdict := timeline.verdict
+			if report == nil && input.Report != nil {
+				verdict = scopeVerdict(input, normalized.scope, matches)
+			}
+			if timeline.incomplete {
+				file.Incomplete++
+			}
+			if timeline.closeError {
+				file.CloseErrors++
+			}
+			ruleStatus := make(map[string]string, len(reportRules(report)))
+			for _, result := range reportRules(report) {
+				ruleStatus[result.ID] = string(result.Status)
+			}
+			file.Scopes = append(file.Scopes, graphScope{
+				ID:         normalized.scope.ScopeID,
+				Trace:      normalized.scope.TraceID,
+				Verdict:    verdict,
+				Incomplete: timeline.incomplete,
+				CloseError: timeline.closeError,
+				Root:       normalized.occurrence.root,
+				Close:      timeline.close,
+				Events:     timeline.events,
+				Ghost:      timeline.ghost,
+				Links:      timeline.links,
+				Rules:      ruleStatus,
+			})
+		}
+		model.Files[fileIndex] = file
+		for _, root := range forests[fileIndex] {
+			model.Files[fileIndex].Roots = append(model.Files[fileIndex].Roots, assignFrame(model, fileIndex, -1, root))
+		}
+	}
+	return model, nil
+}
+
+func assignFrame(model *graphModel, file, parent int, node *flameNode) int {
+	id := len(model.Frames)
+	frame := graphFrame{
+		File:      file,
+		Parent:    parent,
+		Name:      node.name,
+		Kind:      node.kind,
+		Synthetic: node.synthetic,
+		Children:  make([]int, 0, len(node.children)),
+		Refs:      make([]frameRefJSON, 0, len(node.refs)),
+	}
+	if parent >= 0 && node.synthetic == "" {
+		p := &model.Frames[parent]
+		if p.Synthetic == "" && p.Name == node.name && p.Kind == node.kind {
+			p.Ordinal = max(1, p.Ordinal)
+			frame.Ordinal = p.Ordinal + 1
+		}
+	}
+	for _, ref := range node.refs {
+		frame.Refs = append(frame.Refs, frameRefJSON{Scope: ref.scope, Event: ref.event, Weight: ref.weight, Self: ref.self})
+	}
+	model.Frames = append(model.Frames, frame)
+	model.NodeIDs[node] = id
+	for _, child := range node.children {
+		childID := assignFrame(model, file, id, child)
+		model.Frames[id].Children = append(model.Frames[id].Children, childID)
+	}
+	return id
+}
+
+//go:embed script.js
+var graphScript string
+
+//go:embed style.css
+var graphStyle string
+
+func Render(inputs []Input) ([]byte, error) {
+	model, err := buildGraph(inputs)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(model)
+	if err != nil {
+		return nil, err
+	}
+
+	var overview bytes.Buffer
+	y := overviewTop
+	for fi, roots := range model.Forests {
+		input := inputs[fi]
+		fileTop := y
+		header := fmt.Sprintf("File %d · %s · run %s · %s", fi+1, input.Path, input.Evidence.Meta.RunID, input.Evidence.Meta.SDK)
+		if input.Report != nil {
+			header += " · overall " + reportVerdict(input.Report)
+		}
+
+		var fileBody bytes.Buffer
+		fmt.Fprintf(&fileBody, `<text class="file-header" x="12" y="%d" fill="#1f2328">%s</text>`, fileTop+13, escape(label(header, 138)))
+		var fileBottom int
+		if len(roots) == 0 {
+			fmt.Fprintf(&fileBody, `<text class="file-empty" data-file="%d" x="12" y="%d" fill="#57606a">No scopes recorded</text>`, fi, fileTop+35)
+			fileBottom = fileTop + 44
+			y = fileBottom + 16
+		} else {
+			forestTop := fileTop + 22
+			fmt.Fprintf(&fileBody, `<text class="file-empty-filter" data-file="%d" data-filter-empty="%d" x="12" y="%d" fill="#57606a" display="none">No scopes match the filter</text>`, fi, fi, forestTop+14)
+			total := 0.0
+			for _, root := range roots {
+				total += root.weight
+			}
+			plain := input.Report == nil && input.Contract == nil
+			geometry := layoutForest(roots, total, forestTop)
+			for _, g := range geometry {
+				id := model.NodeIDs[g.node]
+				style := frameAppearance(g.node, model.Files[fi], plain, g.depth)
+				frameClass := "flame-frame " + style.statusClass
+				ordinal := model.Frames[id].Ordinal
+				fullName := displayFrameName(g.node)
+				if ordinal > 0 {
+					fullName += " #" + strconv.Itoa(ordinal)
+				}
+				if ordinal > 1 {
+					frameClass += " repeat"
+				}
+				if style.plain {
+					frameClass += " plain"
+				}
+				if style.violation {
+					frameClass += " violation"
+				}
+				stroke, strokeWidth, dash := "#ffffff", "1", ""
+				if g.node.incomplete > 0 {
+					frameClass += " incomplete"
+					stroke, strokeWidth, dash = "#bf8700", "2", ` stroke-dasharray="5 2.5"`
+				}
+				aria := fmt.Sprintf("%s %s, %d scopes", fullName, g.node.kind, len(g.node.scopes))
+				unresolvedAttr := ""
+				if isUnresolvedNode(g.node) {
+					unresolvedAttr = ` data-unresolved="true"`
+				}
+				styleAttr := fmt.Sprintf("--seed:%.4f;--ratio:%.4f;--depth:%d", style.seed, style.ratio, style.depth)
+				fmt.Fprintf(&fileBody, `<g class="%s" data-frame="%d" data-file="%d"%s style="%s" tabindex="0" role="button" aria-label="%s"><rect id="frame-box-%d" x="%s" y="%d" width="%s" height="%d" rx="1" fill="%s" stroke="%s" stroke-width="%s"%s/>`,
+					frameClass, id, fi, unresolvedAttr, styleAttr, escape(aria), id,
+					fmtCoord(g.x), g.y, fmtCoord(g.width), frameHeight, style.fill, stroke, strokeWidth, dash)
+				fmt.Fprintf(&fileBody, `<clipPath id="frame-clip-%d"><use href="#frame-box-%d"/></clipPath>`, id, id)
+				if text := labelFrame(displayFrameName(g.node), ordinal, int((g.width-8)/7.2)); text != "" {
+					fmt.Fprintf(&fileBody, `<text class="frame-label" clip-path="url(#frame-clip-%d)" x="%s" y="%d" fill="%s">%s</text>`,
+						id, fmtCoord(g.x+4), g.y+14, style.textFill, escape(text))
+				}
+				fmt.Fprintf(&fileBody, `<title>%s · weight %.6g · self %.6g · %d scopes · %d events</title></g>`,
+					escape(fullName), g.node.weight, g.node.self, len(g.node.scopes), g.node.events)
+			}
+			if len(geometry) > 0 {
+				fileBottom = forestTop + (maxDepth(geometry)+1)*rowStride
+			} else {
+				fileBottom = forestTop + rowStride
+			}
+			y = fileBottom + 20
+		}
+		fmt.Fprintf(&overview, `<g class="file-group" data-file="%d" data-top="%d" data-bottom="%d">%s</g>`, fi, fileTop, fileBottom, fileBody.Bytes())
+	}
+
+	var footer bytes.Buffer
+	footerTop := y
+	hasRules := false
+	for _, input := range inputs {
+		if input.Report != nil && len(input.Report.Rules) > 0 {
+			hasRules = true
+			break
+		}
+	}
+	if hasRules {
+		fmt.Fprintf(&footer, `<line class="toolbar-divider" x1="12" y1="%d" x2="988" y2="%d"/>`, y, y)
+		y += 16
+		for i, input := range inputs {
+			if input.Report == nil || len(input.Report.Rules) == 0 {
+				continue
+			}
+			if len(inputs) > 1 {
+				fileLabel := fmt.Sprintf("File %d · %s", i+1, input.Path)
+				fmt.Fprintf(&footer, `<text class="footer-file-label" x="12" y="%d" fill="#57606a">%s</text>`, y+11, escape(label(fileLabel, 138)))
+				y += 18
+			}
+			for _, v := range input.Report.Rules {
+				ruleText := fmt.Sprintf("%s %s: %s", v.Status, v.ID, v.Reason)
+				fmt.Fprintf(&footer, `<text class="rule-filter" tabindex="0" role="button" data-file="%d" data-rule="%s" x="12" y="%d" fill="#57606a">%s</text>`,
+					i, escape(v.ID), y+11, escape(label(ruleText, 138)))
+				y += 18
+			}
+			y += 6
+		}
+	}
+	footerBottom := y
+	height := max(footerBottom+8, overviewTop+40)
+
+	var body bytes.Buffer
+	fmt.Fprintf(&body, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" data-overview-top="%d" data-overview-height="%d" role="img" aria-label="tract evidence icicle graph">`,
+		svgWidth, height, svgWidth, height, overviewTop, height)
+	body.WriteString(`<style><![CDATA[` + graphStyle + `]]></style>`)
+	body.WriteString(`<defs><marker id="rule-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs>`)
+	fmt.Fprintf(&body, `<rect class="background" x="0" y="0" width="%d" height="%d" fill="#ffffff"/>`, svgWidth, height)
+	body.WriteString(`<g id="controls" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">`)
+	body.WriteString(`<text id="search" class="control" tabindex="0" role="button" x="12" y="22">Search /</text>`)
+	body.WriteString(`<text id="reset" class="control" tabindex="0" role="button" x="96" y="22">Reset</text>`)
+	body.WriteString(`<text id="theme" class="control" tabindex="0" role="button" x="160" y="22">Light/Dark</text>`)
+	body.WriteString(`<foreignObject id="status-box" x="12" y="34" width="976" height="44"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar">Click a frame to inspect</div></foreignObject>`)
+	body.WriteString(`<line class="toolbar-divider" x1="12" y1="82" x2="988" y2="82"/>`)
+	body.WriteString(`</g>`)
+	body.WriteString(`<g id="overview" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">`)
+	body.Write(overview.Bytes())
+	body.WriteString(`</g>`)
+	fmt.Fprintf(&body, `<g id="footer" data-top="%d" data-bottom="%d" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">`, footerTop, footerBottom)
+	body.Write(footer.Bytes())
+	body.WriteString(`</g>`)
+	fmt.Fprintf(&body, `<g id="drawer" visibility="hidden" transform="translate(0, %d)" data-height="%d">`, height, drawerHeight)
+	fmt.Fprintf(&body, `<rect class="drawer-bg" x="12" y="0" width="976" height="%d" rx="4" fill="#ffffff" stroke="#d0d7de"/>`, drawerHeight)
+	body.WriteString(`<text id="drawer-title" class="drawer-title" x="24" y="22"></text>`)
+	body.WriteString(`<text id="drawer-close" class="control drawer-close" tabindex="0" role="button" x="940" y="22">Close</text>`)
+	body.WriteString(`<line class="drawer-divider" x1="12" y1="32" x2="988" y2="32" stroke="#d0d7de"/>`)
+	fmt.Fprintf(&body, `<foreignObject id="drawer-body" x="20" y="38" width="960" height="%d"><div xmlns="http://www.w3.org/1999/xhtml" id="drawer-json" class="drawer-content"></div></foreignObject>`, drawerHeight-48)
+	body.WriteString(`</g>`)
+	body.WriteString(`<script type="application/json" id="graph-data"><![CDATA[`)
+	body.Write(encoded)
+	body.WriteString(`]]></script><script><![CDATA[` + graphScript + `]]></script></svg>`)
+	return body.Bytes(), nil
+}
+
+func fmtCoord(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func displayFrameName(node *flameNode) string {
+	if node.synthetic == "unresolved" {
+		return "(unresolved)"
+	}
+	if node.name == "" && node.synthetic == "" {
+		return "(unnamed event)"
+	}
+	return node.name
+}
+
+func labelFrame(name string, ordinal, limit int) string {
+	if ordinal == 0 {
+		return label(name, limit)
+	}
+	marker := "#" + strconv.Itoa(ordinal)
+	if len(marker) > limit {
+		return ""
+	}
+	if ordinal > 1 {
+		return marker
+	}
+	room := limit - len(marker) - 1
+	if room < 2 {
+		return marker
+	}
+	return label(name, room) + " " + marker
+}
+
+func maxDepth(items []frameGeometry) int {
+	depth := 0
+	for _, item := range items {
+		if item.depth > depth {
+			depth = item.depth
+		}
+	}
+	return depth
+}
+
+func isUnresolvedNode(node *flameNode) bool {
+	for current := node; current != nil; current = current.parent {
+		if current.synthetic == "unresolved" {
+			return true
+		}
+	}
+	return false
+}
+
+type frameStyle struct {
+	statusClass string
+	plain       bool
+	violation   bool
+	fill        string
+	textFill    string
+	seed        float64
+	ratio       float64
+	depth       int
+}
+
+func nameSeed(name string) float64 {
+	var h uint32 = 2166136261
+	for i := range len(name) {
+		h ^= uint32(name[i])
+		h *= 16777619
+	}
+	return float64(h%10000) / 10000.0
+}
+
+func frameAppearance(node *flameNode, file graphFile, plain bool, depth int) frameStyle {
+	violated := false
+	counts := map[string]int{}
+	seen := make(map[int]bool)
+	total := 0
+	for _, ref := range node.refs {
+		if ref.scope < 0 || ref.scope >= len(file.Scopes) {
+			continue
+		}
+		if !seen[ref.scope] {
+			counts[file.Scopes[ref.scope].Verdict]++
+			seen[ref.scope] = true
+			total++
+		}
+		if ref.event >= 0 && ref.event < len(file.Scopes[ref.scope].Events) && file.Scopes[ref.scope].Events[ref.event].Flags&4 != 0 {
+			violated = true
+		}
+	}
+	clampedDepth := max(0, min(depth, 6))
+	style := frameStyle{
+		textFill: "#1f2328",
+		seed:     nameSeed(displayFrameName(node)),
+		depth:    clampedDepth,
+	}
+	switch {
+	case violated:
+		style.statusClass = "status-fail"
+		style.violation = true
+		style.fill = "#CF222E"
+		style.textFill = "#ffffff"
+		if total > 0 && counts["FAIL"] > 0 {
+			style.ratio = float64(counts["FAIL"]) / float64(total)
+		} else {
+			style.ratio = 1
+		}
+	case counts["FAIL"] > 0:
+		style.statusClass = "status-fail"
+		style.fill = "#FFDCE0"
+		style.ratio = float64(counts["FAIL"]) / float64(total)
+	case counts["INSUF"] > 0:
+		style.statusClass = "status-insuf"
+		style.fill = "#FFF1C2"
+		style.ratio = float64(counts["INSUF"]) / float64(total)
+	case counts["PASS"] > 0:
+		style.statusClass = "status-pass"
+		style.fill = "#DAFBE1"
+		style.ratio = float64(counts["PASS"]) / float64(total)
+	default:
+		style.statusClass = "status-unrated"
+		style.plain = plain
+		style.fill = "#EAEFF3"
+	}
+	return style
+}
+
+func reportVerdict(report *checker.Report) string {
+	if report == nil {
+		return ""
+	}
+	switch report.Code {
+	case 0:
+		return "PASS"
+	case 1:
+		return "FAIL"
+	case 2:
+		return "INSUF"
+	default:
+		return ""
+	}
+}

@@ -14,7 +14,7 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl> [--svg <report.svg>]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>]
   tract graph <evidence.jsonl>... -o <graph.svg>
   tract lint [--strict] <behavior.yaml>...`
 
@@ -44,30 +44,47 @@ func Run(args []string, output io.Writer) (int, error) {
 
 func checkCommand(args []string, output io.Writer) (int, error) {
 	var svgPath string
-	if len(args) == 4 && args[2] == "--svg" {
-		svgPath = args[3]
-		args = args[:2]
+	if len(args) >= 2 && args[len(args)-2] == "--svg" {
+		svgPath = args[len(args)-1]
+		args = args[:len(args)-2]
 	}
-	if len(args) != 2 {
-		return 3, fmt.Errorf("check needs a contract and an evidence file\n%s", usage)
+	if len(args) < 2 {
+		return 3, fmt.Errorf("check needs a contract and at least one evidence file\n%s", usage)
 	}
 	spec, err := checker.LoadContract(args[0])
 	if err != nil {
 		return 3, fmt.Errorf("contract: %w", err)
 	}
-	evidence, err := checker.LoadEvidence(args[1])
-	if err != nil {
-		return 3, fmt.Errorf("evidence: %w", err)
-	}
-	report, err := checker.Check(spec, evidence)
-	if err != nil {
-		return 3, fmt.Errorf("check: %w", err)
+	paths := args[1:]
+	sources := make([]graph.Input, 0, len(paths))
+	code := 0
+	for _, path := range paths {
+		evidence, err := checker.LoadEvidence(path)
+		if err != nil {
+			return 3, fmt.Errorf("evidence %s: %w", path, err)
+		}
+		report, err := checker.Check(spec, evidence)
+		if err != nil {
+			return 3, fmt.Errorf("check %s: %w", path, err)
+		}
+		if len(paths) > 1 {
+			fmt.Fprintf(output, "evidence %s\n", path)
+		}
+		writeReport(output, report, evidence)
+		if report.Code == 1 || (report.Code == 2 && code == 0) {
+			code = report.Code
+		}
+		sources = append(sources, graph.Input{Path: path, Evidence: evidence, Report: report, Contract: spec})
 	}
 	if svgPath != "" {
-		if err := writeGraph(svgPath, args, []graph.Input{{Path: args[1], Evidence: evidence, Report: report, Contract: spec}}); err != nil {
+		if err := writeGraph(svgPath, args, sources); err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
 		}
 	}
+	return code, nil
+}
+
+func writeReport(output io.Writer, report *checker.Report, evidence *checker.Evidence) {
 	for _, verdict := range report.Rules {
 		fmt.Fprintf(output, "%s %s", verdict.Status, verdict.ID)
 		if verdict.Reason != "" {
@@ -87,7 +104,6 @@ func checkCommand(args []string, output io.Writer) (int, error) {
 		fmt.Fprintln(output, "hint: check that the evidence producer emits a close record when each scope finishes")
 	}
 	fmt.Fprintf(output, "missing_closure: %d\n", len(report.ClosureMissing))
-	return report.Code, nil
 }
 
 func graphCommand(args []string) (int, error) {

@@ -60,24 +60,28 @@ Generate an SVG from one or more evidence files:
 ./tract check examples/hello/hello.tract.yaml examples/hello/fail.jsonl --svg report.svg
 ```
 
-Open the SVG directly in a browser and hover over a frame to inspect its event.
-Use Search or `/` to find text in event details; Reset or `Esc` restores the
-view. Search requires JavaScript, which some embedded SVG viewers disable.
-Files remain separate, events are ordered only within their scope, and frame
-widths do not represent time. Parent chains within a scope determine event
-depth; overlapping branches use additional rows to keep frames visible. Purple
-dashed lines show recorded links from spawn events to their children. Missing
-or cyclic parent links are shown as unresolved in the tooltip.
-A check report includes the overall rule verdicts. Each matching scope also
-shows a separately calculated scope-only verdict: the checker runs on that
-scope alone, so this diagnostic can differ from the overall result across all
-scopes. Without a contract, colors show closure rather than whether a scope
-passed. Hide PASS hides only scopes with a scope-only PASS.
-Click a rule in a check report to display available event relationships.
-Currently `precedes` and `preserve` invariants with one unambiguous occurrence
-of each event are drawn when the necessary data is present. Other rules do
-not yet have relationship overlays. The
-illustration above is a design preview, and folding is not yet available.
+Each file has its own icicle graph. Read from a scope root down its recorded
+parent chains. Each scope contributes one unit of width, divided equally among
+siblings before frames with the same name and kind are merged. Blank space
+below a frame shows the share of paths that ended there. Dashed amber outlines
+identify frames that include an incomplete scope.
+In check graphs, hue shows the most severe visible scope verdict. The shade
+gets stronger as the fraction of scopes with that verdict grows. A deep red
+frame with white text marks an observed forbidden event. Unrated branches
+use stable blue-gray shades derived from the event name.
+
+Open the SVG directly in a browser to use the interactive controls. Select a
+frame to zoom in and browse its occurrences. **Inspect** shows the original
+event JSON. **Open scope** shows the sequence, closure record, and recorded
+spawn relationships for one execution. **Zoom out** returns to the full graph
+with the current search and verdict filter. Search with `/` and reset with `Esc`.
+Viewers with JavaScript disabled display the static overview.
+
+Check graphs keep the overall report visible. Each matching scope also has a
+verdict calculated from that scope alone. Use the verdict filter or **Hide
+PASS** to examine a subset. Select a `precedes` or `preserve` rule to find
+scopes with an unambiguous pair of observed endpoints and inspect the
+relationship in their timelines. The illustration above is a design preview.
 
 ```text
 $ ./tract check examples/hello/hello.tract.yaml examples/hello/pass.jsonl
