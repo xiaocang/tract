@@ -57,12 +57,24 @@ Generate an SVG from one or more evidence files:
 ./tract check examples/hello/hello.tract.yaml examples/hello/fail.jsonl --svg report.svg
 ```
 
-Open the SVG in a browser and hover over a frame to inspect its event. Files
-remain separate, events are ordered only within their scope, and frame widths do
-not represent time. A check report includes the overall rule verdicts; closure
-colors show whether evidence is complete, not whether a scope passed. The
-illustration above is a design preview: zoom, filtering, folding and detailed
-rule-to-event links are not yet available in generated graphs.
+Open the SVG directly in a browser and hover over a frame to inspect its event.
+Use Search or `/` to find text in event details; Clear search or `Esc` restores
+the view. Search requires JavaScript, which some embedded SVG viewers disable.
+Files remain separate, events are ordered only within their scope, and frame
+widths do not represent time. Parent chains within a scope determine event
+depth; overlapping branches use additional rows to keep frames visible. Hover
+over a spawn or child event to show its recorded parent-child link. Missing or
+cyclic parent links are shown as unresolved in the tooltip.
+A check report includes the overall rule verdicts. Each matching scope also
+shows a separately calculated scope-only verdict: the checker runs on that
+scope alone, so this diagnostic can differ from the overall result across all
+scopes. Without a contract, colors show closure rather than whether a scope
+passed. Hide PASS hides only scopes with a scope-only PASS.
+Click a rule in a check report to display available event relationships.
+Currently `precedes` and `preserve` invariants with one unambiguous occurrence
+of each event are drawn when the necessary data is present. Other rules do
+not yet have relationship overlays. The
+illustration above is a design preview, and folding is not yet available.
 
 ```text
 $ ./tract check examples/hello/hello.tract.yaml examples/hello/pass.jsonl

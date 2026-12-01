@@ -55,7 +55,7 @@ func checkCommand(args []string, output io.Writer) (int, error) {
 		return 3, fmt.Errorf("check: %w", err)
 	}
 	if svgPath != "" {
-		if err := writeGraph(svgPath, args, []graph.Input{{Path: args[1], Evidence: evidence, Report: report}}); err != nil {
+		if err := writeGraph(svgPath, args, []graph.Input{{Path: args[1], Evidence: evidence, Report: report, Contract: spec}}); err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
 		}
 	}
