@@ -6,6 +6,50 @@ import (
 	"testing"
 )
 
+func TestWordLogicalOperators(t *testing.T) {
+	ev := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":0,"name":"job","kind":"scope","data":{"not":true}}
+{"type":"event","id":"n","trace_id":"t","scope_id":"s","seq":1,"name":"not","kind":"emit"}
+{"type":"event","id":"o","trace_id":"t","scope_id":"s","seq":2,"name":"or","kind":"emit","data":{"and":true}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+	for _, tc := range []struct {
+		expr string
+		want Status
+	}{
+		{"true or false and false", Pass},
+		{"false ||true and not false", Pass},
+		{"not (1 == 2)", Pass},
+		{"not 1 == 2", Insuf},
+		{"!1 == 2", Insuf},
+		{"not missing_event.flag", Insuf},
+		{"!missing_event.flag", Insuf},
+		{"not in [true] and count(not) == 1 and field(or, and) == true and job.not", Pass},
+		{"not - 1 == 0", Insuf},
+		{"not", Pass},
+		{"not and true", Pass},
+		{"not and false", Fail},
+		{"not or false", Pass},
+		{"not or", Fail},
+		{"not or -1 == 0", Pass},
+		{"not or or false", Fail},
+		{"not or in [false]", Pass},
+		{"not and or", Pass},
+		{"not !true and not ('and' == 'or')", Pass},
+		{"not exists(notice) and not exists(or_pending)", Pass},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			c := mustParse(t, fmt.Sprintf("spec: tract/0.1\nscope: job\ninvariants:\n  - id: logical\n    assert: %q\n", tc.expr))
+			rep, err := Check(c, ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := statuses(rep)["logical"]; got != tc.want {
+				t.Fatalf("logical = %s, want %s: %s", got, tc.want, reasonOf(rep, "logical"))
+			}
+		})
+	}
+}
+
 func TestAnyOccurrenceAndNullSemantics(t *testing.T) {
 	t.Run("differing rows and unreadable row beside decisive witness", func(t *testing.T) {
 		c := mustParse(t, `spec: tract/0.1
@@ -388,6 +432,486 @@ invariants:
 		}
 		if got := statuses(rep)["exact"]; got != Pass {
 			t.Fatalf("exact = %s, want PASS: %s", got, reasonOf(rep, "exact"))
+		}
+	})
+}
+
+func TestScopedFacts(t *testing.T) {
+	t.Run("explicit null vs missing key vs null parent vs non-object vs array", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: work
+facts:
+  sig:
+    from: input
+    path: payload.signature
+invariants:
+  - id: sig_is_null
+    assert: "sig == null"
+`)
+		for _, tc := range []struct {
+			name string
+			data string
+			want Status
+		}{
+			{"explicit null", `{"payload":{"signature":null}}`, Pass},
+			{"missing key", `{"payload":{}}`, Insuf},
+			{"null parent", `{"payload":null}`, Insuf},
+			{"scalar parent", `{"payload":"not-an-object"}`, Insuf},
+			{"array intermediate", `{"payload":[{"signature":null}]}`, Insuf},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ev := mustEvidence(t, meta+fmt.Sprintf(`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":%s}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`, tc.data))
+				rep, err := Check(c, ev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := statuses(rep)["sig_is_null"]; got != tc.want {
+					t.Fatalf("sig_is_null = %s, want %s: %s", got, tc.want, reasonOf(rep, "sig_is_null"))
+				}
+			})
+		}
+	})
+
+	t.Run("array-valued leaf fact works with in operator", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: work
+facts:
+  allowed_tools:
+    from: input
+    path: payload.tools
+invariants:
+  - id: has_tool
+    assert: "'get_weather' in allowed_tools"
+  - id: missing_tool
+    assert: "'delete_all' in allowed_tools"
+`)
+		ev := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":{"payload":{"tools":["get_weather","search"]}}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		if st["has_tool"] != Pass {
+			t.Fatalf("has_tool = %s, want PASS: %s", st["has_tool"], reasonOf(rep, "has_tool"))
+		}
+		if st["missing_tool"] != Fail {
+			t.Fatalf("missing_tool = %s, want FAIL: %s", st["missing_tool"], reasonOf(rep, "missing_tool"))
+		}
+	})
+
+	t.Run("duplicate source in one scope is ambiguous for fact but passes field", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: work
+facts:
+  sig:
+    from: input
+    path: signature
+invariants:
+  - id: via_fact
+    assert: "sig == 's1'"
+  - id: via_field
+    assert: "field(input, signature) == 's1'"
+`)
+		ev := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":{"signature":"s1"}}
+{"type":"event","id":"e2","trace_id":"t","scope_id":"s","seq":3,"name":"input","kind":"emit","data":{"signature":"s1"}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		if st["via_fact"] != Insuf {
+			t.Fatalf("via_fact = %s, want INSUF: %s", st["via_fact"], reasonOf(rep, "via_fact"))
+		}
+		if r := reasonOf(rep, "via_fact"); !strings.Contains(r, "ambiguous data") {
+			t.Errorf("via_fact reason = %q, want substring %q", r, "ambiguous data")
+		}
+		if st["via_field"] != Pass {
+			t.Fatalf("via_field = %s, want PASS: %s", st["via_field"], reasonOf(rep, "via_field"))
+		}
+	})
+
+	t.Run("source only in another scope yields INSUF", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: target
+facts:
+  sig:
+    from: input
+    path: signature
+invariants:
+  - id: check
+    assert: "sig == 's1'"
+`)
+		ev := mustEvidence(t, meta+`
+{"type":"event","id":"o","trace_id":"t1","scope_id":"o","seq":1,"name":"other","kind":"scope"}
+{"type":"event","id":"o1","trace_id":"t1","scope_id":"o","seq":2,"name":"input","kind":"emit","data":{"signature":"s1"}}
+{"type":"close","trace_id":"t1","scope_id":"o","complete":true,"pending_async":0}
+{"type":"event","id":"s","trace_id":"t2","scope_id":"s","seq":1,"name":"target","kind":"scope"}
+{"type":"close","trace_id":"t2","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["check"]; got != Insuf {
+			t.Fatalf("check = %s, want INSUF: %s", got, reasonOf(rep, "check"))
+		}
+	})
+
+	t.Run("absent degraded fact downgrades true or but preserves false and FAIL", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: work
+facts:
+  sig:
+    from: input
+    path: signature
+invariants:
+  - id: degraded_or
+    assert: "true or sig == 's1'"
+  - id: degraded_and
+    assert: "false and sig == 's1'"
+`)
+		ev := mustEvidence(t, `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0,"degraded":["input"]}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		if st["degraded_or"] != Insuf {
+			t.Fatalf("degraded_or = %s, want INSUF: %s", st["degraded_or"], reasonOf(rep, "degraded_or"))
+		}
+		if r := reasonOf(rep, "degraded_or"); !strings.Contains(r, "input") {
+			t.Errorf("degraded_or reason = %q, want degraded event input", r)
+		}
+		if st["degraded_and"] != Fail {
+			t.Fatalf("degraded_and = %s, want FAIL: %s", st["degraded_and"], reasonOf(rep, "degraded_and"))
+		}
+	})
+
+	t.Run("fact in rule when and on_error when alongside err.code", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: job
+facts:
+  retry_enabled:
+    from: config
+    path: retry
+rules:
+  - id: enabled_path
+    when: "retry_enabled"
+    requires: [done]
+invariants:
+  - id: retry_on_temp
+    on_error: worker.call
+    when: "retry_enabled and err.code == 'E_TEMP'"
+    requires: [worker.retry]
+`)
+		passingEv := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"job","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"config","kind":"emit","data":{"retry":true}}
+{"type":"event","id":"e2","trace_id":"t","scope_id":"s","seq":3,"name":"worker.call","kind":"emit","err":{"code":"E_TEMP"}}
+{"type":"event","id":"e3","trace_id":"t","scope_id":"s","seq":4,"name":"worker.retry","kind":"emit"}
+{"type":"event","id":"e4","trace_id":"t","scope_id":"s","seq":5,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, passingEv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		if st["enabled_path"] != Pass {
+			t.Fatalf("enabled_path = %s, want PASS: %s", st["enabled_path"], reasonOf(rep, "enabled_path"))
+		}
+		if st["retry_on_temp"] != Pass {
+			t.Fatalf("retry_on_temp = %s, want PASS: %s", st["retry_on_temp"], reasonOf(rep, "retry_on_temp"))
+		}
+
+		missingRetryEv := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"job","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"config","kind":"emit","data":{"retry":true}}
+{"type":"event","id":"e2","trace_id":"t","scope_id":"s","seq":3,"name":"worker.call","kind":"emit","err":{"code":"E_TEMP"}}
+{"type":"event","id":"e3","trace_id":"t","scope_id":"s","seq":4,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err = Check(c, missingRetryEv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st = statuses(rep)
+		if st["enabled_path"] != Pass {
+			t.Fatalf("enabled_path = %s, want PASS: %s", st["enabled_path"], reasonOf(rep, "enabled_path"))
+		}
+		if st["retry_on_temp"] != Fail {
+			t.Fatalf("retry_on_temp = %s, want FAIL: %s", st["retry_on_temp"], reasonOf(rep, "retry_on_temp"))
+		}
+	})
+
+	t.Run("facts inside any predicate and contains arguments", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: work
+facts:
+  expected_tool:
+    from: input
+    path: tool_name
+  secret:
+    from: input
+    path: signature
+  body:
+    from: output
+    path: wire
+invariants:
+  - id: any_matches_fact
+    assert: "any(item, it.data.tool == expected_tool)"
+  - id: no_secret_leak
+    assert: "not contains(body, secret)"
+`)
+		passEv := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":{"tool_name":"get_weather","signature":"sig-123"}}
+{"type":"event","id":"e2","trace_id":"t","scope_id":"s","seq":3,"name":"item","kind":"emit","data":{"tool":"other"}}
+{"type":"event","id":"e3","trace_id":"t","scope_id":"s","seq":4,"name":"item","kind":"emit","data":{"tool":"get_weather"}}
+{"type":"event","id":"e4","trace_id":"t","scope_id":"s","seq":5,"name":"output","kind":"emit","data":{"wire":"{}"}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, passEv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		if st["any_matches_fact"] != Pass {
+			t.Fatalf("any_matches_fact = %s, want PASS: %s", st["any_matches_fact"], reasonOf(rep, "any_matches_fact"))
+		}
+		if st["no_secret_leak"] != Pass {
+			t.Fatalf("no_secret_leak = %s, want PASS: %s", st["no_secret_leak"], reasonOf(rep, "no_secret_leak"))
+		}
+
+		failEv := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":{"tool_name":"get_weather","signature":"sig-123"}}
+{"type":"event","id":"e2","trace_id":"t","scope_id":"s","seq":3,"name":"item","kind":"emit","data":{"tool":"other"}}
+{"type":"event","id":"e3","trace_id":"t","scope_id":"s","seq":4,"name":"output","kind":"emit","data":{"wire":"{\"leak\":\"sig-123\"}"}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err = Check(c, failEv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st = statuses(rep)
+		if st["any_matches_fact"] != Fail {
+			t.Fatalf("any_matches_fact = %s, want FAIL: %s", st["any_matches_fact"], reasonOf(rep, "any_matches_fact"))
+		}
+		if st["no_secret_leak"] != Fail {
+			t.Fatalf("no_secret_leak = %s, want FAIL: %s", st["no_secret_leak"], reasonOf(rep, "no_secret_leak"))
+		}
+	})
+
+	t.Run("open scope reads single observed fact while count stays INSUF", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: work
+facts:
+  mode:
+    from: input
+    path: mode
+invariants:
+  - id: read_open
+    assert: "mode == 'buffered'"
+  - id: count_open
+    assert: "count(input) == 1"
+`)
+		ev := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":{"mode":"buffered"}}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		if st["read_open"] != Pass {
+			t.Fatalf("read_open = %s, want PASS: %s", st["read_open"], reasonOf(rep, "read_open"))
+		}
+		if st["count_open"] != Insuf {
+			t.Fatalf("count_open = %s, want INSUF: %s", st["count_open"], reasonOf(rep, "count_open"))
+		}
+	})
+
+	t.Run("signed input with zero outputs across healthy closed, degraded output, and open scope", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: conv
+facts:
+  input_sig:
+    from: input
+    path: signature
+  input_tool:
+    from: input
+    path: tool_name
+  output_tool:
+    from: output
+    path: tool_name
+invariants:
+  - id: signed_output
+    when: "input_sig != null"
+    assert: "count(output) == 1 and output_tool == input_tool"
+`)
+		for _, tc := range []struct {
+			name     string
+			degraded bool
+			closed   bool
+			want     Status
+		}{
+			{"healthy closed", false, true, Fail},
+			{"degraded output", true, true, Insuf},
+			{"open scope", false, false, Insuf},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				hdr := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0`
+				if tc.degraded {
+					hdr += `,"degraded":["output"]`
+				}
+				hdr += "}\n"
+				body := `{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"conv","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":{"signature":"sig-1","tool_name":"get_weather"}}`
+				if tc.closed {
+					body += "\n" + `{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`
+				}
+				rep, err := Check(c, mustEvidence(t, hdr+body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := statuses(rep)["signed_output"]; got != tc.want {
+					t.Fatalf("signed_output = %s, want %s: %s", got, tc.want, reasonOf(rep, "signed_output"))
+				}
+			})
+		}
+	})
+
+	t.Run("mixed scopes pass with signed buffered scope and yield INSUF when only skipped scopes appear", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: conv
+facts:
+  mode:
+    from: input
+    path: mode
+  sig:
+    from: input
+    path: signature
+  body:
+    from: output
+    path: wire
+invariants:
+  - id: buffered_signed
+    when: "mode == 'buffered' and sig != null"
+    assert: "count(output) == 1 and not contains(body, sig)"
+`)
+		signedBuffered := `
+{"type":"event","id":"s1","trace_id":"t1","scope_id":"s1","seq":1,"name":"conv","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t1","scope_id":"s1","seq":2,"name":"input","kind":"emit","data":{"mode":"buffered","signature":"sig-1"}}
+{"type":"event","id":"e2","trace_id":"t1","scope_id":"s1","seq":3,"name":"output","kind":"emit","data":{"wire":"{}"}}
+{"type":"close","trace_id":"t1","scope_id":"s1","complete":true,"pending_async":0}`
+		skippedScopes := `
+{"type":"event","id":"s2","trace_id":"t2","scope_id":"s2","seq":1,"name":"conv","kind":"scope"}
+{"type":"event","id":"e3","trace_id":"t2","scope_id":"s2","seq":2,"name":"input","kind":"emit","data":{"mode":"streaming","signature":"sig-2"}}
+{"type":"close","trace_id":"t2","scope_id":"s2","complete":true,"pending_async":0}
+{"type":"event","id":"s3","trace_id":"t3","scope_id":"s3","seq":1,"name":"conv","kind":"scope"}
+{"type":"event","id":"e4","trace_id":"t3","scope_id":"s3","seq":2,"name":"input","kind":"emit","data":{"mode":"buffered","signature":null}}
+{"type":"close","trace_id":"t3","scope_id":"s3","complete":true,"pending_async":0}
+{"type":"event","id":"s4","trace_id":"t4","scope_id":"s4","seq":1,"name":"unrelated","kind":"scope"}
+{"type":"close","trace_id":"t4","scope_id":"s4","complete":true,"pending_async":0}`
+
+		rep, err := Check(c, mustEvidence(t, meta+signedBuffered+skippedScopes))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["buffered_signed"]; got != Pass {
+			t.Fatalf("mixed scopes: buffered_signed = %s, want PASS: %s", got, reasonOf(rep, "buffered_signed"))
+		}
+
+		rep, err = Check(c, mustEvidence(t, meta+skippedScopes))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["buffered_signed"]; got != Insuf {
+			t.Fatalf("skipped only: buffered_signed = %s, want INSUF: %s", got, reasonOf(rep, "buffered_signed"))
+		}
+	})
+
+	t.Run("fact name reused as an event name is rejected at preparation", func(t *testing.T) {
+		for _, expr := range []string{
+			"exists(mode)",
+			"count(mode) == 1",
+			"field(mode, x) == 1",
+			"sum(mode, x) == 1",
+			"any(mode, it.data.ok)",
+			"followed_by(mode, 1)",
+		} {
+			_, err := ParseContract([]byte(`spec: tract/0.1
+scope: work
+facts:
+  mode: {from: input, path: mode}
+invariants:
+  - id: shadowed
+    assert: "` + expr + `"
+`))
+			if err == nil || !strings.Contains(err.Error(), "also a declared fact") {
+				t.Fatalf("%q: want a fact/event name collision error, got %v", expr, err)
+			}
+		}
+
+		c := mustParse(t, `spec: tract/0.1
+scope: mode
+facts:
+  mode: {from: mode, path: value}
+invariants:
+  - {id: selected, when: "mode == 'buffered'", requires: [mode]}
+  - {id: fields, assert: "mode.sub and field(input, mode) == mode"}
+`)
+		ev := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":0,"name":"mode","kind":"scope","data":{"value":"buffered","sub":true}}
+{"type":"event","id":"i","trace_id":"t","scope_id":"s","seq":1,"name":"input","kind":"emit","data":{"mode":"buffered"}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := statuses(rep)
+		for _, id := range []string{"selected", "fields"} {
+			if got[id] != Pass {
+				t.Fatalf("%s = %s, want PASS: %s", id, got[id], reasonOf(rep, id))
+			}
+		}
+	})
+
+	t.Run("ambiguous fact spreads through three-valued logic like any other unknown", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: work
+facts:
+  mode: {from: input, path: mode}
+invariants:
+  - {id: plain, assert: 'mode == "buffered"'}
+  - {id: or_true, assert: 'true or mode == "buffered"'}
+  - {id: and_false, assert: 'false and mode == "buffered"'}
+  - {id: negated, assert: 'not (mode == "buffered")'}
+`)
+		ev := mustEvidence(t, meta+`
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"e1","trace_id":"t","scope_id":"s","seq":2,"name":"input","kind":"emit","data":{"mode":"buffered"}}
+{"type":"event","id":"e2","trace_id":"t","scope_id":"s","seq":3,"name":"input","kind":"emit","data":{"mode":"buffered"}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`)
+		rep, err := Check(c, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]Status{"plain": Insuf, "or_true": Pass, "and_false": Fail, "negated": Insuf}
+		for id, expected := range want {
+			if got := statuses(rep)[id]; got != expected {
+				t.Fatalf("%s = %s, want %s: %s", id, got, expected, reasonOf(rep, id))
+			}
+		}
+		if reason := reasonOf(rep, "plain"); !strings.Contains(reason, "ambiguous data") {
+			t.Fatalf("plain reason must name ambiguity, got %q", reason)
 		}
 	})
 }

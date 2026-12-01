@@ -170,6 +170,37 @@ func checkScalarBlank(owner, field, val string) error {
 	return nil
 }
 
+func prepareFacts(bindings FactBindings) (map[string]factNode, error) {
+	if len(bindings) == 0 {
+		return nil, nil
+	}
+	names := make([]string, 0, len(bindings))
+	for name := range bindings {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	facts := make(map[string]factNode, len(names))
+	for _, name := range names {
+		if !validID(name) {
+			return nil, fmt.Errorf("invalid fact name %q", name)
+		}
+		switch name {
+		case "and", "or", "not", "in", "true", "false", "null", "it", "err",
+			"exists", "count", "field", "any", "followed_by", "sum", "contains":
+			return nil, fmt.Errorf("fact name %q is reserved", name)
+		}
+		binding := bindings[name]
+		if strings.TrimSpace(binding.From) == "" {
+			return nil, fmt.Errorf("fact %q: from must not be blank", name)
+		}
+		if !validDottedName(binding.Path) {
+			return nil, fmt.Errorf("fact %q: invalid path %q", name, binding.Path)
+		}
+		facts[name] = factNode{event: binding.From, path: strings.Split(binding.Path, ".")}
+	}
+	return facts, nil
+}
+
 func prepareContract(c *Contract) (*preparedContract, error) {
 	if c == nil {
 		return nil, fmt.Errorf("contract is required")
@@ -193,6 +224,10 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 		return nil, fmt.Errorf("unknown hit_policy %q", c.HitPolicy)
 	}
 
+	facts, err := prepareFacts(c.Facts)
+	if err != nil {
+		return nil, err
+	}
 	pc := &preparedContract{
 		scope:      c.Scope,
 		hitPolicy:  hitPolicy,
@@ -224,7 +259,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 		if len(reqs) == 0 && len(forbs) == 0 {
 			return nil, fmt.Errorf("%s needs requires or forbids", owner)
 		}
-		whenAST, err := parseWhen(r.When)
+		whenAST, err := parseWhen(r.When, facts)
 		if err != nil {
 			return nil, fmt.Errorf("%s: invalid when: %w", owner, err)
 		}
@@ -507,7 +542,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 			if err := rejectForeign("target", inv.Target != ""); err != nil {
 				return nil, err
 			}
-			assertAST, err := parseWhen(inv.Assert)
+			assertAST, err := parseWhen(inv.Assert, facts)
 			if err != nil {
 				return nil, fmt.Errorf("%s: invalid assert: %w", owner, err)
 			}
@@ -520,7 +555,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 		}
 
 		if inv.When != "" {
-			whenAST, err := parseWhen(inv.When)
+			whenAST, err := parseWhen(inv.When, facts)
 			if err != nil {
 				return nil, fmt.Errorf("%s: invalid when: %w", owner, err)
 			}
@@ -594,7 +629,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			switch st {
 			case resolveAmbiguous:
 				agg[r.id].insufs = append(agg[r.id].insufs,
-					fmt.Sprintf("scope %s: when %q is ambiguous (conflicting values)", sub.ScopeID, r.when))
+					fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, r.when))
 				earlierUnknown = true
 				continue
 			case resolveMissing:
@@ -740,8 +775,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		if inv.whenAST != nil && inv.kind != primOnError {
 			ok, st := evalBool(inv.whenAST, &evalCtx{sub: sub, idx: idx, degraded: degraded})
 			if st == resolveAmbiguous {
-				insufs = append(insufs, fmt.Sprintf("scope %s: when %q is ambiguous (conflicting values)",
-					sub.ScopeID, inv.when))
+				insufs = append(insufs, fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.when))
 				continue
 			}
 			if st != resolveFound {
@@ -802,7 +836,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 			ok, st := evalBool(inv.assertAST, &evalCtx{sub: sub, idx: idx, degraded: degraded})
 			switch {
 			case st == resolveAmbiguous:
-				insufs = append(insufs, fmt.Sprintf("scope %s: assert %q is ambiguous (conflicting values)", sub.ScopeID, inv.assertExpr))
+				insufs = append(insufs, fmt.Sprintf("scope %s: assert %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.assertExpr))
 			case st != resolveFound:
 				insufs = append(insufs, fmt.Sprintf("scope %s: assert %q could not be evaluated (missing or non-boolean data)", sub.ScopeID, inv.assertExpr))
 			case !ok:
@@ -1028,7 +1062,7 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 
 func resolveLabel(st resolve) string {
 	if st == resolveAmbiguous {
-		return "ambiguous values"
+		return "ambiguous data"
 	}
 	return "missing data"
 }
@@ -1181,6 +1215,9 @@ func walkExprRefs(n node, refs *exprRefs) {
 		refs.staticEvents = append(refs.staticEvents, x.name)
 	case countNode:
 		refs.staticEvents = append(refs.staticEvents, x.name)
+	case factNode:
+		refs.hasOccur = true
+		refs.staticEvents = append(refs.staticEvents, x.event)
 	case fieldNode:
 		refs.hasOccur = true
 		refs.staticEvents = append(refs.staticEvents, x.event)

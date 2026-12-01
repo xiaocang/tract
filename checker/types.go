@@ -13,12 +13,22 @@ const ContractSpec = "tract/0.1"
 
 // Contract is one *.tract.yaml file.
 type Contract struct {
-	Spec        string      `yaml:"spec"`
-	Scope       string      `yaml:"scope"`
-	Description string      `yaml:"description"`
-	HitPolicy   string      `yaml:"hit_policy"` // "first" (default) | "unique"
-	Rules       []Rule      `yaml:"rules"`
-	Invariants  []Invariant `yaml:"invariants"`
+	Spec        string       `yaml:"spec"`
+	Scope       string       `yaml:"scope"`
+	Description string       `yaml:"description"`
+	HitPolicy   string       `yaml:"hit_policy"` // "first" (default) | "unique"
+	Facts       FactBindings `yaml:"facts"`
+	Rules       []Rule       `yaml:"rules"`
+	Invariants  []Invariant  `yaml:"invariants"`
+}
+
+// FactBindings maps declared fact names to their event/path sources.
+type FactBindings map[string]Fact
+
+// Fact binds a name in expressions to a dotted data path on one event in scope.
+type Fact struct {
+	From string `yaml:"from"`
+	Path string `yaml:"path"`
 }
 
 // Rule is one decision branch.

@@ -56,6 +56,7 @@ An executable contract is a single YAML mapping document with unique, known keys
 | `scope` | Required non-blank scope event name. |
 | `description` | Optional string. |
 | `hit_policy` | Optional `first` (default) or `unique`. |
+| `facts` | Optional mapping of names to event fields for use in expressions (§5.3). An empty mapping or `null` declares no facts. |
 | `rules` | Optional sequence of decision rules. |
 | `invariants` | Optional sequence of independent checks. |
 
@@ -111,7 +112,9 @@ The contract's `scope` selector is not itself a dependency. Listing the scope ro
 
 ## 5. Expressions
 
-`when` and `assert` share a closed expression language. Operators in descending precedence are `!`, `+` and `-`, comparisons (`==`, `!=`, `>`, `>=`, `<`, `<=`, `in`), `&&`, and `||`. Parentheses group expressions. Arithmetic is left-associative. A comparison accepts at most one comparison operator at its level, so `a < b < c` is a syntax error.
+`when` and `assert` share a closed expression language. Operators in descending precedence are `!` (`not`), `+` and `-`, comparisons (`==`, `!=`, `>`, `>=`, `<`, `<=`, `in`), `&&` (`and`), and `||` (`or`). Parentheses group expressions. Arithmetic is left-associative. A comparison accepts at most one comparison operator at its level, so `a < b < c` is a syntax error.
+
+The word operators are lowercase. `not (x in [1, 2])` negates a comparison. In `not in [true]`, `not - 1`, and `not and true`, `not` names an event. `not (or)` negates the presence of the event named `or`. Dotted paths such as `job.not` and event-name arguments such as `count(not)` also keep their usual meaning.
 
 ### 5.1. Literals
 
@@ -136,6 +139,14 @@ Boolean expressions use `true`, `false`, and `unknown`. Negation preserves `unkn
 A non-boolean value is `unknown` in a predicate, including a `when`, an `assert`, an operand of `!`, `&&`, or `||`, and the predicate in `any`. The surrounding boolean operator can still decide a result, as in `false && 1`, which is `false`.
 
 ### 5.3. Paths and built-in functions
+
+A declaration such as `facts: {order_total: {from: order.accepted, path: totals.amount}}` lets `order_total` read `data.totals.amount` from the one `order.accepted` event in the current scope. The same scope supplies the fact inside `any` and `on_error.when`. Only a bare expression operand resolves to a fact.
+
+Each declaration requires two strings, `from` and `path`. `from` is a non-blank event name matched verbatim. Each dot-separated `path` segment matches `[A-Za-z_][A-Za-z0-9_]*` and selects an object key. Fact names follow the rule ID grammar. The operator words, literal names, `it`, `err`, and built-in function names are reserved. Duplicate keys and YAML merge keys are invalid in the facts mapping and its declarations.
+
+A built-in function that takes an event name rejects an argument that exactly matches a declared fact name. For example, declaring `mode` makes `count(mode)` invalid. The restriction applies only to event-name arguments in expressions. `scope`, `from`, and `requires` still name events, `field(input, mode)` reads the field named `mode`, and `mode.sub` follows the ordinary dotted-path lookup below.
+
+A fact can read a single observation before closure. A missing source, a missing key, or a path through a non-object gives `unknown`. A repeated source gives `unknown` even when every occurrence agrees. A JSON `null` at the leaf is a known value. This three-valued result follows the ordinary Boolean rules: `true || ambiguous_fact` is still `true`, while `ambiguous_fact == 1` is `unknown`. Referencing a fact registers its exact source as a degraded-instrumentation dependency even when the event is absent (§4).
 
 A bare dotted path uses the longest prefix that matches a recorded event name in the current scope. If the entire path is the event name, it is `true` when present and `unknown` when absent. A remaining path reads from that event's `data` object. When an event occurs more than once, every occurrence must provide the field and agree on its value. Missing fields and conflicting values are unknown. An explicit JSON `null` at the leaf is a known value and compares equal to `null`. Event name and field path arguments to functions are dot-separated identifiers, with each segment matching `[A-Za-z_][A-Za-z0-9_]*`.
 

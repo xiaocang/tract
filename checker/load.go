@@ -145,3 +145,95 @@ func (inv *Invariant) UnmarshalYAML(n *yaml.Node) error {
 	*inv = Invariant(decoded)
 	return nil
 }
+
+func aliasTarget(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		return n.Alias
+	}
+	return n
+}
+
+// UnmarshalYAML enforces strict facts mapping shape, rejecting non-string keys,
+// duplicate names, merge keys, non-mapping declarations, unknown or duplicate
+// declaration keys, and missing or non-string from/path values.
+func (fb *FactBindings) UnmarshalYAML(n *yaml.Node) error {
+	rootLine := n.Line
+	n = aliasTarget(n)
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+		*fb = nil
+		return nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: facts must be a YAML mapping", rootLine)
+	}
+	out := make(FactBindings, len(n.Content)/2)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k := n.Content[i]
+		v := n.Content[i+1]
+		keyLine := k.Line
+		k = aliasTarget(k)
+		if k.Tag == "!!merge" {
+			return fmt.Errorf("line %d: merge key %q is not allowed in facts", keyLine, k.Value)
+		}
+		if k.Kind != yaml.ScalarNode || (k.Tag != "" && k.Tag != "!!str") {
+			return fmt.Errorf("line %d: fact name %q must be a string", keyLine, k.Value)
+		}
+		name := k.Value
+		if _, exists := out[name]; exists {
+			return fmt.Errorf("line %d: duplicate fact %q", keyLine, name)
+		}
+
+		valLine := v.Line
+		val := aliasTarget(v)
+		if val.Kind == yaml.ScalarNode && val.Tag == "!!null" {
+			return fmt.Errorf("line %d: fact %q must not be null", valLine, name)
+		}
+		if val.Kind != yaml.MappingNode {
+			return fmt.Errorf("line %d: fact %q must be a YAML mapping", valLine, name)
+		}
+
+		var fact Fact
+		var hasFrom, hasPath bool
+		for j := 0; j+1 < len(val.Content); j += 2 {
+			key := val.Content[j]
+			mkLine := key.Line
+			mk := aliasTarget(key)
+			if mk.Tag == "!!merge" {
+				return fmt.Errorf("line %d: merge key %q is not allowed in fact %q", mkLine, mk.Value, name)
+			}
+			if mk.Kind != yaml.ScalarNode || (mk.Tag != "" && mk.Tag != "!!str") {
+				return fmt.Errorf("line %d: unknown fact key %q in fact %q", mkLine, mk.Value, name)
+			}
+			value := val.Content[j+1]
+			fv := aliasTarget(value)
+			switch mk.Value {
+			case "from":
+				if hasFrom {
+					return fmt.Errorf("line %d: duplicate fact key %q in fact %q", mkLine, mk.Value, name)
+				}
+				fact.From = fv.Value
+				hasFrom = true
+			case "path":
+				if hasPath {
+					return fmt.Errorf("line %d: duplicate fact key %q in fact %q", mkLine, mk.Value, name)
+				}
+				fact.Path = fv.Value
+				hasPath = true
+			default:
+				return fmt.Errorf("line %d: unknown fact key %q in fact %q", mkLine, mk.Value, name)
+			}
+			if fv.Kind != yaml.ScalarNode || (fv.Tag != "" && fv.Tag != "!!str") {
+				return fmt.Errorf("line %d: fact %q field %q must be a string", value.Line, name, mk.Value)
+			}
+		}
+		if !hasFrom {
+			return fmt.Errorf("line %d: fact %q missing required key %q", valLine, name, "from")
+		}
+		if !hasPath {
+			return fmt.Errorf("line %d: fact %q missing required key %q", valLine, name, "path")
+		}
+		out[name] = fact
+	}
+	*fb = out
+	return nil
+}

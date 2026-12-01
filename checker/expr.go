@@ -13,11 +13,11 @@ import (
 // function calls or scripting, so verdicts are reproducible.
 //
 //	expr    := or
-//	or      := and ('||' and)*
-//	and     := cmp ('&&' cmp)*
+//	or      := and (('||' | 'or') and)*
+//	and     := cmp (('&&' | 'and') cmp)*
 //	cmp     := add [('==' | '!=' | '>=' | '<=' | '>' | '<' | 'in') add]
 //	add     := unary (('+' | '-') unary)*
-//	unary   := '!' unary | primary
+//	unary   := ('!' | 'not') unary | primary
 //	primary := '(' expr ')'
 //	         | 'exists' '(' name ')'
 //	         | 'count' '(' name ')'
@@ -92,6 +92,27 @@ type litNode struct{ v any }
 func (n litNode) eval(*evalCtx) (any, resolve) { return n.v, resolveFound }
 
 type pathNode struct{ segs []string }
+
+// A fact requires exactly one occurrence, even when repeated values agree.
+type factNode struct {
+	event string
+	path  []string
+}
+
+func (n factNode) eval(c *evalCtx) (any, resolve) {
+	if c.degraded[n.event] {
+		return nil, resolveMissing
+	}
+	events := c.named(n.event)
+	switch len(events) {
+	case 0:
+		return nil, resolveMissing
+	case 1:
+		return walk(events[0].Data, n.path)
+	default:
+		return nil, resolveAmbiguous
+	}
+}
 
 type notNode struct{ x node }
 
@@ -566,10 +587,8 @@ func isIdentPart(c byte) bool {
 }
 
 func validDottedName(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, seg := range strings.Split(s, ".") {
+	for {
+		seg, rest, more := strings.Cut(s, ".")
 		if seg == "" || !isIdentStart(seg[0]) {
 			return false
 		}
@@ -579,23 +598,27 @@ func validDottedName(s string) bool {
 				return false
 			}
 		}
+		if !more {
+			return true
+		}
+		s = rest
 	}
-	return true
 }
 
 // ---- parser ----
 
 type parser struct {
-	toks []token
-	pos  int
+	toks  []token
+	pos   int
+	facts map[string]factNode
 }
 
-func parseWhen(s string) (node, error) {
+func parseWhen(s string, facts map[string]factNode) (node, error) {
 	toks, err := tokenize(s)
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks}
+	p := &parser{toks: toks, facts: facts}
 	n, err := p.parseOr()
 	if err != nil {
 		return nil, err
@@ -643,6 +666,11 @@ func (p *parser) expectDottedName(fn, argName string) (string, error) {
 	if t.kind != tokIdent || !validDottedName(t.text) {
 		return "", fmt.Errorf("%s requires a valid %s, got %q", fn, argName, t.text)
 	}
+	if argName == "event name" {
+		if _, shadowed := p.facts[t.text]; shadowed {
+			return "", fmt.Errorf("%s: event name %q is also a declared fact; rename one of them", fn, t.text)
+		}
+	}
 	return t.text, nil
 }
 
@@ -652,7 +680,7 @@ func (p *parser) parseOr() (node, error) {
 		return nil, err
 	}
 	for {
-		if _, ok := p.acceptOp("||"); !ok {
+		if _, ok := p.acceptOp("||", "or"); !ok {
 			return l, nil
 		}
 		r, err := p.parseAnd()
@@ -669,7 +697,7 @@ func (p *parser) parseAnd() (node, error) {
 		return nil, err
 	}
 	for {
-		if _, ok := p.acceptOp("&&"); !ok {
+		if _, ok := p.acceptOp("&&", "and"); !ok {
 			return l, nil
 		}
 		r, err := p.parseCmp()
@@ -713,8 +741,44 @@ func (p *parser) parseAdd() (node, error) {
 	}
 }
 
+// After 'not', a word operator with a right operand is infix: `not and true`.
+// Without that operand the word can itself name an event, as in `not and`.
+func (p *parser) isPrefixNot() bool {
+	if p.peek() != (token{tokIdent, "not"}) {
+		return false
+	}
+	i := p.pos + 1
+	next := p.toks[i]
+	// Consecutive operator words alternate between names and operators.
+	// `not or false` starts with the event; `not or or false` negates `or`.
+	expectOperand := true
+	for next == (token{tokIdent, "and"}) || next == (token{tokIdent, "or"}) {
+		expectOperand = !expectOperand
+		i++
+		next = p.toks[i]
+	}
+	if i == p.pos+1 {
+		return next != (token{tokIdent, "in"}) && next != (token{tokOp, "-"}) && startsOperand(next)
+	}
+	if next == (token{tokIdent, "in"}) && startsOperand(p.toks[i+1]) {
+		return !expectOperand // membership follows a completed operand
+	}
+	return expectOperand == startsOperand(next)
+}
+
+func startsOperand(t token) bool {
+	switch t.kind {
+	case tokIdent, tokLParen, tokString, tokNumber, tokLBracket:
+		return true
+	case tokOp:
+		return t.text == "!" || t.text == "-"
+	}
+	return false
+}
+
 func (p *parser) parseUnary() (node, error) {
-	if _, ok := p.acceptOp("!"); ok {
+	if p.peek() == (token{tokOp, "!"}) || p.isPrefixNot() {
+		p.next()
 		x, err := p.parseUnary()
 		if err != nil {
 			return nil, err
@@ -914,6 +978,10 @@ func (p *parser) parsePrimary() (node, error) {
 				return nil, fmt.Errorf("contains: %w", err)
 			}
 			return containsNode{text: textExpr, fragment: fragExpr}, nil
+		}
+		if fact, ok := p.facts[name]; ok {
+			p.next()
+			return fact, nil
 		}
 		if !validDottedName(name) {
 			return nil, fmt.Errorf("invalid path %q", name)

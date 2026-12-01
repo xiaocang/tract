@@ -32,6 +32,16 @@
       ],
       "default": "first"
     },
+    "facts": {
+      "type": ["object", "null"],
+      "description": "Named scope-local facts bound to a dotted data path on one event.",
+      "propertyNames": {
+        "$ref": "#/$defs/factName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/fact"
+      }
+    },
     "rules": {
       "type": ["array", "null"],
       "items": {
@@ -78,6 +88,55 @@
       "type": "string",
       "minLength": 1,
       "pattern": ".*\\S.*"
+    },
+    "dottedName": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
+    },
+    "factName": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "not": {
+            "enum": [
+              "and",
+              "or",
+              "not",
+              "in",
+              "true",
+              "false",
+              "null",
+              "it",
+              "err",
+              "exists",
+              "count",
+              "field",
+              "any",
+              "followed_by",
+              "sum",
+              "contains"
+            ]
+          }
+        }
+      ]
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "path"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/eventName"
+        },
+        "path": {
+          "$ref": "#/$defs/dottedName"
+        }
+      }
     },
     "nameList": {
       "type": ["array", "null"],

@@ -207,6 +207,96 @@ func TestContractValidationParity(t *testing.T) {
 			},
 			ok: true,
 		},
+		{
+			name: "valid facts declaration",
+			yaml: "spec: tract/0.1\nscope: test\nfacts:\n  sig:\n    from: input\n    path: payload.signature\ninvariants:\n  - id: ok\n    assert: 'sig == null'\n",
+			contract: &Contract{
+				Spec:  "tract/0.1",
+				Scope: "test",
+				Facts: FactBindings{
+					"sig": {From: "input", Path: "payload.signature"},
+				},
+				Invariants: []Invariant{{ID: "ok", Assert: "sig == null"}},
+			},
+			ok: true,
+		},
+		{
+			name: "valid empty facts map",
+			yaml: "spec: tract/0.1\nscope: test\nfacts: {}\ninvariants:\n  - id: ok\n    requires: [a]\n",
+			contract: &Contract{
+				Spec:       "tract/0.1",
+				Scope:      "test",
+				Facts:      FactBindings{},
+				Invariants: []Invariant{{ID: "ok", Requires: []string{"a"}}},
+			},
+			ok: true,
+		},
+		{
+			name: "invalid fact name syntax",
+			yaml: "spec: tract/0.1\nscope: test\nfacts:\n  Upper: { from: input, path: sig }\ninvariants:\n  - id: ok\n    requires: [a]\n",
+			contract: &Contract{
+				Spec:       "tract/0.1",
+				Scope:      "test",
+				Facts:      FactBindings{"Upper": {From: "input", Path: "sig"}},
+				Invariants: []Invariant{{ID: "ok", Requires: []string{"a"}}},
+			},
+			ok: false,
+		},
+		{
+			name: "reserved fact name",
+			yaml: "spec: tract/0.1\nscope: test\nfacts:\n  not: { from: input, path: sig }\ninvariants:\n  - id: ok\n    requires: [a]\n",
+			contract: &Contract{
+				Spec:       "tract/0.1",
+				Scope:      "test",
+				Facts:      FactBindings{"not": {From: "input", Path: "sig"}},
+				Invariants: []Invariant{{ID: "ok", Requires: []string{"a"}}},
+			},
+			ok: false,
+		},
+		{
+			name: "fact blank from",
+			yaml: "spec: tract/0.1\nscope: test\nfacts:\n  sig: { from: '   ', path: payload.sig }\ninvariants:\n  - id: ok\n    requires: [a]\n",
+			contract: &Contract{
+				Spec:       "tract/0.1",
+				Scope:      "test",
+				Facts:      FactBindings{"sig": {From: "   ", Path: "payload.sig"}},
+				Invariants: []Invariant{{ID: "ok", Requires: []string{"a"}}},
+			},
+			ok: false,
+		},
+		{
+			name: "fact invalid path",
+			yaml: "spec: tract/0.1\nscope: test\nfacts:\n  sig: { from: input, path: payload..sig }\ninvariants:\n  - id: ok\n    requires: [a]\n",
+			contract: &Contract{
+				Spec:       "tract/0.1",
+				Scope:      "test",
+				Facts:      FactBindings{"sig": {From: "input", Path: "payload..sig"}},
+				Invariants: []Invariant{{ID: "ok", Requires: []string{"a"}}},
+			},
+			ok: false,
+		},
+		{
+			name: "fact empty path",
+			yaml: "spec: tract/0.1\nscope: test\nfacts:\n  sig: { from: input, path: '' }\ninvariants:\n  - id: ok\n    requires: [a]\n",
+			contract: &Contract{
+				Spec:       "tract/0.1",
+				Scope:      "test",
+				Facts:      FactBindings{"sig": {From: "input"}},
+				Invariants: []Invariant{{ID: "ok", Requires: []string{"a"}}},
+			},
+			ok: false,
+		},
+		{
+			name: "fact empty from",
+			yaml: "spec: tract/0.1\nscope: test\nfacts:\n  sig: { from: '', path: sig }\ninvariants:\n  - id: ok\n    requires: [a]\n",
+			contract: &Contract{
+				Spec:       "tract/0.1",
+				Scope:      "test",
+				Facts:      FactBindings{"sig": {Path: "sig"}},
+				Invariants: []Invariant{{ID: "ok", Requires: []string{"a"}}},
+			},
+			ok: false,
+		},
 	}
 
 	dir := t.TempDir()
@@ -288,6 +378,199 @@ func TestInvariantYAMLBoundaryErrors(t *testing.T) {
 			msg := err.Error()
 			if !strings.Contains(msg, tc.wantKey) || !strings.Contains(msg, tc.wantLine) {
 				t.Fatalf("error %q must contain key %q and %q", msg, tc.wantKey, tc.wantLine)
+			}
+		})
+	}
+}
+
+func TestFactYAMLBoundaryErrors(t *testing.T) {
+	errCases := []struct {
+		name     string
+		yaml     string
+		wantKey  string
+		wantLine string
+	}{
+		{
+			name:     "facts is a sequence",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts: []\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "facts",
+			wantLine: "line 3",
+		},
+		{
+			name:     "facts is a scalar",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts: nope\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "facts",
+			wantLine: "line 3",
+		},
+		{
+			name:     "non-string fact key int",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  123: { from: ev, path: a }\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "123",
+			wantLine: "line 4",
+		},
+		{
+			name:     "non-string fact key bool",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  true: { from: ev, path: a }\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "true",
+			wantLine: "line 4",
+		},
+		{
+			name:     "duplicate fact name",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig: { from: ev, path: a }\n  sig: { from: ev, path: b }\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "sig",
+			wantLine: "line 5",
+		},
+		{
+			name:     "merge key in facts map",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  <<: {}\n  sig: { from: ev, path: a }\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "<<",
+			wantLine: "line 4",
+		},
+		{
+			name:     "null fact declaration",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig: null\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "sig",
+			wantLine: "line 4",
+		},
+		{
+			name:     "non-mapping fact declaration",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig: [ev, a]\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "sig",
+			wantLine: "line 4",
+		},
+		{
+			name:     "merge key in fact declaration",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    <<: {}\n    from: ev\n    path: a\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "<<",
+			wantLine: "line 5",
+		},
+		{
+			name:     "unknown key in fact declaration",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: ev\n    path: a\n    bogus: 1\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "bogus",
+			wantLine: "line 7",
+		},
+		{
+			name:     "duplicate from key in fact declaration",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: ev1\n    from: ev2\n    path: a\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "from",
+			wantLine: "line 6",
+		},
+		{
+			name:     "duplicate path key in fact declaration",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: ev\n    path: a\n    path: b\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "path",
+			wantLine: "line 7",
+		},
+		{
+			name:     "missing from key",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    path: a\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "from",
+			wantLine: "line 5",
+		},
+		{
+			name:     "missing path key",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: ev\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "path",
+			wantLine: "line 5",
+		},
+		{
+			name:     "non-string from scalar",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: 123\n    path: a\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "from",
+			wantLine: "line 5",
+		},
+		{
+			name:     "null from scalar",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: null\n    path: a\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "from",
+			wantLine: "line 5",
+		},
+		{
+			name:     "non-string path scalar",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: ev\n    path: true\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "path",
+			wantLine: "line 6",
+		},
+		{
+			name:     "non-scalar path value",
+			yaml:     "spec: tract/0.1\nscope: s\nfacts:\n  sig:\n    from: ev\n    path: [a, b]\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantKey:  "path",
+			wantLine: "line 6",
+		},
+		{
+			name:     "alias to non-string value rejected",
+			yaml:     "spec: tract/0.1\nscope: s\ninvariants:\n  - id: ok\n    requires: &req [x]\nfacts:\n  a: { from: *req, path: y }\n",
+			wantKey:  "from",
+			wantLine: "line 7",
+		},
+	}
+
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseContract([]byte(tc.yaml))
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.wantKey) || !strings.Contains(msg, tc.wantLine) {
+				t.Fatalf("error %q must contain %q and %q", msg, tc.wantKey, tc.wantLine)
+			}
+		})
+	}
+
+	reserved := []string{
+		"and", "or", "not", "in", "true", "false", "null", "it", "err",
+		"exists", "count", "field", "any", "followed_by", "sum", "contains",
+	}
+	for _, name := range reserved {
+		t.Run("reserved_"+name, func(t *testing.T) {
+			y := "spec: tract/0.1\nscope: s\nfacts:\n  '" + name + "': { from: ev, path: a }\ninvariants:\n  - id: ok\n    requires: [x]\n"
+			_, err := ParseContract([]byte(y))
+			if err == nil {
+				t.Fatalf("expected reserved name %q to be rejected", name)
+			}
+			if !strings.Contains(err.Error(), name) {
+				t.Fatalf("error %q must mention reserved name %q", err.Error(), name)
+			}
+		})
+	}
+
+	validCases := []struct {
+		name    string
+		yaml    string
+		wantLen int
+	}{
+		{
+			name:    "omitted facts",
+			yaml:    "spec: tract/0.1\nscope: s\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantLen: 0,
+		},
+		{
+			name:    "null facts",
+			yaml:    "spec: tract/0.1\nscope: s\nfacts: null\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantLen: 0,
+		},
+		{
+			name:    "empty facts map",
+			yaml:    "spec: tract/0.1\nscope: s\nfacts: {}\ninvariants:\n  - id: a\n    requires: [x]\n",
+			wantLen: 0,
+		},
+		{
+			name:    "yaml alias in facts",
+			yaml:    "spec: tract/0.1\nscope: s\nfacts:\n  a: &decl\n    from: &ev input\n    path: payload.sig\n  b: *decl\n  c:\n    from: *ev\n    path: payload.mode\ninvariants:\n  - id: ok\n    requires: [x]\n",
+			wantLen: 3,
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := ParseContract([]byte(tc.yaml))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(c.Facts) != tc.wantLen {
+				t.Fatalf("len(Facts) = %d, want %d", len(c.Facts), tc.wantLen)
 			}
 		})
 	}
