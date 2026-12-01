@@ -58,13 +58,13 @@ Generate an SVG from one or more evidence files:
 ```
 
 Open the SVG directly in a browser and hover over a frame to inspect its event.
-Use Search or `/` to find text in event details; Clear search or `Esc` restores
-the view. Search requires JavaScript, which some embedded SVG viewers disable.
+Use Search or `/` to find text in event details; Reset or `Esc` restores the
+view. Search requires JavaScript, which some embedded SVG viewers disable.
 Files remain separate, events are ordered only within their scope, and frame
 widths do not represent time. Parent chains within a scope determine event
-depth; overlapping branches use additional rows to keep frames visible. Hover
-over a spawn or child event to show its recorded parent-child link. Missing or
-cyclic parent links are shown as unresolved in the tooltip.
+depth; overlapping branches use additional rows to keep frames visible. Purple
+dashed lines show recorded links from spawn events to their children. Missing
+or cyclic parent links are shown as unresolved in the tooltip.
 A check report includes the overall rule verdicts. Each matching scope also
 shows a separately calculated scope-only verdict: the checker runs on that
 scope alone, so this diagnostic can differ from the overall result across all
