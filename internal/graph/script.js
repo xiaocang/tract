@@ -44,6 +44,35 @@
   }
   function refs(frame) { return (frame.refs || []).filter(ref => visible(files[frame.file], files[frame.file].scopes[ref.scope])); }
   function weight(frame) { return refs(frame).reduce((sum, ref) => sum + ref.weight, 0); }
+  // frameSignatures is the same (func, file) distribution the Go side computes,
+  // but restricted to the refs that survive the active Verdict / Rule / Hide
+  // PASS filter, so search and Hover never report a signature that only occurs
+  // in a hidden scope. The cache is reset whenever a filter can change refs().
+  let signatureCache = new WeakMap();
+  function invalidateSignatures() { signatureCache = new WeakMap(); }
+  function frameSignatures(frame) {
+    const cached = signatureCache.get(frame);
+    if (cached) return cached;
+    const groups = new Map();
+    let unannotated = 0;
+    for (const ref of refs(frame)) {
+      if (ref.event < 0) continue;
+      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      if (!src || !src.func) { unannotated++; continue; }
+      const key = `${src.func}\u0000${src.file || ''}`;
+      let entry = groups.get(key);
+      if (!entry) { entry = { func: src.func, file: src.file || '', line: 0, count: 0, mixed: false }; groups.set(key, entry); }
+      entry.count++;
+      if (src.line > 0) {
+        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
+        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
+      } else { entry.line = 0; entry.mixed = true; }
+    }
+    const order = (a, b) => b.count - a.count || (a.func < b.func ? -1 : a.func > b.func ? 1 : 0) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+    const result = { signatures: [...groups.values()].sort(order), unannotated };
+    signatureCache.set(frame, result);
+    return result;
+  }
   function name(frame) {
     const label = frame.name || '(unnamed event)';
     return frame.ordinal ? `${label} #${frame.ordinal}` : label;
@@ -81,12 +110,33 @@
     }
     text.textContent = low === 0 ? '' : chars.slice(0, low).join('') + (low < chars.length ? '…' : '') + suffix;
   }
-  // Event labels show the event name plus a light primary signature on wide
-  // frames; Signature labels show the primary signature itself. Both modes use
-  // the same getComputedTextLength based truncation.
+  // Event labels show the event name plus a lightly styled primary signature
+  // on wide frames; Signature labels show the primary signature itself. Both
+  // modes share one getComputedTextLength based truncation, so a long signature
+  // is shortened to the remaining room instead of being dropped whole.
   const wideFrame = 220;
   function signatureText(primary, extra) {
     return `${primary}${extra > 0 ? ` (+${extra})` : ''}`;
+  }
+  function setParts(text, parts) {
+    text.textContent = '';
+    for (const part of parts) {
+      if (!part.value) continue;
+      const tspan = svgNode('tspan', part.className ? { class: part.className } : {});
+      tspan.textContent = part.prefix + part.value;
+      text.append(tspan);
+    }
+  }
+  function truncatePart(text, shown, part, width) {
+    const limit = width - 8, chars = Array.from(part.value);
+    const measure = value => { setParts(text, shown.concat([{ ...part, value }])); return text.getComputedTextLength(); };
+    let low = 0, high = chars.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (measure(chars.slice(0, mid).join('') + '…') <= limit) low = mid; else high = mid - 1;
+    }
+    if (low === 0) return null;
+    return { ...part, value: chars.slice(0, low).join('') + '…' };
   }
   function applyFrameLabel(text, parts, width) {
     text.textContent = '';
@@ -94,33 +144,29 @@
     const limit = width - 8;
     for (const part of parts) {
       if (!part.value) continue;
-      text.textContent = showParts(shown.concat([part]));
+      setParts(text, shown.concat([part]));
       if (text.getComputedTextLength() <= limit) { shown.push(part); continue; }
-      if (shown.length > 0) break;
-      fitLabel(text, part.value, width);
-      return;
+      const trimmed = truncatePart(text, shown, part, width);
+      if (trimmed) shown.push(trimmed);
+      break;
     }
-    text.textContent = showParts(shown);
-  }
-  function showParts(parts) {
-    return parts.map(part => part.prefix + part.value).join('');
+    setParts(text, shown);
   }
   function renderFrameLabel(frame, text, width) {
     if (frame.ordinal > 1) { fitLabel(text, `#${frame.ordinal}`, width, '', true); return; }
     const name = frame.name || '(unnamed event)';
     const ordinal = frame.ordinal ? ' #1' : '';
+    const list = frameSignatures(frame).signatures, primary = list[0], extra = Math.max(0, list.length - 1);
     if (labelMode === 'Signature') {
-      const list = frame.signatures || [], primary = list[0];
       if (!primary) { fitLabel(text, name, width, ordinal); return; }
-      fitLabel(text, signatureText(primary.func, frame.extraSignatures || 0), width, ordinal);
+      fitLabel(text, signatureText(primary.func, extra), width, ordinal);
       return;
     }
-    const list = frame.signatures || [], primary = list[0];
     if (!primary || width < wideFrame) { fitLabel(text, name, width, ordinal); return; }
-    const parts = [{ prefix: '', value: name + ordinal }];
-    if (frame.extraSignatures > 0) parts.push({ prefix: ' · ', value: `${primary.func} (+${frame.extraSignatures})` });
-    else parts.push({ prefix: ' · ', value: primary.func });
-    applyFrameLabel(text, parts, width);
+    applyFrameLabel(text, [
+      { prefix: '', value: name + ordinal },
+      { prefix: ' · ', value: signatureText(primary.func, extra), className: 'frame-sig' },
+    ], width);
   }
   function descendant(id, ancestor) {
     for (let parent = frames[id].parent; parent >= 0; parent = frames[parent].parent) if (parent === ancestor) return true;
@@ -156,6 +202,7 @@
     renderFrameLabel(frame, text, width);
   }
   function layout() {
+    invalidateSignatures();
     zoomOut.style.display = zoom === null ? 'none' : '';
     const boxes = new Map();
     files.forEach(file => {
@@ -228,9 +275,9 @@
     if (!visible(file, scope)) return false;
     const rawName = frame.name || '(unnamed event)';
     if (`${rawName} ${frame.kind}`.toLowerCase().includes(query) || name(frame).toLowerCase().includes(query)) return true;
-    // Anchored/backfilled sources and the frame signature distribution are
+    // Anchored/backfilled sources and the filtered signature distribution are
     // searchable even when the raw record carries no src at all.
-    if ((frame.signatures || []).some(entry => sourceText(entry).includes(query))) return true;
+    if (frameSignatures(frame).signatures.some(entry => sourceText(entry).includes(query))) return true;
     if (ref.event >= 0) {
       const event = scope.events[ref.event];
       if (matchesRecord(event.json)) return true;
@@ -290,6 +337,10 @@
         card.append(span('source-sep', ' · '));
         card.append(fileNode(entry.file, entry.line || 0, true));
       }
+      if (unannotated > 0) {
+        card.append(span('source-sep', ' · '));
+        card.append(span('source-count', `unannotated ×${unannotated}`));
+      }
     } else if (list.length > 1) {
       list.slice(0, 3).forEach((entry, index) => {
         if (index > 0) card.append(span('source-sep', ' · '));
@@ -307,9 +358,9 @@
     } else if (files && files.length) {
       const entry = files[0];
       card.append(fileNode(entry.file, entry.line || 0, true));
-    } else if (unannotated > 0) {
-      card.append(span('source-count', `unannotated ×${unannotated}`));
     }
+    // A frame with no source information at all keeps the slot blank instead of
+    // naming a count that carries no location.
     return card.childNodes.length ? card : null;
   }
   function frameFiles(frame) {
@@ -405,8 +456,8 @@
     const background = svg.querySelector('.background'); if (background) background.setAttribute('height', height);
   }
   function showFrameStatus(id) {
-    const frame = frames[id];
-    setStatus(summary(id), sourceCard(frame.signatures, frame.unannotated || 0, frameFiles(frame)));
+    const frame = frames[id], aggregate = frameSignatures(frame);
+    setStatus(summary(id), sourceCard(aggregate.signatures, aggregate.unannotated, frameFiles(frame)));
   }
   function relabel() {
     frames.forEach((frame, id) => {

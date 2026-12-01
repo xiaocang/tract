@@ -110,6 +110,11 @@ func TestLoaderRejectsInvalidDialects(t *testing.T) {
 		{"on_error needs requires or forbids", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: on_error\n    params:\n      ev: string\n    template:\n      on_error: \"$ev\"\n"},
 		{"preserve needs all three fields", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: preserve\n    params:\n      field: string\n    template:\n      preserve: [\"$field\"]\n      from: a\n"},
 		{"assert template must be a scalar", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: assert\n    params:\n      expr: string\n    template:\n      assert: [\"$expr\"]\n"},
+		{"non-string name", "name: 123\n"},
+		{"non-string desugar_to", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: 1\n    template:\n      requires: [x]\n"},
+		{"non-string param type", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      step: true\n    template:\n      requires: [\"$step\"]\n"},
+		{"multiple yaml documents", "name: bad\n---\nname: other\n"},
+		{"trailing document separator", "name: bad\n---\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -233,6 +238,10 @@ func TestDesugarRejectsInvalidSugarCalls(t *testing.T) {
 		{name: "zero-param sugar with a key", header: serviceHeader, body: "  - id: a\n    rpc_lineage:\n      request: x\n", rejected: true},
 		{name: "zero-param sugar with null", header: serviceHeader, body: "  - id: a\n    rpc_lineage: null\n", rejected: true},
 		{name: "zero-param sugar as scalar", header: serviceHeader, body: "  - id: a\n    rpc_lineage: x\n", rejected: true},
+		{name: "non-string string param", header: e2eHeader, body: "  - id: a\n    scenario_order:\n      first_step: 1\n      next_step: b\n", rejected: true},
+		{name: "boolean string param", header: e2eHeader, body: "  - id: a\n    scenario_order:\n      first_step: true\n      next_step: b\n", rejected: true},
+		{name: "non-string string_list item", header: e2eHeader, body: "  - id: a\n    unchanged_between_steps:\n      fields: [1, true]\n      first_step: a\n      next_step: b\n", rejected: true},
+		{name: "float bound param", header: serviceHeader, body: "  - id: a\n    bounded_calls:\n      event: service.worker.request\n      limit: 1.5\n", rejected: true},
 	})
 }
 
@@ -306,7 +315,10 @@ func TestDesugarRejectsUnknownDialectAndBadAnchors(t *testing.T) {
 		{"blank dialect", "spec: tract/0.1\nscope: work\ndialect: ' '\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"anchors without dialect", "spec: tract/0.1\nscope: work\nanchors:\n  x: 'a.go::f'\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"anchors with non-string value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: 7\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"anchors with boolean value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: true\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"non-string dialect", "spec: tract/0.1\nscope: work\ndialect: 123\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"anchors with blank value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: '  '\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"multiple yaml documents", "spec: tract/0.1\nscope: work\ndialect: core\ninvariants:\n  - id: a\n    requires: [x]\n---\nscope: other\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := Desugar([]byte(tc.body), set); err == nil {

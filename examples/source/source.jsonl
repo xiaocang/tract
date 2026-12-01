@@ -1,9 +1,9 @@
 {"type":"meta","spec":"tract-evidence/0.1","run_id":"source-example","sdk":"example/0.1","ts":0}
 {"type":"event","id":"native","trace_id":"t_native","scope_id":"native","seq":1,"name":"order.flow","kind":"scope","src":{"file":"svc/order.go","func":"(*Order).Run","line":10}}
-{"type":"event","id":"native_cart","parent_id":"native","trace_id":"t_native","scope_id":"native","seq":2,"name":"cart.open","kind":"emit","src":{"file":"svc/cart.go","func":"Cart.Open","line":22}}
-{"type":"event","id":"native_pay","parent_id":"native","trace_id":"t_native","scope_id":"native","seq":3,"name":"pay.submit","kind":"emit","src":{"file":"svc/pay.go","func":"(*Pay).Submit","line":84}}
+{"type":"event","id":"native_cart","parent_id":"native","trace_id":"t_native","scope_id":"native","seq":2,"name":"cart.open","kind":"emit","src":{"file":"svc/native_cart.go","func":"(*NativeCart).Open","line":7}}
+{"type":"event","id":"native_pay","parent_id":"native","trace_id":"t_native","scope_id":"native","seq":3,"name":"pay.submit","kind":"emit","src":{"file":"svc/native_pay.go","func":"(*NativePay).Submit","line":91}}
 {"type":"close","trace_id":"t_native","scope_id":"native","complete":true,"pending_async":0}
 {"type":"event","id":"anchored","trace_id":"t_anchored","scope_id":"anchored","seq":1,"name":"order.flow","kind":"scope"}
-{"type":"event","id":"anchored_cart","parent_id":"anchored","trace_id":"t_anchored","scope_id":"anchored","seq":2,"name":"cart.open","kind":"emit","src":{"file":"svc/cart.go","func":"Cart.Open"}}
+{"type":"event","id":"anchored_cart","parent_id":"anchored","trace_id":"t_anchored","scope_id":"anchored","seq":2,"name":"cart.open","kind":"emit","src":{"file":"native/cart.go","func":"Cart.Open"}}
 {"type":"event","id":"anchored_pay","parent_id":"anchored","trace_id":"t_anchored","scope_id":"anchored","seq":3,"name":"pay.submit","kind":"emit"}
 {"type":"close","trace_id":"t_anchored","scope_id":"anchored","complete":true,"pending_async":0}

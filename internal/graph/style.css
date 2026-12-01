@@ -32,7 +32,7 @@
   color: var(--source-fg);
 }
 .source-line:empty::before {
-  content: "\\00a0";
+  content: "\00a0";
 }
 .source-dir,
 .source-count {
@@ -116,6 +116,9 @@
   fill: #1f2328;
   pointer-events: none;
   user-select: none;
+}
+.frame-sig {
+  fill: #6e7781;
 }
 .timeline-ghost {
   fill: hsl(44 82% 88%);
@@ -267,6 +270,9 @@
 .dark .flame-frame .frame-label {
   fill: #e6edf3;
 }
+.dark .frame-sig {
+  fill: #8b949e;
+}
 .flame-frame.violation rect {
   fill: #cf222e;
 }
@@ -275,6 +281,10 @@
 }
 .flame-frame.violation .frame-label,
 .dark .flame-frame.violation .frame-label {
+  fill: #ffffff;
+}
+.flame-frame.violation .frame-sig,
+.dark .flame-frame.violation .frame-sig {
   fill: #ffffff;
 }
 .flame-frame.incomplete rect {

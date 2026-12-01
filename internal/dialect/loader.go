@@ -8,7 +8,9 @@
 package dialect
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -157,6 +159,7 @@ func Load(dir string) (*Set, error) {
 		return nil, fmt.Errorf("read built-in dialects: %w", err)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	builtinSeen := map[string]string{}
 	for _, entry := range entries {
 		if entry.IsDir() || !isYAML(entry.Name()) {
 			continue
@@ -169,6 +172,10 @@ func Load(dir string) (*Set, error) {
 		if err != nil {
 			return nil, err
 		}
+		if prev, dup := builtinSeen[d.Name]; dup {
+			return nil, fmt.Errorf("built-in dialect %s: duplicate dialect %q (already declared in %s)", entry.Name(), d.Name, prev)
+		}
+		builtinSeen[d.Name] = "built-in " + entry.Name()
 		set.add(d)
 	}
 	if dir == "" {
@@ -255,17 +262,23 @@ type AnchorMatch struct {
 }
 
 func decode(origin string, data []byte) (*Dialect, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	// A dialect file is exactly one YAML document. yaml.Unmarshal silently keeps
+	// only the first document of a multi-document stream, which would let a
+	// second document bypass every validation below.
+	doc, err := decodeOneDocument(data)
+	if err != nil {
+		if errors.Is(err, errMultipleDocuments) {
+			return nil, fmt.Errorf("dialect %s: %w", origin, err)
+		}
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("dialect %s: file is empty", origin)
+		}
 		return nil, fmt.Errorf("dialect %s: %w", origin, err)
 	}
-	root := &doc
+	root := doc
 	if root.Kind == yaml.DocumentNode {
 		if len(root.Content) == 0 {
 			return nil, fmt.Errorf("dialect %s: file is empty", origin)
-		}
-		if len(root.Content) > 1 {
-			return nil, fmt.Errorf("dialect %s: multiple YAML documents are not supported", origin)
 		}
 		root = root.Content[0]
 	}
@@ -649,6 +662,11 @@ func scalarString(node *yaml.Node) (string, error) {
 	}
 	if node.Tag == "!!null" {
 		return "", fmt.Errorf("must not be null")
+	}
+	// An integer, boolean or float scalar decodes into a Go string silently, so
+	// the tag has to be checked instead of the decoded value.
+	if node.Tag != "" && node.Tag != "!!str" {
+		return "", fmt.Errorf("must be a string, got a %s value", node.Tag)
 	}
 	return node.Value, nil
 }

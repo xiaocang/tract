@@ -2,7 +2,9 @@ package dialect
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -78,8 +80,8 @@ type Result struct {
 // dialect loading is skipped entirely, so an unrelated broken --dialect-dir
 // cannot break a plain contract.
 func HasDialectMeta(data []byte) (bool, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	doc, err := decodeOneDocument(data)
+	if err != nil {
 		// Let checker.ParseContract report the YAML problem with its own wording.
 		return false, nil
 	}
@@ -99,6 +101,32 @@ func HasDialectMeta(data []byte) (bool, error) {
 	return false, nil
 }
 
+// errMultipleDocuments marks a YAML stream that holds more than one document.
+// Callers wrap it with their own context.
+var errMultipleDocuments = errors.New("multiple YAML documents are not supported")
+
+// decodeOneDocument parses exactly one YAML document. yaml.Unmarshal silently
+// keeps only the first document, which would let a second document slip past
+// both the desugar pass and the strict contract parser, so a multi-document
+// stream is rejected here instead.
+func decodeOneDocument(data []byte) (*yaml.Node, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		return nil, err
+	}
+	var extra yaml.Node
+	switch err := dec.Decode(&extra); {
+	case err == nil:
+		return nil, errMultipleDocuments
+	case errors.Is(err, io.EOF):
+		return &doc, nil
+	default:
+		// A broken second document is still an extra document.
+		return nil, errMultipleDocuments
+	}
+}
+
 // Desugar rewrites dialect sugar invariants into kernel primitives.
 //
 // It runs before checker.ParseContract: the rewritten document still has to
@@ -107,8 +135,14 @@ func HasDialectMeta(data []byte) (bool, error) {
 // untouched, which keeps the historical parse path byte-identical.
 func Desugar(data []byte, set *Set) (*Result, error) {
 	result := &Result{Data: data}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	doc, err := decodeOneDocument(data)
+	if errors.Is(err, errMultipleDocuments) {
+		// Sugar must never swallow a trailing document: report it here because
+		// the document is re-encoded before the strict parser ever sees it. The
+		// wording matches checker.ParseContract's own diagnostic.
+		return nil, fmt.Errorf("parse contract: %w", err)
+	}
+	if err != nil {
 		// Let the strict parser own the diagnostic: it reports the same YAML
 		// problem with the same contract-level wording as before.
 		return result, nil
@@ -212,7 +246,7 @@ func Desugar(data []byte, set *Set) (*Result, error) {
 	var out bytes.Buffer
 	encoder := yaml.NewEncoder(&out)
 	encoder.SetIndent(2)
-	if err := encoder.Encode(&doc); err != nil {
+	if err := encoder.Encode(doc); err != nil {
 		return nil, fmt.Errorf("re-encode desugared contract: %w", err)
 	}
 	if err := encoder.Close(); err != nil {
@@ -388,6 +422,11 @@ func nonBlankScalar(node *yaml.Node) (string, error) {
 	if node.Tag == "!!null" {
 		return "", fmt.Errorf("must not be null")
 	}
+	// Integers, booleans and floats decode into a Go string without complaint,
+	// so the YAML tag has to be checked instead of the decoded value.
+	if node.Tag != "" && node.Tag != "!!str" {
+		return "", fmt.Errorf("must be a string, got a %s value", node.Tag)
+	}
 	if strings.TrimSpace(node.Value) == "" {
 		return "", fmt.Errorf("must not be blank")
 	}
@@ -473,13 +512,6 @@ func checkAnchors(node *yaml.Node) error {
 		}
 		if _, err := nonBlankScalar(value); err != nil {
 			return fmt.Errorf("line %d: anchors[%q] %v", value.Line, key.Value, err)
-		}
-		resolved := value
-		if resolved.Kind == yaml.AliasNode && resolved.Alias != nil {
-			resolved = resolved.Alias
-		}
-		if resolved.Tag != "" && resolved.Tag != "!!str" {
-			return fmt.Errorf("line %d: anchors[%q] must be a string, got a %s value", value.Line, key.Value, resolved.Tag)
 		}
 	}
 	return nil

@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -234,5 +235,63 @@ func TestLayoutConstantsStayConsistent(t *testing.T) {
 	}
 	if overviewTop-6 != statusTop+statusHeight+6 {
 		t.Fatalf("overview top %d does not follow the status box", overviewTop)
+	}
+	// The rendered SVG must use the same constants, not stale literals.
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith()}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(svg)
+	box := fmt.Sprintf(`id="status-box" x="12" y="%d" width="976" height="%d"`, statusTop, statusHeight)
+	if !strings.Contains(text, box) {
+		t.Fatalf("status box does not use the layout constants %q", box)
+	}
+	divider := fmt.Sprintf(`class="toolbar-divider" x1="12" y1="%d" x2="988" y2="%d"`, overviewTop-6, overviewTop-6)
+	if !strings.Contains(text, divider) {
+		t.Fatalf("overview divider does not follow overviewTop: %q", divider)
+	}
+}
+
+func TestStyleSheetEscapesTheBlankSourceLineOnce(t *testing.T) {
+	// style.css is embedded verbatim, so a doubled backslash would render the
+	// literal text \00a0 instead of a no-break space placeholder.
+	if strings.Contains(graphStyle, `content: "\\00a0"`) {
+		t.Fatal("style.css double-escapes the blank-line placeholder")
+	}
+	if !strings.Contains(graphStyle, `content: "\00a0"`) {
+		t.Fatal("style.css lost the blank-line placeholder")
+	}
+}
+
+func TestMixedLineGroupShowsOnlyTheFile(t *testing.T) {
+	line := int64(22)
+	sig := &checker.Source{File: "svc/cart.go", Func: "Cart.Open", Line: &line}
+	mixed := &checker.Source{File: "svc/cart.go", Func: "Cart.Open"}
+	node := newFlameNode("cart.open", "emit", "", nil)
+	node.recordSignature(sig)
+	node.recordSignature(mixed)
+	list := node.signatureList()
+	if len(list) != 1 || list[0].Line != 0 {
+		t.Fatalf("a group with one missing line must not show another member's line: %+v", list)
+	}
+	// Order must not matter: missing first, then a real line.
+	reordered := newFlameNode("cart.open", "emit", "", nil)
+	reordered.recordSignature(mixed)
+	reordered.recordSignature(sig)
+	if list := reordered.signatureList(); len(list) != 1 || list[0].Line != 0 {
+		t.Fatalf("a later line must not revive a mixed group: %+v", list)
+	}
+}
+
+func TestUnannotatedSourcesKeepTheStatusSlotBlank(t *testing.T) {
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith()}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(svg)
+	// The blank-slot rule lives in sourceCard: an unannotated-only frame must
+	// not render "unannotated xN" in the status line.
+	if strings.Contains(script, `else if (unannotated > 0) {`) {
+		t.Fatal("sourceCard still renders an unannotated-only status line")
 	}
 }

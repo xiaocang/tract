@@ -39,7 +39,7 @@ type flameNode struct {
 	// number is deliberately excluded so a moved line does not split one
 	// polymorphic implementation into two entries.
 	signatures map[signatureKey]*signatureCount
-	// unannotated counts real event references that carry a file but no func.
+	// unannotated counts real event references that lack a func.
 	unannotated int
 }
 
@@ -260,8 +260,8 @@ func buildTrees(inputs []Input) ([][]*flameNode, [][]*normalizedScope, error) {
 }
 
 // recordSignature files one real event reference into the frame's (func, file)
-// distribution. A file without a func is not turned into a fake signature; it
-// counts as unannotated instead, and its file distribution still shows up
+// distribution. A reference without a func is not turned into a fake signature;
+// it counts as unannotated instead, and its file distribution still shows up
 // through the event list.
 func (node *flameNode) recordSignature(src *checker.Source) {
 	if src == nil || src.Func == "" {
@@ -275,16 +275,21 @@ func (node *flameNode) recordSignature(src *checker.Source) {
 		node.signatures[key] = entry
 	}
 	entry.Count++
-	if src.Line != nil && *src.Line > 0 {
-		switch {
-		case entry.Line == 0 && !entry.mixed:
-			entry.Line = *src.Line
-		case entry.Line != *src.Line:
-			// Two different lines in one (func, file) group: showing either
-			// one would be a lie, so the group shows only the file.
-			entry.Line = 0
-			entry.mixed = true
-		}
+	if src.Line == nil || *src.Line <= 0 {
+		// The group is no longer uniform: some events in it have no usable
+		// line, so showing the line of another member would be a lie.
+		entry.Line = 0
+		entry.mixed = true
+		return
+	}
+	switch {
+	case entry.Line == 0 && !entry.mixed:
+		entry.Line = *src.Line
+	case entry.Line != *src.Line:
+		// Two different lines in one (func, file) group: showing either
+		// one would be a lie, so the group shows only the file.
+		entry.Line = 0
+		entry.mixed = true
 	}
 }
 
@@ -306,14 +311,4 @@ func (node *flameNode) signatureList() []signatureCount {
 		return out[i].Key.File < out[j].Key.File
 	})
 	return out
-}
-
-// primarySignature is the most common (func, file) signature, or nil when the
-// frame has no annotated event at all.
-func (node *flameNode) primarySignature() *signatureCount {
-	list := node.signatureList()
-	if len(list) == 0 {
-		return nil
-	}
-	return &list[0]
 }

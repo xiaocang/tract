@@ -107,10 +107,24 @@ func TestCheckValidatesDialectWithoutSVG(t *testing.T) {
 		t.Fatalf("unknown dialect: code=%d err=%v", code, err)
 	}
 
-	// Anchors without a dialect is a contract error.
-	anchorsOnly := writeFile(t, dir, "anchors.yaml", "spec: tract/0.1\nscope: order.flow\nanchors:\n  a: 'b.go::f'\ninvariants:\n  - id: a\n    requires: [cart.open]\n")
-	if code, err := Run([]string{"check", anchorsOnly, evidence}, io.Discard); err == nil || code != 3 {
-		t.Fatalf("anchors without dialect: code=%d err=%v", code, err)
+	// Anchors without a dialect is a contract error, even when the mapping is
+	// empty and even when the sugar pass never runs.
+	for name, body := range map[string]string{
+		"anchors.yaml":       "spec: tract/0.1\nscope: order.flow\nanchors:\n  a: 'b.go::f'\ninvariants:\n  - id: a\n    requires: [cart.open]\n",
+		"empty-anchors.yaml": "spec: tract/0.1\nscope: order.flow\nanchors: {}\ninvariants:\n  - id: a\n    requires: [cart.open]\n",
+		"null-anchors.yaml":  "spec: tract/0.1\nscope: order.flow\nanchors:\ninvariants:\n  - id: a\n    requires: [cart.open]\n",
+	} {
+		path := writeFile(t, dir, name, body)
+		if code, err := Run([]string{"check", path, evidence}, io.Discard); err == nil || code != 3 {
+			t.Fatalf("%s: code=%d err=%v", name, code, err)
+		}
+	}
+
+	// A multi-document contract must fail even when a dialect triggers the
+	// desugar re-encode, which would otherwise drop the second document.
+	extra := writeFile(t, dir, "extra.yaml", sugarContract+"---\nscope: other\n")
+	if code, err := Run([]string{"check", extra, evidence}, io.Discard); err == nil || code != 3 {
+		t.Fatalf("extra document: code=%d err=%v", code, err)
 	}
 }
 
@@ -431,28 +445,40 @@ func TestSourceExampleRunsAndRenders(t *testing.T) {
 	if len(model.Files) != 1 || len(model.Files[0].Scopes) != 2 {
 		t.Fatalf("scopes=%d", len(model.Files[0].Scopes))
 	}
-	want := map[string]string{
-		"native_pay":   "svc/pay.go",   // native src wins
-		"anchored_pay": "svc/pay.go",   // anchor fills the missing src
-		"anchored":     "svc/order.go", // anchor fills a scope root
+	// Every entry is a distinct case: a fully native src the anchor contradicts,
+	// a partial src that only gains the missing line, an empty src filled per
+	// field, and a scope root filled entirely by its anchor.
+	want := map[string]checker.Source{
+		"native_pay":    {File: "svc/native_pay.go", Func: "(*NativePay).Submit", Line: ptr(91)},
+		"native_cart":   {File: "svc/native_cart.go", Func: "(*NativeCart).Open", Line: ptr(7)},
+		"anchored_cart": {File: "native/cart.go", Func: "Cart.Open", Line: ptr(22)},
+		"anchored_pay":  {File: "svc/anchored_pay.go", Func: "(*Pay).SubmitFromAnchor", Line: ptr(84)},
+		"anchored":      {File: "svc/order.go", Func: "(*Order).Run", Line: ptr(10)},
 	}
+	seen := map[string]bool{}
 	for _, scope := range model.Files[0].Scopes {
 		for _, event := range scope.Events {
-			if event.Src == nil {
-				continue
-			}
 			var record struct {
 				ID string `json:"id"`
 			}
 			if err := json.Unmarshal([]byte(event.JSON), &record); err != nil {
 				t.Fatal(err)
 			}
-			if file, ok := want[record.ID]; ok && event.Src.File != file {
-				t.Fatalf("%s src file = %q, want %q", record.ID, event.Src.File, file)
+			expected, ok := want[record.ID]
+			if !ok {
+				continue
 			}
-			if record.ID == "anchored_pay" && (event.Src.Func != "(*Pay).Submit" || event.Src.Line == nil || *event.Src.Line != 84) {
-				t.Fatalf("anchored pay src = %+v", event.Src)
+			seen[record.ID] = true
+			if event.Src == nil {
+				t.Fatalf("%s lost its source: %s", record.ID, event.JSON)
+			}
+			if event.Src.File != expected.File || event.Src.Func != expected.Func ||
+				event.Src.Line == nil || expected.Line == nil || *event.Src.Line != *expected.Line {
+				t.Fatalf("%s src = %+v, want %+v", record.ID, *event.Src, expected)
 			}
 		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("checked %d events, want %d: %v", len(seen), len(want), seen)
 	}
 }

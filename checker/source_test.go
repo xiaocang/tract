@@ -120,7 +120,11 @@ func TestAnchorsRequireDialect(t *testing.T) {
 		yaml string
 	}{
 		{"anchors without dialect", "spec: tract/0.1\nscope: work\nanchors:\n  work: 'a.go::f:1'\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"empty anchors without dialect", "spec: tract/0.1\nscope: work\nanchors: {}\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"blank anchor", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  work: '  '\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"non-string anchor", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  work: 123\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"boolean anchor", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  work: true\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"non-string dialect", "spec: tract/0.1\nscope: work\ndialect: 123\ninvariants:\n  - id: a\n    requires: [x]\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseContract([]byte(tc.yaml)); err == nil {

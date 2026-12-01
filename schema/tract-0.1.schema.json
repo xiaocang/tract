@@ -62,7 +62,7 @@
       "description": "Runtime dialect name. Sugar invariants are desugared by tract check before strict validation."
     },
     "anchors": {
-      "type": "object",
+      "type": ["object", "null"],
       "description": "Event name to source anchor signature, used only to backfill display source information. Requires dialect.",
       "propertyNames": {
         "$ref": "#/$defs/eventName"
@@ -71,8 +71,7 @@
         "type": "string",
         "minLength": 1,
         "pattern": ".*\\S.*"
-      },
-      "minProperties": 1
+      }
     }
   },
   "allOf": [
@@ -84,7 +83,7 @@
         "$comment": "Dialect contracts allow sugar objects; tract check desugars and validates them."
       },
       "else": {
-        "$comment": "Without a dialect only the eight kernel primitives apply, and anchors are rejected.",
+        "$comment": "Without a dialect only the eight kernel primitives apply, and anchors are rejected (even an empty or null mapping, which check reports as a contract error).",
         "properties": {
           "invariants": {
             "items": {

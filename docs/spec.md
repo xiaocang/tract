@@ -127,6 +127,8 @@ That invariant is exactly equivalent to `count: pay.submit` with `bound: "<= 2"`
 
 `anchors` maps an event name to a source signature parsed with the dialect's `anchor_pattern`, for example `src/edge/rate_limit.go::(*RateLimiter).Allow:84`. Anchors and `event.src` are display overlays: they never reach `checker.Check`, never change a verdict, a weight or a fold key. A native `event.src` always wins; an anchor only fills the fields the evidence left empty, and an anchor that does not match the pattern is ignored rather than failed.
 
+A contract and a dialect file are each exactly one YAML document. A second document is a contract or configuration error (exit code `3`) rather than silently ignored, including when the desugar pass re-encodes the contract. `dialect` and every anchor value must be strings: `dialect: 123` or `anchors: { work: true }` is rejected instead of being coerced to text. `anchors` needs a `dialect`, and the JSON Schema and the checker both reject `anchors` without one, even when the mapping is empty.
+
 The [source example](../examples/source/source.tract.yaml) is a `service` contract with anchors, checked against evidence that carries a native `src` in one scope and only partial metadata in the other.
 
 ## 4. Evaluation and verdicts
