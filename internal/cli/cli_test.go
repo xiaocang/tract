@@ -8,6 +8,20 @@ import (
 	"testing"
 )
 
+func TestVersion(t *testing.T) {
+	for _, flag := range []string{"-version", "--version"} {
+		var output bytes.Buffer
+		code, err := Run([]string{flag}, &output)
+		if err != nil || code != 0 || output.String() != Version+"\n" {
+			t.Fatalf("Run(%q) returned code %d, error %v, output %q", flag, code, err, output.String())
+		}
+	}
+	var output bytes.Buffer
+	if code, err := Run([]string{"-version", "extra"}, &output); code != 3 || err == nil {
+		t.Fatalf("version with extra argument returned code %d, error %v", code, err)
+	}
+}
+
 func TestExamples(t *testing.T) {
 	examples := filepath.Join("..", "..", "examples")
 	for _, test := range []struct {

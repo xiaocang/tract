@@ -13,9 +13,12 @@ import (
 )
 
 const usage = `usage:
+  tract -version
   tract check <contract.tract.yaml> <evidence.jsonl> [--svg <report.svg>]
   tract graph <evidence.jsonl>... -o <graph.svg>
   tract lint [--strict] <behavior.yaml>...`
+
+var Version = "dev"
 
 // Run executes one CLI command and returns its documented exit code.
 func Run(args []string, output io.Writer) (int, error) {
@@ -23,6 +26,12 @@ func Run(args []string, output io.Writer) (int, error) {
 		return 3, errors.New(usage)
 	}
 	switch args[0] {
+	case "-version", "--version":
+		if len(args) != 1 {
+			return 3, fmt.Errorf("version takes no arguments\n%s", usage)
+		}
+		fmt.Fprintln(output, Version)
+		return 0, nil
 	case "check":
 		return checkCommand(args[1:], output)
 	case "lint":

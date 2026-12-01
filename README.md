@@ -33,6 +33,9 @@ Install Go 1.23 or later and install the CLI:
 go install github.com/xiaocang/tract/cmd/tract@latest
 ```
 
+Run `tract -version` to print the version embedded in a release binary.
+Locally built binaries, including those installed with `go install`, report `dev`.
+
 To run the included examples, clone the repository and build a local binary:
 
 ```sh
