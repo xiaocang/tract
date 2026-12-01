@@ -3,6 +3,8 @@ version: 2
 builds:
   - main: ./cmd/tract
     binary: tract
+    ldflags:
+      - -s -w -X github.com/xiaocang/tract/internal/cli.Version={{ .Version }}
     env:
       - CGO_ENABLED=0
     goos:
