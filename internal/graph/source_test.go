@@ -1,0 +1,238 @@
+package graph
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/xiaocang/tract/checker"
+)
+
+func sourceEvent(id, name, parent, file, fn string, line int64) *checker.Event {
+	src := &checker.Source{File: file, Func: fn}
+	if line > 0 {
+		src.Line = &line
+	}
+	event := &checker.Event{ID: id, Name: name, Kind: "emit", ParentID: parent, Src: src}
+	event.RawJSON = `{"type":"event","id":"` + id + `"}`
+	return event
+}
+
+func scopeWith(events ...*checker.Event) *checker.Subtree {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", Seq: 0}
+	root.RawJSON = `{"type":"event","id":"root"}`
+	all := append([]*checker.Event{root}, events...)
+	for index, event := range events {
+		event.Seq = int64(index + 1)
+	}
+	return &checker.Subtree{ScopeID: "s", Root: root, Events: all, Close: &checker.Close{Complete: true}}
+}
+
+func frameByName(model *graphModel, name string) *graphFrame {
+	for index := range model.Frames {
+		if model.Frames[index].Name == name {
+			return &model.Frames[index]
+		}
+	}
+	return nil
+}
+
+func TestFrameSignaturesAggregateByFuncAndFileIgnoringLine(t *testing.T) {
+	events := []*checker.Event{
+		sourceEvent("a", "store.incr", "root", "redis.go", "RedisStore.Incr", 10),
+		sourceEvent("b", "store.incr", "root", "redis.go", "RedisStore.Incr", 44),
+		sourceEvent("c", "store.incr", "root", "local.go", "LocalStore.Incr", 7),
+		sourceEvent("d", "store.incr", "root", "local.go", "", 7),
+		sourceEvent("e", "store.incr", "root", "", "", 0),
+	}
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := readGraphModel(t, svg)
+	frame := frameByName(&model, "store.incr")
+	if frame == nil {
+		t.Fatal("frame missing")
+	}
+	if len(frame.Refs) != 5 {
+		t.Fatalf("fold key changed: refs=%d", len(frame.Refs))
+	}
+	if len(frame.Signatures) != 2 {
+		t.Fatalf("signatures=%+v", frame.Signatures)
+	}
+	redis := frame.Signatures[0]
+	if redis.Func != "RedisStore.Incr" || redis.Count != 2 {
+		t.Fatalf("primary signature=%+v", redis)
+	}
+	if redis.Line != 0 || redis.File != "redis.go" {
+		t.Fatalf("two different lines in one (func, file) group should show only the file: %+v", redis)
+	}
+	local := frame.Signatures[1]
+	if local.Func != "LocalStore.Incr" || local.Line != 7 || local.File != "local.go" {
+		t.Fatalf("unique line lost: %+v", local)
+	}
+	if frame.ExtraSignatures != 1 {
+		t.Fatalf("extraSignatures=%d", frame.ExtraSignatures)
+	}
+	if frame.Unannotated != 2 {
+		t.Fatalf("unannotated=%d (a file-only event must not become a signature)", frame.Unannotated)
+	}
+}
+
+func TestFrameSignaturesOrderByCountFirst(t *testing.T) {
+	events := []*checker.Event{
+		sourceEvent("a", "x", "root", "z.go", "zeta", 1),
+		sourceEvent("b", "x", "root", "a.go", "alpha", 1),
+		sourceEvent("c", "x", "root", "a.go", "alpha", 2),
+	}
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := frameByName(model, "x")
+	if frame.Signatures[0].Func != "alpha" || frame.Signatures[0].Count != 2 {
+		t.Fatalf("primary signature=%+v", frame.Signatures[0])
+	}
+	if frame.ExtraSignatures != 1 {
+		t.Fatalf("extraSignatures=%d", frame.ExtraSignatures)
+	}
+}
+
+func TestFrameSignaturesTieBreakIsDeterministic(t *testing.T) {
+	for _, order := range [][]string{{"zeta", "alpha"}, {"alpha", "zeta"}} {
+		events := make([]*checker.Event, 0, len(order))
+		for index, fn := range order {
+			events = append(events, sourceEvent(string(rune('a'+index)), "x", "root", fn+".go", fn, 1))
+		}
+		model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame := frameByName(model, "x")
+		if len(frame.Signatures) != 2 || frame.Signatures[0].Func != "alpha" || frame.Signatures[1].Func != "zeta" {
+			t.Fatalf("input order %v produced %+v", order, frame.Signatures)
+		}
+	}
+}
+
+func TestSyntheticNodesAreNotUnannotated(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope"}
+	detached := &checker.Event{ID: "d", Name: "orphan", Kind: "emit", ParentID: "missing"}
+	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, detached}, Close: &checker.Close{Complete: true}}
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unresolved := frameByName(model, "(unresolved)")
+	if unresolved == nil {
+		t.Fatal("unresolved frame missing")
+	}
+	if unresolved.Unannotated != 0 {
+		t.Fatalf("synthetic container counted as unannotated: %d", unresolved.Unannotated)
+	}
+	orphan := frameByName(model, "orphan")
+	if orphan == nil || orphan.Unannotated != 1 {
+		t.Fatalf("real child under a synthetic node must still count: %+v", orphan)
+	}
+}
+
+func TestRenderUsesPerFileSourceOverlay(t *testing.T) {
+	makeInput := func(path, file string) Input {
+		return Input{
+			Path:     path,
+			Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith()}},
+			Sources: map[SourceKey]*checker.Source{
+				{ScopeID: "s", EventID: "root"}: {File: file, Func: "Run"},
+			},
+		}
+	}
+	svg, err := Render([]Input{makeInput("one.jsonl", "one/root.go"), makeInput("two.jsonl", "two/root.go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := readGraphModel(t, svg)
+	for index, want := range []string{"one/root.go", "two/root.go"} {
+		src := model.Files[index].Scopes[0].Events[0].Src
+		if src == nil || src.File != want {
+			t.Fatalf("file %d overlay = %+v, want %q", index, src, want)
+		}
+	}
+}
+
+func TestTimelineSeqComesFromInt64NotRawJSON(t *testing.T) {
+	rootJSON := `{"type":"event","id":"s","data":{"seq":99},"seq":2,"name":"run","kind":"scope"}`
+	root := &checker.Event{ID: "s", Name: "run", Kind: "scope", Seq: 2, RawJSON: rootJSON}
+	big := &checker.Event{ID: "b", Name: "mark", Kind: "emit", ParentID: "s", Seq: 1 << 62, RawJSON: `{"type":"event","id":"b"}`}
+	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, big}, Close: &checker.Close{Complete: true}}
+	occ := normalizeScope(scope)
+	details, err := buildTimeline(Input{}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if details.events[0].Seq != "2" {
+		t.Fatalf("root seq = %q, want \"2\" (not the nested data.seq)", details.events[0].Seq)
+	}
+	if details.events[1].Seq != "4611686018427387904" {
+		t.Fatalf("large seq = %q", details.events[1].Seq)
+	}
+	if !strings.Contains(details.events[0].JSON, `"data":{"seq":99}`) {
+		t.Fatalf("raw JSON was rewritten: %s", details.events[0].JSON)
+	}
+}
+
+func TestTimelineCarriesMergedSource(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope"}
+	child := &checker.Event{ID: "c", Name: "mark", Kind: "emit", ParentID: "root", Src: &checker.Source{File: "native.go", Func: "Native"}}
+	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, child}, Close: &checker.Close{Complete: true}}
+	occ := normalizeScope(scope)
+	overlay := map[SourceKey]*checker.Source{{ScopeID: "s", EventID: "c"}: {File: "anchor.go", Func: "Anchored"}}
+	details, err := buildTimeline(Input{Sources: overlay}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if details.events[occ.root].Src != nil {
+		t.Fatalf("root had no overlay: %+v", details.events[occ.root].Src)
+	}
+	childIndex := -1
+	for index, event := range occ.events {
+		if event.ID == "c" {
+			childIndex = index
+		}
+	}
+	if childIndex < 0 || details.events[childIndex].Src == nil || details.events[childIndex].Src.File != "anchor.go" {
+		t.Fatalf("overlay did not win: %+v", details.events[childIndex].Src)
+	}
+	if child.Src.File != "native.go" {
+		t.Fatal("overlay mutated checker.Event")
+	}
+}
+
+func TestStaticSVGDefaultsToEventLabels(t *testing.T) {
+	events := []*checker.Event{sourceEvent("a", "rate_limit.apply", "root", "rate_limit.go", "(*RateLimiter).Allow", 84)}
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(svg)
+	if !strings.Contains(text, "Label: Event") {
+		t.Fatal("label toggle missing")
+	}
+	if !strings.Contains(text, ">rate_limit.apply<") && !strings.Contains(text, ">rate_limit.apply #") {
+		t.Fatalf("static SVG is not in Event mode:\n%s", text)
+	}
+	if strings.Contains(text, "innerHTML") {
+		t.Fatal("status box must be built with DOM APIs, not innerHTML")
+	}
+	if !strings.Contains(text, `id="status-source"`) || !strings.Contains(text, `class="status-line source-line"`) {
+		t.Fatal("status box lost its fixed two-line slots")
+	}
+}
+
+func TestLayoutConstantsStayConsistent(t *testing.T) {
+	// The status box has to fit two lines above the overview divider.
+	if statusTop+statusHeight > overviewTop-4 {
+		t.Fatalf("status box %d..%d overlaps the overview top %d", statusTop, statusTop+statusHeight, overviewTop)
+	}
+	if overviewTop-6 != statusTop+statusHeight+6 {
+		t.Fatalf("overview top %d does not follow the status box", overviewTop)
+	}
+}

@@ -14,7 +14,7 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>]
   tract graph <evidence.jsonl>... -o <graph.svg>
   tract lint [--strict] <behavior.yaml>...`
 
@@ -43,22 +43,20 @@ func Run(args []string, output io.Writer) (int, error) {
 }
 
 func checkCommand(args []string, output io.Writer) (int, error) {
-	var svgPath string
-	if len(args) >= 2 && args[len(args)-2] == "--svg" {
-		svgPath = args[len(args)-1]
-		args = args[:len(args)-2]
+	options, err := parseCheckArgs(args)
+	if err != nil {
+		return 3, err
 	}
-	if len(args) < 2 {
-		return 3, fmt.Errorf("check needs a contract and at least one evidence file\n%s", usage)
-	}
-	spec, err := checker.LoadContract(args[0])
+	// Dialect backfill is display-only, but a declared dialect and its anchors
+	// are still validated even when no SVG is written.
+	spec, loadedDialect, err := loadContract(options.contractPath, options.dialectDir)
 	if err != nil {
 		return 3, fmt.Errorf("contract: %w", err)
 	}
-	paths := args[1:]
-	sources := make([]graph.Input, 0, len(paths))
+	anchors := parseAnchors(spec, loadedDialect)
+	sources := make([]graph.Input, 0, len(options.evidencePath))
 	code := 0
-	for _, path := range paths {
+	for _, path := range options.evidencePath {
 		evidence, err := checker.LoadEvidence(path)
 		if err != nil {
 			return 3, fmt.Errorf("evidence %s: %w", path, err)
@@ -67,17 +65,25 @@ func checkCommand(args []string, output io.Writer) (int, error) {
 		if err != nil {
 			return 3, fmt.Errorf("check %s: %w", path, err)
 		}
-		if len(paths) > 1 {
+		if len(options.evidencePath) > 1 {
 			fmt.Fprintf(output, "evidence %s\n", path)
 		}
 		writeReport(output, report, evidence)
 		if report.Code == 1 || (report.Code == 2 && code == 0) {
 			code = report.Code
 		}
-		sources = append(sources, graph.Input{Path: path, Evidence: evidence, Report: report, Contract: spec})
+		sources = append(sources, graph.Input{
+			Path:     path,
+			Evidence: evidence,
+			Report:   report,
+			Contract: spec,
+			Sources:  buildSources(evidence, anchors),
+		})
 	}
-	if svgPath != "" {
-		if err := writeGraph(svgPath, args, sources); err != nil {
+	if options.svgPath != "" {
+		// Only real inputs are protected from being overwritten; flags never are.
+		inputs := append([]string{options.contractPath}, options.evidencePath...)
+		if err := writeGraph(options.svgPath, inputs, sources); err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
 		}
 	}

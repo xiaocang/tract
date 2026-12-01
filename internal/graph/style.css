@@ -13,13 +13,41 @@
 .status-bar {
   font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: #57606a;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  overflow-y: auto;
+  overflow: hidden;
   height: 100%;
   box-sizing: border-box;
   margin: 0;
   padding: 2px 0;
+  --source-fg: #1f2328;
+  --source-muted: #6e7781;
+  --source-accent: #0969da;
+}
+.status-line {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source-line {
+  color: var(--source-fg);
+}
+.source-line:empty::before {
+  content: "\\00a0";
+}
+.source-dir,
+.source-count {
+  color: var(--source-muted);
+}
+.source-name {
+  color: var(--source-fg);
+  font-weight: 600;
+}
+.source-line-no {
+  color: var(--source-accent);
+  font-weight: 600;
+}
+.source-sep {
+  color: var(--source-muted);
 }
 .toolbar-divider,
 .drawer-divider {
@@ -211,6 +239,9 @@
 }
 .dark .status-bar {
   color: #8b949e;
+  --source-fg: #e6edf3;
+  --source-muted: #8b949e;
+  --source-accent: #58a6ff;
 }
 .dark .toolbar-divider,
 .dark .drawer-divider {

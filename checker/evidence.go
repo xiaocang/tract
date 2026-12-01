@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 )
 
 // Evidence is one parsed tract-evidence/0.1 JSONL file.
@@ -29,6 +30,16 @@ type Meta struct {
 	Degraded []string `json:"degraded"`
 }
 
+// Source is optional call-site metadata for one event, produced by an SDK
+// collector. It is display-only: it never influences verdicts, weights, fold
+// keys or ordering. Line is a pointer so "omitted" and "line 0" stay
+// distinguishable; both count as an unknown line when backfilling.
+type Source struct {
+	File string `json:"file,omitempty"`
+	Line *int64 `json:"line,omitempty"`
+	Func string `json:"func,omitempty"`
+}
+
 // Event is one business fact inside a scope.
 type Event struct {
 	ID       string         `json:"id"`
@@ -40,6 +51,11 @@ type Event struct {
 	Kind     string         `json:"kind"` // scope | emit | spawn
 	Data     map[string]any `json:"data"`
 	Err      map[string]any `json:"err"`
+	Src      *Source        `json:"src,omitempty"`
+
+	// RawJSON keeps the original evidence line (compacted) so Inspect / Copy
+	// JSON never lose unknown extra fields. It is empty for in-memory events.
+	RawJSON string `json:"-"`
 }
 
 // Close is the scope-closure signal.
@@ -49,6 +65,9 @@ type Close struct {
 	Complete     bool           `json:"complete"`
 	PendingAsync int            `json:"pending_async"`
 	Err          map[string]any `json:"err"`
+
+	// RawJSON keeps the original close line; see Event.RawJSON.
+	RawJSON string `json:"-"`
 }
 
 // Subtree is every event sharing one scope_id, plus its close record.
@@ -166,10 +185,16 @@ func parseEvidence(r io.Reader) (*Evidence, error) {
 			if err := optionalFields(raw, lineNo, "event", map[string]string{"parent_id": "string"}); err != nil {
 				return nil, err
 			}
+			src, err := parseSource(raw, lineNo, "event")
+			if err != nil {
+				return nil, err
+			}
 			var e Event
 			if err := decodeUseNumber(line, &e); err != nil {
 				return nil, fmt.Errorf("line %d: %w", lineNo, err)
 			}
+			e.Src = src
+			e.RawJSON = compactRecord(line)
 			if e.ID == "" {
 				return nil, fmt.Errorf("line %d: event id is empty", lineNo)
 			}
@@ -226,6 +251,7 @@ func parseEvidence(r io.Reader) (*Evidence, error) {
 					lineNo, c.ScopeID)
 			}
 			cp := c
+			cp.RawJSON = compactRecord(line)
 			sub.Close = &cp
 
 		default:
@@ -327,6 +353,82 @@ func rawField(raw map[string]json.RawMessage, key string) (string, error) {
 		return n.String(), nil
 	}
 	return string(v), nil
+}
+
+// parseSource pre-checks the optional event.src object before struct decoding.
+// Struct decoding would silently accept wrong JSON types (for example a string
+// line), and evidence validation must reject those instead of reading them as
+// zero values.
+func parseSource(raw map[string]json.RawMessage, lineNo int, rec string) (*Source, error) {
+	value, ok := raw["src"]
+	if !ok {
+		return nil, nil
+	}
+	body := bytes.TrimSpace(value)
+	if bytes.Equal(body, []byte("null")) {
+		return nil, nil
+	}
+	if err := checkType(body, "object"); err != nil {
+		return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, "src", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := decodeUseNumber(body, &fields); err != nil {
+		return nil, fmt.Errorf("line %d: %s field %q: %w", lineNo, rec, "src", err)
+	}
+	src := &Source{}
+	for _, key := range []string{"file", "func"} {
+		field, ok := fields[key]
+		if !ok {
+			continue
+		}
+		trimmed := bytes.TrimSpace(field)
+		if bytes.Equal(trimmed, []byte("null")) {
+			continue
+		}
+		if err := checkType(trimmed, "string"); err != nil {
+			return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, "src."+key, err)
+		}
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return nil, fmt.Errorf("line %d: %s field %q: %w", lineNo, rec, "src."+key, err)
+		}
+		if key == "file" {
+			src.File = text
+		} else {
+			src.Func = text
+		}
+	}
+	if field, ok := fields["line"]; ok {
+		trimmed := bytes.TrimSpace(field)
+		if !bytes.Equal(trimmed, []byte("null")) {
+			line, err := parseSourceLine(trimmed)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, "src.line", err)
+			}
+			src.Line = &line
+		}
+	}
+	return src, nil
+}
+
+// parseSourceLine accepts only a plain non-negative decimal int64, which rules
+// out strings, floats, exponents, negatives and out-of-range values at once.
+func parseSourceLine(field json.RawMessage) (int64, error) {
+	value, err := strconv.ParseInt(string(field), 10, 64)
+	if err != nil || value < 0 {
+		return 0, fmt.Errorf("must be a non-negative decimal integer, got %s", string(field))
+	}
+	return value, nil
+}
+
+// compactRecord keeps the original evidence line byte-for-byte apart from
+// whitespace, so Inspect / Copy JSON can show fields the checker does not model.
+func compactRecord(line []byte) string {
+	var out bytes.Buffer
+	if err := json.Compact(&out, line); err != nil {
+		return string(line)
+	}
+	return out.String()
 }
 
 func decodeUseNumber(line []byte, v any) error {

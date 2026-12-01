@@ -59,6 +59,8 @@ An executable contract is a single YAML mapping document with unique, known keys
 | `facts` | Optional mapping of names to event fields for use in expressions (§5.3). An empty mapping or `null` declares no facts. |
 | `rules` | Optional sequence of decision rules. |
 | `invariants` | Optional sequence of independent checks. |
+| `dialect` | Optional runtime dialect name (§3.3). Sugar invariants are expanded before the checks above apply. |
+| `anchors` | Optional mapping of event name to anchor signature string. Requires `dialect` and takes no part in verdicts. |
 
 At least one rule or invariant is required. Their IDs share one namespace and must match `^[a-z][a-z0-9_]*$`.
 
@@ -92,6 +94,40 @@ For `on_error`, the triggering event must carry a non-null `err` object. The opt
 Scopes with no matching observed error are neutral, including scopes that are still open, provided no error filter was unknown. Closure can still matter for an observed trigger when a required or forbidden follow-up is absent.
 
 For `async_from`, the scope must be reliably closed, the target must occur at least once, and instrumentation for both names must be healthy. Otherwise the scope contributes `INSUF`. With those conditions met, each target must have a non-empty `parent_id` equal to the `id` of a same-scope event whose name matches `async_from` and whose `kind` is `spawn`. A missing, unknown, wrong-name, wrong-kind, or cross-scope parent fails the check. The invariant uses the recorded link and does not compare the parent and target `seq` values.
+
+### 3.3. Dialects and sugar
+
+A dialect describes a runtime or execution model, not a programming language or test framework. Language differences belong in the SDK that produces `event.src`; test-runner differences belong in the producer that writes evidence. A dialect is external data, loaded from the built-in `dialects/*.yaml` files or from `--dialect-dir`, and adds three optional things to a contract:
+
+| Dialect key | Meaning |
+| --- | --- |
+| `sugar_primitives` | Named sugar invariants and the kernel primitive each one expands to. |
+| `anchor_pattern` | Optional source anchor regular expression. Omitting it inherits `^(?P<file>.+?)::(?P<func>.+?)(?::(?P<line>[0-9]+))?$`. |
+| `default_timing` | Display-only producer metadata. It never reaches the checker. |
+
+A dialect can never change the verdict rules. It cannot add a primitive, and `desugar_to` must name one of the eight kernel primitives in §3.2. A contract that declares `dialect` has its sugar invariants expanded into those primitives, and the expanded document must still pass every rule in §3.2.
+
+The built-in dialects are `core` (generic ordered phases), `service` (request lifecycles and async handoff) and `e2e` (scenario order, unchanged state between steps, no failure on a successful run). A directory passed with `--dialect-dir` adds to or overrides those names; it never replaces the built-ins, so an existing contract keeps running when the flag is dropped.
+
+A sugar invariant may carry only `id`, an optional `when` and exactly one sugar key. Any other key - a typo, a kernel operand or a second sugar - is a contract error, so desugaring can never quietly drop a key. A sugar with declared parameters takes a mapping of exactly those parameters; a sugar with no parameters takes an empty mapping `{}`. Placeholders are whole values (`from: "$phase"`), never string interpolations, and parameters are typed `string` or `string_list`. A `string` parameter fills a scalar field or one list element; a `string_list` parameter fills a whole list field.
+
+```yaml
+spec: tract/0.1
+scope: order.flow
+dialect: service
+invariants:
+  - id: rate_cap
+    when: "exists(pay.submit)"
+    bounded_calls:
+      event: pay.submit
+      limit: "<= 2"
+```
+
+That invariant is exactly equivalent to `count: pay.submit` with `bound: "<= 2"`. Sugar is an authoring convenience inside one runtime; the kernel remains the only thing that decides a verdict. A sugar name may not reuse a kernel key (`id`, `when`, `requires`, `forbids`, `precedes`, `preserve`, `from`, `to`, `count`, `bound`, `on_error`, `async_from`, `target`, `assert`), and a sugar may not expand into another sugar.
+
+`anchors` maps an event name to a source signature parsed with the dialect's `anchor_pattern`, for example `src/edge/rate_limit.go::(*RateLimiter).Allow:84`. Anchors and `event.src` are display overlays: they never reach `checker.Check`, never change a verdict, a weight or a fold key. A native `event.src` always wins; an anchor only fills the fields the evidence left empty, and an anchor that does not match the pattern is ignored rather than failed.
+
+The [source example](../examples/source/source.tract.yaml) is a `service` contract with anchors, checked against evidence that carries a native `src` in one scope and only partial metadata in the other.
 
 ## 4. Evaluation and verdicts
 
@@ -180,3 +216,5 @@ go build -o tract ./cmd/tract
 | `3` | Invalid contract or evidence, file I/O error, or CLI usage error. | Malformed YAML, duplicate keys, multiple YAML documents, file I/O error, or CLI usage error. |
 
 The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands write human-readable reports. The `check` report includes `missing_closure`, which counts selected scopes that lack a `close` record. The stdout layout and diagnostic wording are outside the stable CLI contract. Automation can use the exit codes above and run the checker and linter as separate [GitHub Actions steps](ci.md).
+
+`tract check` takes its contract first and then one or more evidence files, with `--svg <path>` and `--dialect-dir <dir>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect` or `anchors` is loaded and validated even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.

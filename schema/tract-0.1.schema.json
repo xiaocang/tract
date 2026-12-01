@@ -51,10 +51,51 @@
     "invariants": {
       "type": ["array", "null"],
       "items": {
-        "$ref": "#/$defs/invariant"
-      }
+        "$ref": "#/$defs/invariantOrSugar"
+      },
+      "description": "Kernel invariants, or dialect sugar objects when dialect is set."
+    },
+    "dialect": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "description": "Runtime dialect name. Sugar invariants are desugared by tract check before strict validation."
+    },
+    "anchors": {
+      "type": "object",
+      "description": "Event name to source anchor signature, used only to backfill display source information. Requires dialect.",
+      "propertyNames": {
+        "$ref": "#/$defs/eventName"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": ".*\\S.*"
+      },
+      "minProperties": 1
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["dialect"]
+      },
+      "then": {
+        "$comment": "Dialect contracts allow sugar objects; tract check desugars and validates them."
+      },
+      "else": {
+        "$comment": "Without a dialect only the eight kernel primitives apply, and anchors are rejected.",
+        "properties": {
+          "invariants": {
+            "items": {
+              "$ref": "#/$defs/invariant"
+            }
+          },
+          "anchors": false
+        }
+      }
+    }
+  ],
   "anyOf": [
     {
       "required": [
@@ -192,6 +233,36 @@
       "required": [
         "id"
       ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": ".*\\S.*",
+          "description": "Optional closed tract expression; syntax is checked by tract."
+        }
+      }
+    },
+    "invariantOrSugar": {
+      "description": "A kernel invariant, or a dialect sugar object with an id and optional when.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/invariant"
+        },
+        {
+          "$ref": "#/$defs/sugar"
+        }
+      ]
+    },
+    "sugar": {
+      "type": "object",
+      "description": "Dialect sugar block such as bounded_calls. tract check validates the key and parameters against the dialect declaration.",
+      "required": [
+        "id"
+      ],
+      "minProperties": 2,
       "properties": {
         "id": {
           "$ref": "#/$defs/id"

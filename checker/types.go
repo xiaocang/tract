@@ -1,7 +1,7 @@
 // Package checker implements the tract/0.1 three-valued verdict engine.
 //
 // Inputs are (1) a parsed contract - the shape below is the contract with the
-// parser and must stay flat, one struct for all seven invariant primitives -
+// parser and must stay flat, one struct for all eight invariant primitives -
 // and (2) an evidence file in the tract-evidence/0.1 JSONL format.
 //
 // The engine never executes user scripts: `when` is a closed micro-syntax
@@ -20,6 +20,13 @@ type Contract struct {
 	Facts       FactBindings `yaml:"facts"`
 	Rules       []Rule       `yaml:"rules"`
 	Invariants  []Invariant  `yaml:"invariants"`
+
+	// Dialect names the external runtime dialect that sugar invariants are
+	// desugared against. Anchors maps an event name to a source anchor string
+	// for display backfill. Neither field takes part in the verdict: the checker
+	// only carries them so the CLI and graph can use them as a source overlay.
+	Dialect string            `yaml:"dialect"`
+	Anchors map[string]string `yaml:"anchors"`
 }
 
 // FactBindings maps declared fact names to their event/path sources.
@@ -40,7 +47,7 @@ type Rule struct {
 	Note     string   `yaml:"note"`
 }
 
-// Invariant carries all seven primitives in flat fields; the checker dispatches
+// Invariant carries all eight primitives in flat fields; the checker dispatches
 // on whichever field is set. Exactly one primitive per invariant.
 type Invariant struct {
 	ID string `yaml:"id"`

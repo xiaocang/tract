@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,7 +20,9 @@ func LoadContract(path string) (*Contract, error) {
 	return ParseContract(b)
 }
 
-// ParseContract parses contract YAML from memory.
+// ParseContract parses contract YAML from memory. It is the strict path: after
+// the CLI has desugared a dialect contract, every unknown key, unknown primitive
+// and unknown sugar name still fails here.
 func ParseContract(b []byte) (*Contract, error) {
 	var c Contract
 	dec := yaml.NewDecoder(bytes.NewReader(b))
@@ -37,7 +40,38 @@ func ParseContract(b []byte) (*Contract, error) {
 	if _, err := prepareContract(&c); err != nil {
 		return nil, err
 	}
+	if err := validateContractMeta(&c); err != nil {
+		return nil, err
+	}
 	return &c, nil
+}
+
+// validateContractMeta checks the display-only dialect and anchors metadata.
+// They never reach the verdict engine, but a malformed anchor string must fail
+// as a contract error rather than silently vanishing.
+func validateContractMeta(c *Contract) error {
+	if c.Dialect != "" && strings.TrimSpace(c.Dialect) == "" {
+		return fmt.Errorf("contract dialect must not be blank")
+	}
+	if len(c.Anchors) > 0 {
+		if strings.TrimSpace(c.Dialect) == "" {
+			return fmt.Errorf("contract declares anchors but no dialect; anchors need a dialect to parse them")
+		}
+		names := make([]string, 0, len(c.Anchors))
+		for name := range c.Anchors {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if strings.TrimSpace(name) == "" {
+				return fmt.Errorf("contract anchors has an empty event name")
+			}
+			if strings.TrimSpace(c.Anchors[name]) == "" {
+				return fmt.Errorf("contract anchors[%q] must not be blank", name)
+			}
+		}
+	}
+	return nil
 }
 
 // UnmarshalYAML enforces strict invariant keys, rejects duplicate keys and

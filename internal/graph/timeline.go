@@ -3,15 +3,23 @@ package graph
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/xiaocang/tract/checker"
 )
 
 type timelineEvent struct {
-	JSON  string `json:"json"`
-	Flags int    `json:"flags"`
-	Slot  []int  `json:"slot,omitempty"`
+	// JSON is the original record, unmodified, for Inspect / Copy JSON.
+	JSON string `json:"json"`
+	// Seq is the event's int64 seq formatted in Go. The front end must not
+	// scrape "seq" out of JSON: the original record keeps its field order, so a
+	// nested data.seq can appear before the top-level one.
+	Seq string `json:"seq"`
+	// Src is the final display source after merging native src and anchors.
+	Src   *checker.Source `json:"src,omitempty"`
+	Flags int             `json:"flags"`
+	Slot  []int           `json:"slot,omitempty"`
 }
 
 type timelineLink struct {
@@ -40,12 +48,17 @@ func buildTimeline(input Input, scope *checker.Subtree, events []*checker.Event,
 		result.verdict = scopeVerdict(input, scope, 1)
 	}
 	if scope.Close != nil {
-		data, err := json.Marshal(scope.Close)
-		if err != nil {
-			return result, err
+		if scope.Close.RawJSON != "" {
+			text := scope.Close.RawJSON
+			result.close = &text
+		} else {
+			data, err := json.Marshal(scope.Close)
+			if err != nil {
+				return result, err
+			}
+			text := string(data)
+			result.close = &text
 		}
-		text := string(data)
-		result.close = &text
 	}
 	view := make([]*checker.Event, len(events))
 	for i, event := range events {
@@ -67,9 +80,13 @@ func buildTimeline(input Input, scope *checker.Subtree, events []*checker.Event,
 	rows := eventRows(visible, byID, rootID(events, root), spans)
 	result.events = make([]timelineEvent, len(events))
 	for i, event := range events {
-		encoded, err := json.Marshal(event)
-		if err != nil {
-			return result, err
+		encoded := event.RawJSON
+		if encoded == "" {
+			data, err := json.Marshal(event)
+			if err != nil {
+				return result, err
+			}
+			encoded = string(data)
 		}
 		flags := 0
 		if unresolved[i] {
@@ -78,7 +95,7 @@ func buildTimeline(input Input, scope *checker.Subtree, events []*checker.Event,
 		if event.Err != nil {
 			flags |= 2
 		}
-		result.events[i] = timelineEvent{JSON: string(encoded), Flags: flags}
+		result.events[i] = timelineEvent{JSON: encoded, Seq: strconv.FormatInt(event.Seq, 10), Src: input.source(scope.ScopeID, event), Flags: flags}
 		if i != root {
 			span := spans[event.ID]
 			result.events[i].Slot = []int{span.first, span.last, rows[event.ID]}

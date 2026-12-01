@@ -12,7 +12,9 @@ import (
 
 const (
 	svgWidth     = 1000
-	overviewTop  = 92
+	statusTop    = 34
+	statusHeight = 58
+	overviewTop  = 104
 	frameHeight  = 20
 	rowStride    = 22
 	drawerHeight = 260
@@ -51,14 +53,26 @@ type graphScope struct {
 }
 
 type graphFrame struct {
-	File      int            `json:"file"`
-	Parent    int            `json:"parent"`
-	Name      string         `json:"name"`
-	Kind      string         `json:"kind"`
-	Synthetic string         `json:"synthetic"`
-	Ordinal   int            `json:"ordinal,omitempty"`
-	Children  []int          `json:"children"`
-	Refs      []frameRefJSON `json:"refs"`
+	File            int             `json:"file"`
+	Parent          int             `json:"parent"`
+	Name            string          `json:"name"`
+	Kind            string          `json:"kind"`
+	Synthetic       string          `json:"synthetic"`
+	Ordinal         int             `json:"ordinal,omitempty"`
+	Children        []int           `json:"children"`
+	Refs            []frameRefJSON  `json:"refs"`
+	Signatures      []signatureJSON `json:"signatures,omitempty"`
+	Unannotated     int             `json:"unannotated,omitempty"`
+	ExtraSignatures int             `json:"extraSignatures,omitempty"`
+}
+
+// signatureJSON is one (func, file) entry of a frame's signature distribution.
+// Line is only set when every event in the group shares one positive line.
+type signatureJSON struct {
+	Func  string `json:"func"`
+	File  string `json:"file"`
+	Line  int64  `json:"line,omitempty"`
+	Count int    `json:"count"`
 }
 
 type frameRefJSON struct {
@@ -174,6 +188,13 @@ func assignFrame(model *graphModel, file, parent int, node *flameNode) int {
 	for _, ref := range node.refs {
 		frame.Refs = append(frame.Refs, frameRefJSON{Scope: ref.scope, Event: ref.event, Weight: ref.weight, Self: ref.self})
 	}
+	for _, entry := range node.signatureList() {
+		frame.Signatures = append(frame.Signatures, signatureJSON{Func: entry.Key.Func, File: entry.Key.File, Line: entry.Line, Count: entry.Count})
+	}
+	if extra := len(frame.Signatures) - 1; extra > 0 {
+		frame.ExtraSignatures = extra
+	}
+	frame.Unannotated = node.unannotated
 	model.Frames = append(model.Frames, frame)
 	model.NodeIDs[node] = id
 	for _, child := range node.children {
@@ -318,8 +339,9 @@ func Render(inputs []Input) ([]byte, error) {
 	body.WriteString(`<text id="search" class="control" tabindex="0" role="button" x="12" y="22">Search /</text>`)
 	body.WriteString(`<text id="reset" class="control" tabindex="0" role="button" x="96" y="22">Reset</text>`)
 	body.WriteString(`<text id="theme" class="control" tabindex="0" role="button" x="160" y="22">Light/Dark</text>`)
-	body.WriteString(`<foreignObject id="status-box" x="12" y="34" width="976" height="44"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar">Click a frame to inspect</div></foreignObject>`)
-	body.WriteString(`<line class="toolbar-divider" x1="12" y1="82" x2="988" y2="82"/>`)
+	body.WriteString(`<text id="controls-label-mode" class="control" tabindex="0" role="button" x="840" y="22" aria-label="Toggle frame label mode">Label: Event</text>`)
+	body.WriteString(`<foreignObject id="status-box" x="12" y="34" width="976" height="58"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to inspect</div><div class="status-line source-line" id="status-source"></div></div></foreignObject>`)
+	body.WriteString(`<line class="toolbar-divider" x1="12" y1="98" x2="988" y2="98"/>`)
 	body.WriteString(`</g>`)
 	body.WriteString(`<g id="overview" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">`)
 	body.Write(overview.Bytes())

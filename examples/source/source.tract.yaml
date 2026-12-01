@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: order.flow
+description: Source metadata and anchor backfill, using the built-in `service` dialect.
+dialect: service
+# Display-only. A native event.src always wins; these only fill what older
+# evidence left empty, so an anchor that stops matching is never a failure.
+anchors:
+  pay.submit: "svc/pay.go::(*Pay).Submit:84"
+  order.flow: "svc/order.go::(*Order).Run:10"
+invariants:
+  - id: rate_cap
+    when: "exists(pay.submit)"
+    bounded_calls:
+      event: pay.submit
+      limit: "<= 1"

@@ -1,0 +1,341 @@
+package dialect
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/xiaocang/tract/checker"
+)
+
+func mustLoad(t *testing.T, dir string) *Set {
+	t.Helper()
+	set, err := Load(dir)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	return set
+}
+
+func writeDialect(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBuiltinDialectsLoadWithDefaultAnchorPattern(t *testing.T) {
+	set := mustLoad(t, "")
+	if set.Len() < 3 {
+		t.Fatalf("expected at least 3 built-in dialects, got %v", set.Names())
+	}
+	for _, name := range []string{"core", "service", "e2e"} {
+		d, ok := set.Get(name)
+		if !ok {
+			t.Fatalf("built-in dialect %q missing", name)
+		}
+		if d.Anchor() == nil {
+			t.Fatalf("dialect %q did not precompile its anchor pattern", name)
+		}
+	}
+}
+
+func TestDefaultAnchorPatternHandlesManyLanguages(t *testing.T) {
+	set := mustLoad(t, "")
+	d, _ := set.Get("core")
+	for _, tc := range []struct{ anchor, file, fn, line string }{
+		{"internal/edge/rate_limit.go::(*RateLimiter).Allow(ctx, req):84", "internal/edge/rate_limit.go", "(*RateLimiter).Allow(ctx, req)", "84"},
+		{"dotnet/src/Svc.cs::Ns.Cls.CreateAsync<T>(Req)", "dotnet/src/Svc.cs", "Ns.Cls.CreateAsync<T>(Req)", ""},
+		{"src/main.cc::Ns::Cls::Fn:12", "src/main.cc", "Ns::Cls::Fn", "12"},
+		{"web/app.ts::Handler.handle", "web/app.ts", "Handler.handle", ""},
+		{"py/mod.py::Klass.method:7", "py/mod.py", "Klass.method", "7"},
+		{"checkout flow :: 2 items", "checkout flow ", " 2 items", ""},
+	} {
+		match, ok := d.ParseAnchor(tc.anchor)
+		if !ok {
+			t.Fatalf("anchor %q did not match", tc.anchor)
+		}
+		if match.File != tc.file || match.Func != tc.fn || match.Line != tc.line {
+			t.Fatalf("anchor %q parsed as %+v", tc.anchor, match)
+		}
+	}
+	if _, ok := d.ParseAnchor("no-separator"); ok {
+		t.Fatal("anchor without :: matched")
+	}
+}
+
+func TestExternalDialectOverridesBuiltinAndAddsNew(t *testing.T) {
+	dir := t.TempDir()
+	writeDialect(t, dir, "service.yaml", "name: service\nsugar_primitives:\n  custom:\n    desugar_to: requires\n    params:\n      steps: string_list\n    template:\n      requires: \"$steps\"\n")
+	writeDialect(t, dir, "mine.yml", "name: my-runtime\nanchor_pattern: '^(?P<file>[^#]+)#(?P<func>[^#]+)$'\nsugar_primitives: {}\n")
+	set := mustLoad(t, dir)
+	service, _ := set.Get("service")
+	if _, ok := service.Primitives["custom"]; !ok {
+		t.Fatal("external dialect did not replace the built-in one")
+	}
+	if _, ok := service.Primitives["bounded_calls"]; ok {
+		t.Fatal("replacement kept a built-in sugar instead of overriding wholesale")
+	}
+	mine, ok := set.Get("my-runtime")
+	if !ok {
+		t.Fatal("new external dialect missing")
+	}
+	if match, ok := mine.ParseAnchor("src/a.go#Fn"); !ok || match.File != "src/a.go" || match.Func != "Fn" {
+		t.Fatalf("custom anchor_pattern did not apply: %+v", match)
+	}
+}
+
+func TestLoaderRejectsInvalidDialects(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"missing name", "sugar_primitives: {}\n"},
+		{"bad regex", "name: bad\nanchor_pattern: '^(?P<file>'\n"},
+		{"regex without file group", "name: bad\nanchor_pattern: '^(?P<func>.+)$'\n"},
+		{"unknown top-level key", "name: bad\nbogus: 1\n"},
+		{"sugar expands to a sugar", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: other_sugar\n    template:\n      requires: [x]\n"},
+		{"sugar name collides with kernel key", "name: bad\nsugar_primitives:\n  requires:\n    desugar_to: requires\n    params:\n      steps: string_list\n    template:\n      requires: \"$steps\"\n"},
+		{"sugar name collides with when", "name: bad\nsugar_primitives:\n  when:\n    desugar_to: requires\n    template:\n      requires: [x]\n"},
+		{"declared but unused param", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      steps: string_list\n      extra: string\n    template:\n      requires: \"$steps\"\n"},
+		{"undeclared placeholder", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    template:\n      requires: [\"$steps\"]\n"},
+		{"zero-param sugar references a placeholder", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    template:\n      requires: [\"$x\"]\n"},
+		{"string param cannot fill a whole list", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      step: string\n    template:\n      requires: \"$step\"\n"},
+		{"string_list param cannot be a list item", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      steps: string_list\n    template:\n      requires: [\"$steps\"]\n"},
+		{"interpolated placeholder is rejected", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      step: string\n    template:\n      requires: [\"pre_$step\"]\n"},
+		{"precedes must expand to two events", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: precedes\n    params:\n      step: string\n    template:\n      precedes: [\"$step\"]\n"},
+		{"unknown param type", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      step: number\n    template:\n      requires: [\"$step\"]\n"},
+		{"params must not be null", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params: null\n    template:\n      requires: [x]\n"},
+		{"field not allowed for primitive", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      step: string\n    template:\n      requires: [\"$step\"]\n      bound: \"<= 1\"\n"},
+		{"on_error needs requires or forbids", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: on_error\n    params:\n      ev: string\n    template:\n      on_error: \"$ev\"\n"},
+		{"preserve needs all three fields", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: preserve\n    params:\n      field: string\n    template:\n      preserve: [\"$field\"]\n      from: a\n"},
+		{"assert template must be a scalar", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: assert\n    params:\n      expr: string\n    template:\n      assert: [\"$expr\"]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeDialect(t, dir, "bad.yaml", tc.body)
+			if _, err := Load(dir); err == nil {
+				t.Fatalf("Load accepted: %s", tc.body)
+			}
+		})
+	}
+}
+
+func TestLoaderRejectsDuplicateExternalNamesAndMissingDir(t *testing.T) {
+	dir := t.TempDir()
+	writeDialect(t, dir, "a.yaml", "name: dup\n")
+	writeDialect(t, dir, "b.yaml", "name: dup\n")
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "duplicate dialect") {
+		t.Fatalf("duplicate names: err=%v", err)
+	}
+	if _, err := Load(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing dialect dir was accepted")
+	}
+}
+
+// sugarCase is one desugar expectation: either the expanded fields that must
+// appear, or a rejection.
+type sugarCase struct {
+	name     string
+	header   string
+	body     string
+	want     []string
+	rejected bool
+}
+
+func runSugarCases(t *testing.T, cases []sugarCase) {
+	t.Helper()
+	set := mustLoad(t, "")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source := tc.header + tc.body
+			result, err := Desugar([]byte(source), set)
+			if tc.rejected {
+				if err == nil {
+					t.Fatalf("Desugar accepted:\n%s", source)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Desugar: %v", err)
+			}
+			contract, err := checker.ParseContract(result.Data)
+			if err != nil {
+				t.Fatalf("desugared contract failed strict parsing: %v", err)
+			}
+			if len(contract.Invariants) != 1 {
+				t.Fatalf("invariants = %+v", contract.Invariants)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(string(result.Data), want) {
+					t.Fatalf("desugared YAML lost %q:\n%s", want, result.Data)
+				}
+			}
+		})
+	}
+}
+
+const (
+	serviceHeader = "spec: tract/0.1\nscope: service.request\ndialect: service\ninvariants:\n"
+	e2eHeader     = "spec: tract/0.1\nscope: e2e.scenario\ndialect: e2e\ninvariants:\n"
+)
+
+func TestDesugarExpandsSugarToKernelPrimitives(t *testing.T) {
+	runSugarCases(t, []sugarCase{
+		{
+			name:   "string params fill scalar fields",
+			header: serviceHeader,
+			body:   "  - id: rate_cap\n    when: \"exists(service.worker.request)\"\n    bounded_calls:\n      event: service.worker.request\n      limit: \"<= 2\"\n",
+			want:   []string{"when:", "count: service.worker.request", "bound: <= 2"},
+		},
+		{
+			name:   "two string params fill a precedes list",
+			header: e2eHeader,
+			body:   "  - id: ordered\n    scenario_order:\n      first_step: step.open\n      next_step: step.pay\n",
+			want:   []string{"precedes:", "step.open", "step.pay"},
+		},
+		{
+			name:   "string_list param fills the whole list field",
+			header: e2eHeader,
+			body:   "  - id: keep\n    unchanged_between_steps:\n      fields: [cart, coupon]\n      first_step: open\n      next_step: pay\n",
+			want:   []string{"preserve:", "cart", "coupon", "from: open", "to: pay"},
+		},
+		{
+			name:   "zero-param sugar",
+			header: serviceHeader,
+			body:   "  - id: lineage\n    rpc_lineage: {}\n",
+			want:   []string{"async_from: service.worker.request", "target: service.worker.response"},
+		},
+		{
+			name:   "single string param becomes a one-item list",
+			header: e2eHeader,
+			body:   "  - id: clean\n    no_failure_when_successful:\n      failure_event: step.error\n",
+			want:   []string{"forbids:", "step.error"},
+		},
+	})
+}
+
+func TestDesugarRejectsInvalidSugarCalls(t *testing.T) {
+	runSugarCases(t, []sugarCase{
+		{name: "typo key", header: e2eHeader, body: "  - id: a\n    whem: x\n    scenario_order:\n      first_step: a\n      next_step: b\n", rejected: true},
+		{name: "mixed kernel field", header: e2eHeader, body: "  - id: a\n    requires: [x]\n    scenario_order:\n      first_step: a\n      next_step: b\n", rejected: true},
+		{name: "two sugars", header: e2eHeader, body: "  - id: a\n    scenario_order:\n      first_step: a\n      next_step: b\n    no_failure_when_successful:\n      failure_event: x\n", rejected: true},
+		{name: "missing param", header: e2eHeader, body: "  - id: a\n    scenario_order:\n      first_step: a\n", rejected: true},
+		{name: "extra param", header: e2eHeader, body: "  - id: a\n    scenario_order:\n      first_step: a\n      next_step: b\n      extra: c\n", rejected: true},
+		{name: "null param", header: e2eHeader, body: "  - id: a\n    scenario_order:\n      first_step: null\n      next_step: b\n", rejected: true},
+		{name: "blank param", header: e2eHeader, body: "  - id: a\n    scenario_order:\n      first_step: '  '\n      next_step: b\n", rejected: true},
+		{name: "scalar sugar block", header: e2eHeader, body: "  - id: a\n    scenario_order: nope\n", rejected: true},
+		{name: "list sugar block", header: e2eHeader, body: "  - id: a\n    scenario_order: [a, b]\n", rejected: true},
+		{name: "null sugar block", header: e2eHeader, body: "  - id: a\n    scenario_order: null\n", rejected: true},
+		{name: "string_list as scalar", header: e2eHeader, body: "  - id: a\n    unchanged_between_steps:\n      fields: cart\n      first_step: a\n      next_step: b\n", rejected: true},
+		{name: "string_list with blank item", header: e2eHeader, body: "  - id: a\n    unchanged_between_steps:\n      fields: [cart, ' ']\n      first_step: a\n      next_step: b\n", rejected: true},
+		{name: "empty string_list", header: e2eHeader, body: "  - id: a\n    unchanged_between_steps:\n      fields: []\n      first_step: a\n      next_step: b\n", rejected: true},
+		{name: "zero-param sugar with a key", header: serviceHeader, body: "  - id: a\n    rpc_lineage:\n      request: x\n", rejected: true},
+		{name: "zero-param sugar with null", header: serviceHeader, body: "  - id: a\n    rpc_lineage: null\n", rejected: true},
+		{name: "zero-param sugar as scalar", header: serviceHeader, body: "  - id: a\n    rpc_lineage: x\n", rejected: true},
+	})
+}
+
+func TestDesugarAcceptsEmptyMappingForZeroParamSugar(t *testing.T) {
+	runSugarCases(t, []sugarCase{{
+		name:   "empty mapping",
+		header: serviceHeader,
+		body:   "  - id: a\n    rpc_lineage: {}\n",
+		want:   []string{"async_from", "target"},
+	}})
+}
+
+func TestDesugarMatchesHandwrittenKernelContract(t *testing.T) {
+	set := mustLoad(t, "")
+	sugar := e2eHeader + "  - id: order\n    scenario_order:\n      first_step: a\n      next_step: b\n"
+	plain := "spec: tract/0.1\nscope: e2e.scenario\ninvariants:\n  - id: order\n    precedes:\n      - a\n      - b\n"
+	result, err := Desugar([]byte(sugar), set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := checker.LoadEvidence(writeEvidence(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sugarContract, err := checker.ParseContract(result.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainContract, err := checker.ParseContract([]byte(plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sugarReport, err := checker.Check(sugarContract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainReport, err := checker.Check(plainContract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sugarReport.Code != plainReport.Code {
+		t.Fatalf("desugared verdict %d != handwritten %d", sugarReport.Code, plainReport.Code)
+	}
+	for i := range sugarReport.Rules {
+		if sugarReport.Rules[i].Status != plainReport.Rules[i].Status {
+			t.Fatalf("verdict mismatch: %+v vs %+v", sugarReport.Rules[i], plainReport.Rules[i])
+		}
+	}
+}
+
+func TestDesugarLeavesDialectFreeContractsAlone(t *testing.T) {
+	set := mustLoad(t, "")
+	src := "spec: tract/0.1\nscope: work\ninvariants:\n  - id: a\n    requires: [x]\n"
+	result, err := Desugar([]byte(src), set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(result.Data) != src {
+		t.Fatal("dialect-free contract bytes changed")
+	}
+	if result.Dialect != nil {
+		t.Fatal("dialect-free contract reported a dialect")
+	}
+}
+
+func TestDesugarRejectsUnknownDialectAndBadAnchors(t *testing.T) {
+	set := mustLoad(t, "")
+	base := "spec: tract/0.1\nscope: work\ninvariants:\n  - id: a\n    requires: [x]\n"
+	for _, tc := range []struct{ name, body string }{
+		{"unknown dialect", "spec: tract/0.1\nscope: work\ndialect: nope\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"blank dialect", "spec: tract/0.1\nscope: work\ndialect: ' '\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"anchors without dialect", "spec: tract/0.1\nscope: work\nanchors:\n  x: 'a.go::f'\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"anchors with non-string value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: 7\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"anchors with blank value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: '  '\ninvariants:\n  - id: a\n    requires: [x]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Desugar([]byte(tc.body), set); err == nil {
+				t.Fatalf("Desugar accepted:\n%s", tc.body)
+			}
+		})
+	}
+	// A sugar key on a contract with no dialect is a strict unknown key.
+	result, err := Desugar([]byte(base), set)
+	if err != nil || string(result.Data) != base {
+		t.Fatalf("plain contract changed: err=%v", err)
+	}
+	noDialect := "spec: tract/0.1\nscope: work\ninvariants:\n  - id: a\n    scenario_order:\n      first_step: a\n      next_step: b\n"
+	if _, err := checker.ParseContract([]byte(noDialect)); err == nil {
+		t.Fatal("sugar without dialect passed the strict parser")
+	}
+}
+
+func writeEvidence(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "evidence.jsonl")
+	body := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"e2e.scenario","kind":"scope"}
+{"type":"event","id":"a","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"a","kind":"emit"}
+{"type":"event","id":"b","parent_id":"s","trace_id":"t","scope_id":"s","seq":3,"name":"b","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

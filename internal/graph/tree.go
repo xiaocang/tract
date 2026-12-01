@@ -34,6 +34,25 @@ type flameNode struct {
 	scopes     map[int]struct{}
 	events     int
 	incomplete int
+
+	// signatures aggregates real event references by (func, file). The line
+	// number is deliberately excluded so a moved line does not split one
+	// polymorphic implementation into two entries.
+	signatures map[signatureKey]*signatureCount
+	// unannotated counts real event references that carry a file but no func.
+	unannotated int
+}
+
+type signatureKey struct {
+	Func string
+	File string
+}
+
+type signatureCount struct {
+	Key   signatureKey
+	Count int
+	Line  int64 // unique positive line in this group, or 0
+	mixed bool
 }
 
 type normalizedScope struct {
@@ -129,7 +148,7 @@ func normalizeScope(scope *checker.Subtree) occurrence {
 }
 
 func newFlameNode(name, kind, synthetic string, parent *flameNode) *flameNode {
-	return &flameNode{name: name, kind: kind, synthetic: synthetic, parent: parent, scopes: make(map[int]struct{})}
+	return &flameNode{name: name, kind: kind, synthetic: synthetic, parent: parent, scopes: make(map[int]struct{}), signatures: map[signatureKey]*signatureCount{}}
 }
 
 func childFrame(parent *flameNode, name, kind, synthetic string) *flameNode {
@@ -143,7 +162,7 @@ func childFrame(parent *flameNode, name, kind, synthetic string) *flameNode {
 	return child
 }
 
-func aggregateScope(root *flameNode, scopeIndex int, occ occurrence, closed bool) {
+func aggregateScope(root *flameNode, scopeIndex int, occ occurrence, closed bool, src func(int) *checker.Source) {
 	record := func(node *flameNode, event int, weight float64, leaf bool) {
 		ref := frameRef{scope: scopeIndex, event: event, weight: weight}
 		if leaf {
@@ -158,6 +177,7 @@ func aggregateScope(root *flameNode, scopeIndex int, occ occurrence, closed bool
 		}
 		if event >= 0 {
 			node.events++
+			node.recordSignature(src(event))
 		}
 		node.weight += weight
 		node.refs = append(node.refs, ref)
@@ -228,8 +248,72 @@ func buildTrees(inputs []Input) ([][]*flameNode, [][]*normalizedScope, error) {
 			}
 			idx := len(scopesByFile[fileIndex])
 			scopesByFile[fileIndex] = append(scopesByFile[fileIndex], &normalizedScope{scope: scope, index: idx, occurrence: occ, root: r})
-			aggregateScope(r, idx, occ, scope.Closed())
+			aggregateScope(r, idx, occ, scope.Closed(), func(event int) *checker.Source {
+				if event < 0 || event >= len(occ.events) {
+					return nil
+				}
+				return input.source(scope.ScopeID, occ.events[event])
+			})
 		}
 	}
 	return forests, scopesByFile, nil
+}
+
+// recordSignature files one real event reference into the frame's (func, file)
+// distribution. A file without a func is not turned into a fake signature; it
+// counts as unannotated instead, and its file distribution still shows up
+// through the event list.
+func (node *flameNode) recordSignature(src *checker.Source) {
+	if src == nil || src.Func == "" {
+		node.unannotated++
+		return
+	}
+	key := signatureKey{Func: src.Func, File: src.File}
+	entry := node.signatures[key]
+	if entry == nil {
+		entry = &signatureCount{Key: key}
+		node.signatures[key] = entry
+	}
+	entry.Count++
+	if src.Line != nil && *src.Line > 0 {
+		switch {
+		case entry.Line == 0 && !entry.mixed:
+			entry.Line = *src.Line
+		case entry.Line != *src.Line:
+			// Two different lines in one (func, file) group: showing either
+			// one would be a lie, so the group shows only the file.
+			entry.Line = 0
+			entry.mixed = true
+		}
+	}
+}
+
+// signatureList returns the distribution ordered by count desc, then func and
+// file asc, so both the primary signature and the display order are fully
+// deterministic when counts tie.
+func (node *flameNode) signatureList() []signatureCount {
+	out := make([]signatureCount, 0, len(node.signatures))
+	for _, entry := range node.signatures {
+		out = append(out, *entry)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		if out[i].Key.Func != out[j].Key.Func {
+			return out[i].Key.Func < out[j].Key.Func
+		}
+		return out[i].Key.File < out[j].Key.File
+	})
+	return out
+}
+
+// primarySignature is the most common (func, file) signature, or nil when the
+// frame has no annotated event at all.
+func (node *flameNode) primarySignature() *signatureCount {
+	list := node.signatureList()
+	if len(list) == 0 {
+		return nil
+	}
+	return &list[0]
 }
