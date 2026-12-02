@@ -77,8 +77,8 @@ type Result struct {
 
 // HasDialectMeta reports whether a contract declares `dialect` or `anchors`.
 // When it does not, the historical strict parse path is used unchanged:
-// dialect loading is skipped entirely, so an unrelated broken --dialect-dir
-// cannot break a plain contract.
+// dialect loading is skipped unless --dialect-dir is passed, in which case the
+// directory is always loaded and validated.
 func HasDialectMeta(data []byte) (bool, error) {
 	doc, err := decodeOneDocument(data)
 	if err != nil {
@@ -170,11 +170,11 @@ func Desugar(data []byte, set *Set) (*Result, error) {
 		topSeen[key.Value] = true
 		switch key.Value {
 		case "dialect":
-			dialectNode = value
+			dialectNode = derefAlias(value)
 		case "anchors":
 			anchorsNode = value
 		case "invariants":
-			invariantsNode = value
+			invariantsNode = derefAlias(value)
 		}
 	}
 
@@ -515,4 +515,12 @@ func checkAnchors(node *yaml.Node) error {
 		}
 	}
 	return nil
+}
+
+// derefAlias follows a YAML alias to its anchored node.
+func derefAlias(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		return node.Alias
+	}
+	return node
 }

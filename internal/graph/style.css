@@ -118,7 +118,7 @@
   user-select: none;
 }
 .frame-sig {
-  fill: #6e7781;
+  fill: var(--source-muted);
 }
 .timeline-ghost {
   fill: hsl(44 82% 88%);
@@ -269,9 +269,6 @@
 }
 .dark .flame-frame .frame-label {
   fill: #e6edf3;
-}
-.dark .frame-sig {
-  fill: #8b949e;
 }
 .flame-frame.violation rect {
   fill: #cf222e;

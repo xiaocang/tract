@@ -80,9 +80,11 @@ func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contrac
 		obs.stage("tract.contract.parse", nil, err)
 		return nil, nil, err
 	}
-	hasDialect, hasAnchors := declaredKeys(data)
-	obs.rootData("has_dialect", hasDialect)
-	obs.rootData("has_anchors", hasAnchors)
+	if obs != nil {
+		hasDialect, hasAnchors := declaredKeys(data)
+		obs.rootData("has_dialect", hasDialect)
+		obs.rootData("has_anchors", hasAnchors)
+	}
 	needs, err := dialect.HasDialectMeta(data)
 	if err != nil {
 		obs.stage("tract.contract.parse", nil, err)

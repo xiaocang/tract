@@ -26,6 +26,7 @@
   let query = '', raw = '', page = 0, rows = [], picker = null, trigger = null;
   let message = 'Click a frame to inspect';
   let labelMode = 'Event';
+  let timelineLabels = [];
   const geometry = [];
   let filterControl, ruleFilterControl, hideControl, verdict = '', ruleFilter = '', hidePass = false;
   files.forEach(file => { file.roots ||= []; file.scopes ||= []; });
@@ -275,9 +276,6 @@
     if (!visible(file, scope)) return false;
     const rawName = frame.name || '(unnamed event)';
     if (`${rawName} ${frame.kind}`.toLowerCase().includes(query) || name(frame).toLowerCase().includes(query)) return true;
-    // Anchored/backfilled sources and the filtered signature distribution are
-    // searchable even when the raw record carries no src at all.
-    if (frameSignatures(frame).signatures.some(entry => sourceText(entry).includes(query))) return true;
     if (ref.event >= 0) {
       const event = scope.events[ref.event];
       if (matchesRecord(event.json)) return true;
@@ -485,7 +483,7 @@
   function cycleLabelMode() {
     labelMode = labelMode === 'Event' ? 'Signature' : 'Event';
     if (labelControl) labelControl.textContent = `Label: ${labelMode}`;
-    if (timeline) drawTimeline(timeline.scope, timeline.rule || ''); else relabel();
+    if (timeline) timelineLabels.forEach(update => update()); else relabel();
   }
   function openFrame(id, source) {
     leaveTimeline(); picker = null; raw = ''; selected = id; zoom = id; page = 0; trigger = source || elements[id];
@@ -529,7 +527,9 @@
     const events = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
     const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, events.length + ghostSlots), points = new Map();
     let bottom = rootY + 20;
-    function frame(event, index, x, y, width, label) {
+    timelineLabels = [];
+    function frame(event, index, x, y, width, labelOf) {
+      let label = labelOf();
       const record = JSON.parse(event.json), node = svgNode('g', { class: 'flame-frame timeline-frame', tabindex: '0', role: 'button', 'data-event-index': index, 'aria-label': `${label} ${record.kind || ''}` });
       if (event.flags & 1) node.setAttribute('data-unresolved', 'true');
       node.append(svgNode('rect', { x, y, width, height: 20 }));
@@ -541,14 +541,19 @@
       const text = svgNode('text', { class: 'frame-label', x: x + 4, y: y + 14 });
       node.append(text); group.append(node); fitLabel(text, label, width);
       const tip = svgNode('title'); tip.textContent = label; node.append(tip);
+      timelineLabels.push(() => {
+        label = labelOf();
+        fitLabel(text, label, width); tip.textContent = label;
+        node.setAttribute('aria-label', `${label} ${record.kind || ''}`);
+      });
       node.addEventListener('mouseenter', () => { showEventStatus(event, label, record); });
       node.addEventListener('focus', () => { showEventStatus(event, label, record); });
       node.addEventListener('mouseleave', () => { setStatus(message, null); });
       node.addEventListener('blur', () => { setStatus(message, null); });
       activate(node, () => showRecord(event.json)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
     }
-    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, timelineRootLabel(event, data, scope)); }
-    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, timelineLabel(event, data)); });
+    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, () => timelineRootLabel(event, data, scope)); }
+    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, () => timelineLabel(event, data)); });
     if (ghostSlots) { group.append(svgNode('rect', { class: 'timeline-ghost', x: 12 + events.length * slotWidth, y: eventTop, width: slotWidth, height: 20, fill: '#FFF1C2', stroke: '#BF8700', 'stroke-dasharray': '4 2' })); bottom = Math.max(bottom, eventTop + 20); }
     links.forEach(link => {
       if (link.rule && link.rule !== selectedRule) return;

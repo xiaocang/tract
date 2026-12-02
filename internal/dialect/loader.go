@@ -305,7 +305,7 @@ func decode(origin string, data []byte) (*Dialect, error) {
 			if err != nil {
 				return nil, fmt.Errorf("dialect %s: line %d: name %v", origin, value.Line, err)
 			}
-			if strings.TrimSpace(text) == "" || strings.ContainsAny(text, " \t") {
+			if strings.TrimSpace(text) == "" || strings.ContainsAny(text, " \t\r\n") {
 				return nil, fmt.Errorf("dialect %s: line %d: name %q must be a non-blank token without spaces", origin, value.Line, text)
 			}
 			d.Name = text
@@ -313,6 +313,9 @@ func decode(origin string, data []byte) (*Dialect, error) {
 			text, err := scalarString(value)
 			if err != nil {
 				return nil, fmt.Errorf("dialect %s: line %d: anchor_pattern %v", origin, value.Line, err)
+			}
+			if strings.TrimSpace(text) == "" {
+				return nil, fmt.Errorf("dialect %s: line %d: anchor_pattern must not be blank (omit it to use the default)", origin, value.Line)
 			}
 			d.AnchorPattern = text
 		case "default_timing":
@@ -368,6 +371,9 @@ func decodeTiming(node *yaml.Node) (map[string]string, error) {
 		key, value := node.Content[i], node.Content[i+1]
 		if err := scalarKey(key, "default_timing"); err != nil {
 			return nil, fmt.Errorf("line %d: %v", key.Line, err)
+		}
+		if strings.TrimSpace(key.Value) == "" {
+			return nil, fmt.Errorf("line %d: key must not be blank", key.Line)
 		}
 		if _, dup := out[key.Value]; dup {
 			return nil, fmt.Errorf("line %d: duplicate key %q", key.Line, key.Value)
@@ -556,8 +562,10 @@ func decodeTemplate(sugar string, p *Primitive, spec primitiveSpec, node *yaml.N
 			return nil, fmt.Errorf("line %d: sugar %q: template needs at least one of %s", node.Line, sugar, strings.Join(group, ", "))
 		}
 	}
-	if p.DesugarTo == "precedes" && len(template.values["precedes"].items) != 2 {
-		return nil, fmt.Errorf("line %d: sugar %q: precedes must expand to exactly 2 events, got %d", node.Line, sugar, len(template.values["precedes"].items))
+	// A string_list binding is length-checked by the strict parser after
+	// expansion; only a literal list can be validated here.
+	if precedes := template.values["precedes"]; p.DesugarTo == "precedes" && precedes.kind == valueList && len(precedes.items) != 2 {
+		return nil, fmt.Errorf("line %d: sugar %q: precedes must expand to exactly 2 events, got %d", node.Line, sugar, len(precedes.items))
 	}
 	// Every declared parameter must be referenced, and every placeholder must
 	// be declared. Zero-parameter sugars may reference nothing at all.
@@ -614,6 +622,9 @@ func decodeScalarTemplateValue(sugar string, p *Primitive, field string, node *y
 	}
 	if node.Tag == "!!null" {
 		return nil, fmt.Errorf("line %d: sugar %q: field %q must not be null", node.Line, sugar, field)
+	}
+	if node.Tag != "" && node.Tag != "!!str" {
+		return nil, fmt.Errorf("line %d: sugar %q: field %q literal must be a string, got a %s value (quote it)", node.Line, sugar, field, node.Tag)
 	}
 	if strings.HasPrefix(node.Value, "$") {
 		param, err := templateParam(sugar, p, field, node, "string")

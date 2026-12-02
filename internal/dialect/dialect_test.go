@@ -169,6 +169,10 @@ func TestLoaderRejectsInvalidDialects(t *testing.T) {
 		{"non-string name", "name: 123\n"},
 		{"non-string desugar_to", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: 1\n    template:\n      requires: [x]\n"},
 		{"non-string param type", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    params:\n      step: true\n    template:\n      requires: [\"$step\"]\n"},
+		{"non-string template literal", "name: bad\nsugar_primitives:\n  a:\n    desugar_to: requires\n    template:\n      requires: [123, true]\n"},
+		{"blank anchor_pattern", "name: bad\nanchor_pattern: \"\"\n"},
+		{"name with newline", "name: \"a\\nb\"\n"},
+		{"blank default_timing key", "name: bad\ndefault_timing:\n  \" \": 1s\n"},
 		{"multiple yaml documents", "name: bad\n---\nname: other\n"},
 		{"trailing document separator", "name: bad\n---\n"},
 	} {
@@ -510,4 +514,10 @@ func writeEvidence(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestLoaderAcceptsPrecedesBoundToStringList(t *testing.T) {
+	dir := t.TempDir()
+	writeDialect(t, dir, "p.yaml", "name: p\nsugar_primitives:\n  order:\n    desugar_to: precedes\n    params:\n      pair: string_list\n    template:\n      precedes: \"$pair\"\n")
+	mustLoad(t, dir)
 }
