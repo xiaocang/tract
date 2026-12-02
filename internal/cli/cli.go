@@ -245,7 +245,7 @@ func lintCommand(args []string, output io.Writer, obs *stageObserver) (int, erro
 	obs.rootData("strict", strict)
 	if len(args) == 0 {
 		err := fmt.Errorf("lint needs at least one behavior contract\n%s", usage)
-		obs.stage("tract.lint.parse", nil, err)
+		obs.stage("tract.args.parse", nil, err)
 		return 3, err
 	}
 

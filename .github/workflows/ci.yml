@@ -28,6 +28,8 @@ jobs:
           go-version-file: go.mod
       - name: Generate tract's own evidence from the real pipeline
         run: go test ./internal/cli -run TestSelfCheckSamples -count=1
+        env:
+          TRACT_WRITE_SELF_CHECK_EVIDENCE: "1"
       - uses: ./
         with:
           contract: examples/self-check.tract.yaml
@@ -55,7 +57,6 @@ jobs:
         with:
           contract: examples/self-check/contracts/lint-cli.tract.yaml
           evidence: examples/self-check/evidence/lint.jsonl
-          dialect-dir: examples/self-check/dialects
       - name: Require the SVG output to be written
         run: test -s "$RUNNER_TEMP/self-check.svg"
       - uses: ./lint

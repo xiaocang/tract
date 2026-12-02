@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -481,6 +482,7 @@ func TestDesugarRejectsUnknownDialectAndBadAnchors(t *testing.T) {
 		{"anchors with non-string value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: 7\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"anchors with boolean value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: true\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"non-string dialect", "spec: tract/0.1\nscope: work\ndialect: 123\ninvariants:\n  - id: a\n    requires: [x]\n"},
+		{"aliased anchors with non-string value", "spec: tract/0.1\nscope: work\ndialect: core\nfacts: &f\n  x: {from: a, path: b}\nanchors: *f\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"anchors with blank value", "spec: tract/0.1\nscope: work\ndialect: core\nanchors:\n  x: '  '\ninvariants:\n  - id: a\n    requires: [x]\n"},
 		{"multiple yaml documents", "spec: tract/0.1\nscope: work\ndialect: core\ninvariants:\n  - id: a\n    requires: [x]\n---\nscope: other\n"},
 	} {
@@ -520,4 +522,57 @@ func TestLoaderAcceptsPrecedesBoundToStringList(t *testing.T) {
 	dir := t.TempDir()
 	writeDialect(t, dir, "p.yaml", "name: p\nsugar_primitives:\n  order:\n    desugar_to: precedes\n    params:\n      pair: string_list\n    template:\n      precedes: \"$pair\"\n")
 	mustLoad(t, dir)
+}
+
+// TestTractSelfDialectExpandsToKernel loads the self-check dialect directly and
+// pins each of its four sugars to the kernel invariant it must expand to, so a
+// template edit shows up here rather than only in the end-to-end CLI tests.
+func TestTractSelfDialectExpandsToKernel(t *testing.T) {
+	set := mustLoad(t, filepath.Join("..", "..", "examples", "self-check", "dialects"))
+	if _, ok := set.Get("tract-self"); !ok {
+		t.Fatalf("tract-self dialect missing; loaded %v", set.Names())
+	}
+	header := "spec: tract/0.1\nscope: tract.check.run\ndialect: tract-self\ninvariants:\n"
+	for _, tc := range []struct{ name, sugar, kernel string }{
+		{
+			"desugar_before_strict_parse (no params)",
+			"  - id: a\n    desugar_before_strict_parse: {}\n",
+			"  - id: a\n    precedes: [tract.dialect.desugar, tract.contract.parse]\n",
+		},
+		{
+			"verdict_code_preserved_to_exit (no params)",
+			"  - id: a\n    verdict_code_preserved_to_exit: {}\n",
+			"  - id: a\n    preserve: [code]\n    from: tract.verdict.summary\n    to: tract.exit\n",
+		},
+		{
+			"stage_error_blocks_output (string)",
+			"  - id: a\n    stage_error_blocks_output:\n      stage: tract.graph.guard\n",
+			"  - id: a\n    on_error: tract.graph.guard\n    forbids: [tract.verdict.summary, tract.graph.render, tract.graph.write]\n",
+		},
+		{
+			"overlay_preserves_raw_record (string_list)",
+			"  - id: a\n    when: \"exists(tract.graph.snapshot)\"\n    overlay_preserves_raw_record:\n      fields: [x, y]\n",
+			"  - id: a\n    when: \"exists(tract.graph.snapshot)\"\n    preserve: [x, y]\n    from: tract.evidence.snapshot\n    to: tract.graph.snapshot\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := Desugar([]byte(header+tc.sugar), set)
+			if err != nil {
+				t.Fatalf("desugar: %v", err)
+			}
+			if _, err := checker.ParseContract(result.Data); err != nil {
+				t.Fatalf("desugared contract fails the strict parser: %v\n%s", err, result.Data)
+			}
+			var got, want map[string]any
+			if err := yaml.Unmarshal(result.Data, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := yaml.Unmarshal([]byte(header+tc.kernel), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got["invariants"], want["invariants"]) {
+				t.Fatalf("expanded to %v, want %v", got["invariants"], want["invariants"])
+			}
+		})
+	}
 }

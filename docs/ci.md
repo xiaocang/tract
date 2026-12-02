@@ -59,19 +59,21 @@ Keep it out of CI; only the deterministic lint gates a merge.
 ## Tract checks itself
 
 [`examples/self-check`](../examples/self-check) is a living contract over tract's
-own `check`, `graph` and `lint` commands. It uses the external `tract-self`
-dialect, so CI passes `dialect-dir: examples/self-check/dialects`. The three
+own `check`, `graph` and `lint` commands. The `check` and `graph` contracts use
+the external `tract-self` dialect, so CI passes
+`dialect-dir: examples/self-check/dialects` for them; the `lint` contract is
+plain kernel and needs no dialect. The three
 contracts run in the `action` job against the evidence in
 `examples/self-check/evidence`, which is generated and not committed, and the `schema` job validates every
 `examples/**/*.tract.yaml` against `schema/tract-0.1.schema.json`.
 
 The evidence comes from the real call sites in `internal/cli` (an unexported
 stage observer that production leaves nil), not from a log written after the
-process ends. The `action` job generates it first; to produce it locally, run:
+process ends. `TestSelfCheckSamples` records a fresh session and verifies every
+contract against it. A plain `go test ./...` keeps that evidence in a temp
+directory; the `action` job sets `TRACT_WRITE_SELF_CHECK_EVIDENCE=1` so it lands
+in `examples/self-check/evidence`. To produce it locally, run:
 
 ```text
-go test ./internal/cli -run TestSelfCheckSamples
+TRACT_WRITE_SELF_CHECK_EVIDENCE=1 go test ./internal/cli -run TestSelfCheckSamples -count=1
 ```
-
-The test run generates fresh evidence and verifies every contract against that
-observed session.

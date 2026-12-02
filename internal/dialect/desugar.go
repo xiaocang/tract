@@ -172,7 +172,7 @@ func Desugar(data []byte, set *Set) (*Result, error) {
 		case "dialect":
 			dialectNode = derefAlias(value)
 		case "anchors":
-			anchorsNode = value
+			anchorsNode = derefAlias(value)
 		case "invariants":
 			invariantsNode = derefAlias(value)
 		}
@@ -490,9 +490,6 @@ func listNode(values []string, line int) *yaml.Node {
 // checkAnchors rejects non-string anchor values before the strict parser turns
 // them into a confusing decoder error.
 func checkAnchors(node *yaml.Node) error {
-	if node.Kind == yaml.AliasNode && node.Alias != nil {
-		node = node.Alias
-	}
 	if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
 		return nil
 	}

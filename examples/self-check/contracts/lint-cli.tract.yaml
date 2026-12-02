@@ -2,24 +2,31 @@
 spec: tract/0.1
 scope: tract.lint.run
 description: The real `tract lint` exit codes.
-dialect: tract-self
+facts:
+  strict: { from: tract.lint.run, path: strict }
+  errors: { from: tract.lint.report, path: errors }
+  warnings: { from: tract.lint.report, path: warnings }
+  exit_code: { from: tract.exit, path: code }
+# Runs that stop at a parse error have no tract.lint.report, so the facts read
+# from it are unknown there. Each report rule leads with exists(tract.lint.report)
+# so such a run turns the rule off (false) instead of making it INSUF.
 invariants:
   - id: lint_parse_error_exits_three
-    when: "any(tract.lint.parse, it.err != null)"
-    assert: "field(tract.exit, code) == 3"
+    when: "any(tract.args.parse, it.err != null) or any(tract.lint.parse, it.err != null)"
+    assert: "exit_code == 3"
 
   - id: lint_error_exits_one
-    when: "exists(tract.lint.report) && field(tract.lint.report, errors) > 0"
-    assert: "field(tract.exit, code) == 1"
+    when: "exists(tract.lint.report) and errors > 0"
+    assert: "exit_code == 1"
 
   - id: strict_warning_exits_one
-    when: "exists(tract.lint.report) && field(tract.lint.run, strict) == true && field(tract.lint.report, errors) == 0 && field(tract.lint.report, warnings) > 0"
-    assert: "field(tract.exit, code) == 1"
+    when: "exists(tract.lint.report) and strict and errors == 0 and warnings > 0"
+    assert: "exit_code == 1"
 
   - id: nonstrict_warning_exits_zero
-    when: "exists(tract.lint.report) && field(tract.lint.run, strict) == false && field(tract.lint.report, errors) == 0 && field(tract.lint.report, warnings) > 0"
-    assert: "field(tract.exit, code) == 0"
+    when: "exists(tract.lint.report) and not strict and errors == 0 and warnings > 0"
+    assert: "exit_code == 0"
 
   - id: lint_clean_exits_zero
-    when: "exists(tract.lint.report) && field(tract.lint.report, errors) == 0 && field(tract.lint.report, warnings) == 0"
-    assert: "field(tract.exit, code) == 0"
+    when: "exists(tract.lint.report) and errors == 0 and warnings == 0"
+    assert: "exit_code == 0"

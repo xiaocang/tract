@@ -147,6 +147,7 @@ func (f *fixtures) lintScenarios(t *testing.T) []scenario {
 		{"warning, strict", []string{"lint", "--strict", warn}, 1},
 		{"lint error", []string{"lint", bad}, 1},
 		{"yaml parse error", []string{"lint", broken}, 3},
+		{"lint bad arguments", []string{"lint"}, 3},
 	}
 }
 
@@ -554,15 +555,23 @@ func TestSelfCheckSourcesMixNativePartialAndAnchored(t *testing.T) {
 	}
 }
 
-// TestSelfCheckSamples writes examples/self-check/evidence/*.jsonl from a fresh
-// observed session of the real pipeline and requires each to pass its contract.
-// The files are git-ignored build output; the CI action job runs this test first
-// so the composite action has evidence to check.
+// writeEvidenceEnv makes TestSelfCheckSamples write into the source tree.
+const writeEvidenceEnv = "TRACT_WRITE_SELF_CHECK_EVIDENCE"
+
+// TestSelfCheckSamples records a fresh observed session of the real pipeline
+// per command and requires each to pass its contract. By default the evidence
+// goes to a temp dir. With TRACT_WRITE_SELF_CHECK_EVIDENCE=1 it goes to the
+// git-ignored examples/self-check/evidence/*.jsonl, which is how the CI action
+// job gets evidence for the composite action to check.
 func TestSelfCheckSamples(t *testing.T) {
 	f := newFixtures(t)
+	dir := t.TempDir()
+	if os.Getenv(writeEvidenceEnv) == "1" {
+		dir = filepath.Join(f.root, "examples", "self-check", "evidence")
+	}
 	for _, kind := range []string{"check", "graph", "lint"} {
 		s := baseline(t, f, kind)
-		path := filepath.Join(f.root, "examples", "self-check", "evidence", kind+".jsonl")
+		path := filepath.Join(dir, kind+".jsonl")
 		data, err := s.obs.Evidence()
 		if err != nil {
 			t.Fatal(err)
