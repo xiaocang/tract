@@ -610,3 +610,66 @@ func TestPreparedContractConcurrentChecks(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPredicateDeclarations(t *testing.T) {
+	const tail = "invariants:\n  - id: x\n    requires: [a]\n"
+	for _, tc := range []struct {
+		name, decl, want string
+	}{
+		{"sequence", "predicates: []\n", "line 3: predicates must be a YAML mapping"},
+		{"scalar", "predicates: nope\n", "line 3: predicates must be a YAML mapping"},
+		{"duplicate name", "predicates:\n  p: \"true\"\n  p: \"false\"\n", `duplicate predicate "p"`},
+		{"merge key", "predicates:\n  <<: {p: \"true\"}\n", "merge key"},
+		{"non-string name", "predicates:\n  1: \"true\"\n", `predicate name "1" must be a string`},
+		{"null value", "predicates:\n  p: null\n", `predicate "p" must not be null`},
+		{"blank value", "predicates:\n  p: \"  \"\n", `predicate "p" must not be blank`},
+		{"non-string value", "predicates:\n  p: true\n", `predicate "p" must be a string expression`},
+		{"mapping value", "predicates:\n  p: {a: b}\n", `predicate "p" must be a string expression`},
+		{"invalid name", "predicates:\n  Ready: \"true\"\n", `invalid predicate name "Ready"`},
+		{"reserved failed", "predicates:\n  failed: \"true\"\n", `predicate name "failed" is reserved`},
+		{"reserved any", "predicates:\n  any: \"true\"\n", `predicate name "any" is reserved`},
+		{"clashes with fact", "facts:\n  p: {from: e, path: v}\npredicates:\n  p: \"true\"\n", `predicate "p" is also a declared fact`},
+		{"uses it", "predicates:\n  p: \"it.err != null\"\n", `predicate "p": "it.err" is only valid inside any(...)`},
+		{"uses err", "predicates:\n  p: \"err.code == 1\"\n", `predicate "p": "err.code" is only valid in on_error.when`},
+		{"uses followed_by", "predicates:\n  p: \"followed_by(e, 1)\"\n", `predicate "p": followed_by(e, 1) is only valid inside any(...)`},
+		{"syntax error in unused predicate", "predicates:\n  p: \"a == = b\"\n", `predicate "p"`},
+		{"self cycle", "predicates:\n  p: \"p\"\n", "reference cycle p -> p"},
+		{"mutual cycle", "predicates:\n  p: \"q or true\"\n  q: \"not p\"\n", "reference cycle p -> q -> p"},
+		{"event name shadows predicate", "predicates:\n  p: \"exists(p)\"\n", `event name "p" is also a declared predicate`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseContract([]byte("spec: tract/0.1\nscope: s\n" + tc.decl + tail))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("cycle error is not re-wrapped per hop", func(t *testing.T) {
+		_, err := ParseContract([]byte("spec: tract/0.1\nscope: s\npredicates:\n  a: \"b\"\n  b: \"c\"\n  c: \"a\"\n" + tail))
+		if err == nil || strings.Count(err.Error(), "predicate ") != 1 {
+			t.Fatalf("error = %v, want a single predicate prefix", err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name, decl string
+		wantLen    int
+	}{
+		{"omitted", "", 0},
+		{"null", "predicates: null\n", 0},
+		{"empty map", "predicates: {}\n", 0},
+		{"forward reference and facts", "facts:\n  v: {from: e, path: v}\npredicates:\n  a: \"b and v == 1\"\n  b: \"failed(e) or exists(f)\"\n", 2},
+		{"it inside any is allowed", "predicates:\n  p: \"any(e, it.err != null)\"\n", 1},
+	} {
+		t.Run("valid "+tc.name, func(t *testing.T) {
+			c, err := ParseContract([]byte("spec: tract/0.1\nscope: s\n" + tc.decl + tail))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(c.Predicates) != tc.wantLen {
+				t.Fatalf("len(Predicates) = %d, want %d", len(c.Predicates), tc.wantLen)
+			}
+		})
+	}
+}

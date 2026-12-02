@@ -14,49 +14,11 @@ import (
 
 func readGraphModel(t *testing.T, svg []byte) graphModel {
 	t.Helper()
-	decoder := xml.NewDecoder(bytes.NewReader(svg))
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatalf("invalid SVG: %v", err)
-		}
-		start, ok := token.(xml.StartElement)
-		if !ok || start.Name.Local != "script" {
-			continue
-		}
-		id := ""
-		for _, attr := range start.Attr {
-			if attr.Name.Local == "id" {
-				id = attr.Value
-			}
-		}
-		if id != "graph-data" {
-			continue
-		}
-		var raw strings.Builder
-		for {
-			token, err = decoder.Token()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if end, ok := token.(xml.EndElement); ok && end.Name.Local == "script" {
-				break
-			}
-			if text, ok := token.(xml.CharData); ok {
-				raw.Write([]byte(text))
-			}
-		}
-		var model graphModel
-		if err := json.Unmarshal([]byte(raw.String()), &model); err != nil {
-			t.Fatalf("decode graph data: %v", err)
-		}
-		return model
+	model, err := decodeGraphModel(svg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("graph-data script missing")
-	return graphModel{}
+	return model
 }
 
 func TestRenderMergesSharedPrefixSeparatelyPerFile(t *testing.T) {

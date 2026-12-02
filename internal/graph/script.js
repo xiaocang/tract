@@ -7,7 +7,9 @@
   const footer = document.getElementById('footer');
   const drawer = document.getElementById('drawer');
   const title = document.getElementById('drawer-title');
-  const status = document.getElementById('status');
+  const statusSummary = document.getElementById('status-summary');
+  const statusSource = document.getElementById('status-source');
+  const labelControl = document.getElementById('controls-label-mode');
   const box = document.getElementById('drawer-json');
   const ns = 'http://www.w3.org/2000/svg';
   const html = 'http://www.w3.org/1999/xhtml';
@@ -23,6 +25,9 @@
   let zoom = null, selected = null, timeline = null, timelineGroup = null;
   let query = '', raw = '', page = 0, rows = [], picker = null, trigger = null;
   let message = 'Click a frame to inspect';
+  let labelMode = 'Event';
+  let timelineLabels = [];
+  const geometry = [];
   let filterControl, ruleFilterControl, hideControl, verdict = '', ruleFilter = '', hidePass = false;
   files.forEach(file => { file.roots ||= []; file.scopes ||= []; });
 
@@ -40,6 +45,35 @@
   }
   function refs(frame) { return (frame.refs || []).filter(ref => visible(files[frame.file], files[frame.file].scopes[ref.scope])); }
   function weight(frame) { return refs(frame).reduce((sum, ref) => sum + ref.weight, 0); }
+  // frameSignatures is the same (func, file) distribution the Go side computes,
+  // but restricted to the refs that survive the active Verdict / Rule / Hide
+  // PASS filter, so search and Hover never report a signature that only occurs
+  // in a hidden scope. The cache is reset whenever a filter can change refs().
+  let signatureCache = new WeakMap();
+  function invalidateSignatures() { signatureCache = new WeakMap(); }
+  function frameSignatures(frame) {
+    const cached = signatureCache.get(frame);
+    if (cached) return cached;
+    const groups = new Map();
+    let unannotated = 0;
+    for (const ref of refs(frame)) {
+      if (ref.event < 0) continue;
+      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      if (!src || !src.func) { unannotated++; continue; }
+      const key = `${src.func}\u0000${src.file || ''}`;
+      let entry = groups.get(key);
+      if (!entry) { entry = { func: src.func, file: src.file || '', line: 0, count: 0, mixed: false }; groups.set(key, entry); }
+      entry.count++;
+      if (src.line > 0) {
+        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
+        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
+      } else { entry.line = 0; entry.mixed = true; }
+    }
+    const order = (a, b) => b.count - a.count || (a.func < b.func ? -1 : a.func > b.func ? 1 : 0) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+    const result = { signatures: [...groups.values()].sort(order), unannotated };
+    signatureCache.set(frame, result);
+    return result;
+  }
   function name(frame) {
     const label = frame.name || '(unnamed event)';
     return frame.ordinal ? `${label} #${frame.ordinal}` : label;
@@ -77,6 +111,64 @@
     }
     text.textContent = low === 0 ? '' : chars.slice(0, low).join('') + (low < chars.length ? '…' : '') + suffix;
   }
+  // Event labels show the event name plus a lightly styled primary signature
+  // on wide frames; Signature labels show the primary signature itself. Both
+  // modes share one getComputedTextLength based truncation, so a long signature
+  // is shortened to the remaining room instead of being dropped whole.
+  const wideFrame = 220;
+  function signatureText(primary, extra) {
+    return `${primary}${extra > 0 ? ` (+${extra})` : ''}`;
+  }
+  function setParts(text, parts) {
+    text.textContent = '';
+    for (const part of parts) {
+      if (!part.value) continue;
+      const tspan = svgNode('tspan', part.className ? { class: part.className } : {});
+      tspan.textContent = part.prefix + part.value;
+      text.append(tspan);
+    }
+  }
+  function truncatePart(text, shown, part, width) {
+    const limit = width - 8, chars = Array.from(part.value);
+    const measure = value => { setParts(text, shown.concat([{ ...part, value }])); return text.getComputedTextLength(); };
+    let low = 0, high = chars.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (measure(chars.slice(0, mid).join('') + '…') <= limit) low = mid; else high = mid - 1;
+    }
+    if (low === 0) return null;
+    return { ...part, value: chars.slice(0, low).join('') + '…' };
+  }
+  function applyFrameLabel(text, parts, width) {
+    text.textContent = '';
+    const shown = [];
+    const limit = width - 8;
+    for (const part of parts) {
+      if (!part.value) continue;
+      setParts(text, shown.concat([part]));
+      if (text.getComputedTextLength() <= limit) { shown.push(part); continue; }
+      const trimmed = truncatePart(text, shown, part, width);
+      if (trimmed) shown.push(trimmed);
+      break;
+    }
+    setParts(text, shown);
+  }
+  function renderFrameLabel(frame, text, width) {
+    if (frame.ordinal > 1) { fitLabel(text, `#${frame.ordinal}`, width, '', true); return; }
+    const name = frame.name || '(unnamed event)';
+    const ordinal = frame.ordinal ? ' #1' : '';
+    const list = frameSignatures(frame).signatures, primary = list[0], extra = Math.max(0, list.length - 1);
+    if (labelMode === 'Signature') {
+      if (!primary) { fitLabel(text, name, width, ordinal); return; }
+      fitLabel(text, signatureText(primary.func, extra), width, ordinal);
+      return;
+    }
+    if (!primary || width < wideFrame) { fitLabel(text, name, width, ordinal); return; }
+    applyFrameLabel(text, [
+      { prefix: '', value: name + ordinal },
+      { prefix: ' · ', value: signatureText(primary.func, extra), className: 'frame-sig' },
+    ], width);
+  }
   function descendant(id, ancestor) {
     for (let parent = frames[id].parent; parent >= 0; parent = frames[parent].parent) if (parent === ancestor) return true;
     return false;
@@ -91,6 +183,7 @@
     el.style.opacity = query && !matched ? '0.2' : '';
     if (!shown) return;
     rect.setAttribute('x', x); rect.setAttribute('width', width);
+    geometry[id] = { x, width };
     const visibleRefs = refs(frame), scopeIDs = new Set(visibleRefs.map(ref => ref.scope));
     const scopeList = [...scopeIDs].map(index => files[frame.file].scopes[index]);
     const violation = visibleRefs.some(ref => ref.event >= 0 && (files[frame.file].scopes[ref.scope].events[ref.event].flags & 4));
@@ -107,10 +200,10 @@
     }
     text.setAttribute('pointer-events', 'none');
     text.setAttribute('x', x + 4); text.setAttribute('y', base[id].y + 14);
-    if (frame.ordinal > 1) fitLabel(text, `#${frame.ordinal}`, width, '', true);
-    else fitLabel(text, frame.name || '(unnamed event)', width, frame.ordinal ? ' #1' : '');
+    renderFrameLabel(frame, text, width);
   }
   function layout() {
+    invalidateSignatures();
     zoomOut.style.display = zoom === null ? 'none' : '';
     const boxes = new Map();
     files.forEach(file => {
@@ -174,16 +267,125 @@
     }
     return terms.some(term => term.includes(query));
   }
+  function sourceText(src) {
+    if (!src) return '';
+    return [src.func || '', src.file || '', src.line ? String(src.line) : ''].join(' ').toLowerCase();
+  }
   function matches(frame, ref) {
     const file = files[frame.file], scope = file.scopes[ref.scope];
     if (!visible(file, scope)) return false;
     const rawName = frame.name || '(unnamed event)';
     if (`${rawName} ${frame.kind}`.toLowerCase().includes(query) || name(frame).toLowerCase().includes(query)) return true;
-    if (ref.event >= 0 && matchesRecord(scope.events[ref.event].json)) return true;
+    if (ref.event >= 0) {
+      const event = scope.events[ref.event];
+      if (matchesRecord(event.json)) return true;
+      if (sourceText(event.src).includes(query)) return true;
+    }
     if (ref.event < 0 && (scope.id.toLowerCase().includes(query) || scope.trace.toLowerCase().includes(query))) return true;
     return (ref.event < 0 || ref.event === scope.root) && matchesRecord(scope.close);
   }
   function frameMatches(id) { return refs(frames[id]).some(ref => matches(frames[id], ref)); }
+  function setStatus(summaryText, sourceNode) {
+    statusSummary.textContent = summaryText;
+    statusSource.replaceChildren();
+    if (sourceNode) statusSource.append(sourceNode);
+  }
+  const dirName = file => {
+    const index = file.lastIndexOf('/');
+    return index < 0 ? '' : file.slice(0, index + 1);
+  };
+  const baseName = file => {
+    const index = file.lastIndexOf('/');
+    return index < 0 ? file : file.slice(index + 1);
+  };
+  function span(className, value) {
+    const el = document.createElementNS(html, 'span');
+    el.className = className;
+    el.textContent = value;
+    return el;
+  }
+  // One file[:line] slot: directory muted, file name and line highlighted.
+  function fileNode(file, line, boldFile) {
+    const wrap = document.createElementNS(html, 'span');
+    const dir = dirName(file), name = baseName(file);
+    if (dir) wrap.append(span('source-dir', dir));
+    wrap.append(span(boldFile ? 'source-name' : 'source-file', name));
+    if (line > 0) wrap.append(span('source-line-no', `:${line}`));
+    return wrap;
+  }
+  function shortFile(file, line) {
+    if (!file) return '';
+    return `${baseName(file)}${line > 0 ? `:${line}` : ''}`;
+  }
+  function sourceSummary(src) {
+    if (!src) return '';
+    const parts = [];
+    const file = shortFile(src.file, src.line || 0);
+    if (file) parts.push(file);
+    if (src.func) parts.push(src.func);
+    return parts.join(' ');
+  }
+  function sourceCard(signatures, unannotated, files) {
+    const card = document.createElementNS(html, 'span');
+    const list = signatures || [];
+    if (list.length === 1) {
+      const entry = list[0];
+      card.append(document.createTextNode(entry.func));
+      if (entry.file) {
+        card.append(span('source-sep', ' · '));
+        card.append(fileNode(entry.file, entry.line || 0, true));
+      }
+      if (unannotated > 0) {
+        card.append(span('source-sep', ' · '));
+        card.append(span('source-count', `unannotated ×${unannotated}`));
+      }
+    } else if (list.length > 1) {
+      list.slice(0, 3).forEach((entry, index) => {
+        if (index > 0) card.append(span('source-sep', ' · '));
+        card.append(document.createTextNode(entry.func));
+        if (entry.file) {
+          card.append(span('source-sep', ' '));
+          card.append(fileNode(entry.file, entry.line || 0, false));
+        }
+        card.append(span('source-count', ` ×${entry.count}`));
+      });
+      if (unannotated > 0) {
+        card.append(span('source-sep', ' · '));
+        card.append(span('source-count', `unannotated ×${unannotated}`));
+      }
+    } else if (files && files.length === 1) {
+      card.append(fileNode(files[0].file, files[0].line || 0, true));
+    } else if (files && files.length > 1) {
+      files.slice(0, 3).forEach((entry, index) => {
+        if (index > 0) card.append(span('source-sep', ' · '));
+        card.append(fileNode(entry.file, entry.line || 0, false));
+        card.append(span('source-count', ` ×${entry.count}`));
+      });
+    }
+    // A frame with no source information at all keeps the slot blank instead of
+    // naming a count that carries no location.
+    return card.childNodes.length ? card : null;
+  }
+  // File-only distribution: Go aggregates it for the whole frame; it is only
+  // rebuilt here when a Verdict / Rule / Hide PASS filter hides some refs.
+  function frameFiles(frame) {
+    const visibleRefs = refs(frame);
+    if (visibleRefs.length === (frame.refs || []).length) return frame.files || [];
+    const groups = new Map();
+    for (const ref of visibleRefs) {
+      if (ref.event < 0) continue;
+      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      if (!src || !src.file || src.func) continue;
+      let entry = groups.get(src.file);
+      if (!entry) { entry = { file: src.file, line: 0, count: 0, mixed: false }; groups.set(src.file, entry); }
+      entry.count++;
+      if (src.line > 0) {
+        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
+        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
+      } else { entry.line = 0; entry.mixed = true; }
+    }
+    return [...groups.values()].sort((a, b) => b.count - a.count || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  }
   function updateMessage() {
     if (!query) { message = 'Click a frame to inspect'; }
     else {
@@ -191,7 +393,7 @@
       frames.forEach(frame => refs(frame).forEach(ref => { if (matches(frame, ref)) matched.add(`${frame.file}:${ref.scope}`); }));
       message = `${matched.size} matching scopes`;
     }
-    status.textContent = message;
+    setStatus(message, null);
   }
   function summary(id) {
     const frame = frames[id], file = files[frame.file], visibleRefs = refs(frame);
@@ -245,9 +447,11 @@
     for (const { ref, scope } of rows.slice(page * 25, page * 25 + 25)) {
       const event = ref.event >= 0 ? JSON.parse(scope.events[ref.event].json) : null;
       const root = scope.root >= 0 ? JSON.parse(scope.events[scope.root].json) : null;
+      const src = ref.event >= 0 ? scope.events[ref.event].src : null;
       const test = typeof root?.data?.test === 'string' ? ` · ${root.data.test}` : '';
+      const origin = src ? sourceSummary(src) : '';
       const row = document.createElementNS(html, 'div');
-      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${query && matches(frames[selected], ref) ? ' · match' : ''} `;
+      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${origin ? ` · ${origin}` : ''}${query && matches(frames[selected], ref) ? ' · match' : ''} `;
       row.append(button('Inspect', () => showRecord(record(scope, ref.event))), button('Open scope', e => openTimeline(scope, ref.event, '', e.currentTarget)));
       box.append(row);
     }
@@ -257,35 +461,75 @@
   function resize() {
     const contentBottom = timeline ? timeline.bottom : Number(footer.dataset.bottom);
     const open = drawer.getAttribute('visibility') !== 'hidden';
-    const drawerTop = Math.max(92, contentBottom + 20);
+    const drawerTop = Math.max(Number(svg.dataset.overviewTop || 104), contentBottom + 20);
     if (open) drawer.setAttribute('transform', `translate(0 ${drawerTop})`);
     const height = open ? drawerTop + Number(drawer.dataset.height) : originalHeight;
     svg.setAttribute('height', height); svg.setAttribute('viewBox', `0 0 1000 ${height}`);
     const background = svg.querySelector('.background'); if (background) background.setAttribute('height', height);
+  }
+  function showFrameStatus(id) {
+    const frame = frames[id], aggregate = frameSignatures(frame);
+    setStatus(summary(id), sourceCard(aggregate.signatures, aggregate.unannotated, frameFiles(frame)));
+  }
+  function relabel() {
+    frames.forEach((frame, id) => {
+      const el = elements[id];
+      if (!el) return;
+      const text = el.querySelector('text');
+      const stored = geometry[id];
+      if (text && stored && el.style.display !== 'none') renderFrameLabel(frame, text, stored.width);
+    });
+  }
+  function cycleLabelMode() {
+    labelMode = labelMode === 'Event' ? 'Signature' : 'Event';
+    if (labelControl) labelControl.textContent = `Label: ${labelMode}`;
+    if (timeline) timelineLabels.forEach(update => update()); else relabel();
   }
   function openFrame(id, source) {
     leaveTimeline(); picker = null; raw = ''; selected = id; zoom = id; page = 0; trigger = source || elements[id];
     const frame = frames[id], file = files[frame.file];
     rows = refs(frame).map(ref => ({ ref, scope: file.scopes[ref.scope] })).sort((a, b) => a.ref.scope - b.ref.scope || a.ref.event - b.ref.event);
     title.textContent = fit(summary(id), 860); title.setAttribute('aria-label', summary(id));
-    showPage(); showDrawer(); layout(); status.textContent = summary(id);
+    showPage(); showDrawer(); layout(); showFrameStatus(id);
   }
   function leaveTimeline() {
     if (timelineGroup) timelineGroup.remove(); timelineGroup = null; timeline = null; raw = '';
     overview.style.display = ''; footer.style.display = '';
   }
   function svgNode(tag, attrs = {}) { const el = document.createElementNS(ns, tag); for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value); return el; }
-  function seq(rawJSON) { return rawJSON.match(/"seq":(-?(?:0|[1-9][0-9]*))/)?.[1] || ''; }
+  // Timeline frames are single events, so the status line shows that event and
+  // its merged (native or anchor backfilled) source instead of a frame summary.
+  function showEventStatus(event, label, record) {
+    const src = event.src || {};
+    const entry = { func: src.func || '', file: src.file || '', line: src.line || 0, count: 1 };
+    const card = entry.func ? sourceCard([entry], 0, []) : entry.file ? sourceCard([], 0, [entry]) : null;
+    setStatus(`${label} ${record.kind || ''}${event.seq ? ` · seq ${event.seq}` : ''}`.trim(), card);
+  }
+  function timelineLabel(event, data) {
+    const prefix = event.seq ? `${event.seq} ` : '';
+    const name = data.name || '(unnamed event)';
+    const func = event.src && event.src.func;
+    if (labelMode === 'Signature' && func) return prefix + func;
+    return prefix + name;
+  }
+  function timelineRootLabel(event, data, scope) {
+    const func = event.src && event.src.func;
+    if (labelMode === 'Signature' && func) return func;
+    return `${data.name || '(unnamed event)'} · ${data.kind || 'scope'} · ${scope.id}`;
+  }
   function drawTimeline(scope, selectedRule) {
+    if (timeline) timeline.rule = selectedRule;
     if (timelineGroup) timelineGroup.remove();
     const group = svgNode('g', { id: 'timeline-view', 'font-family': 'ui-monospace,monospace', 'font-size': '11' });
     svg.insertBefore(group, footer);
     const links = scope.links || [], captions = links.filter(link => link.rule && link.rule === selectedRule && link.caption);
-    const rootY = Number(svg.dataset.overviewTop || 92), eventTop = rootY + 22 + (links.some(link => link.rule) ? Math.max(24, captions.length * 16 + 8) : 0);
+    const rootY = Number(svg.dataset.overviewTop || 104), eventTop = rootY + 22 + (links.some(link => link.rule) ? Math.max(24, captions.length * 16 + 8) : 0);
     const events = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
     const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, events.length + ghostSlots), points = new Map();
     let bottom = rootY + 20;
-    function frame(event, index, x, y, width, label) {
+    timelineLabels = [];
+    function frame(event, index, x, y, width, labelOf) {
+      let label = labelOf();
       const record = JSON.parse(event.json), node = svgNode('g', { class: 'flame-frame timeline-frame', tabindex: '0', role: 'button', 'data-event-index': index, 'aria-label': `${label} ${record.kind || ''}` });
       if (event.flags & 1) node.setAttribute('data-unresolved', 'true');
       node.append(svgNode('rect', { x, y, width, height: 20 }));
@@ -297,10 +541,19 @@
       const text = svgNode('text', { class: 'frame-label', x: x + 4, y: y + 14 });
       node.append(text); group.append(node); fitLabel(text, label, width);
       const tip = svgNode('title'); tip.textContent = label; node.append(tip);
+      timelineLabels.push(() => {
+        label = labelOf();
+        fitLabel(text, label, width); tip.textContent = label;
+        node.setAttribute('aria-label', `${label} ${record.kind || ''}`);
+      });
+      node.addEventListener('mouseenter', () => { showEventStatus(event, label, record); });
+      node.addEventListener('focus', () => { showEventStatus(event, label, record); });
+      node.addEventListener('mouseleave', () => { setStatus(message, null); });
+      node.addEventListener('blur', () => { setStatus(message, null); });
       activate(node, () => showRecord(event.json)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
     }
-    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, `${data.name || '(unnamed event)'} · ${data.kind || 'scope'} · ${scope.id}`); }
-    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, `${seq(event.json)} ${data.name || '(unnamed event)'}`); });
+    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, () => timelineRootLabel(event, data, scope)); }
+    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, () => timelineLabel(event, data)); });
     if (ghostSlots) { group.append(svgNode('rect', { class: 'timeline-ghost', x: 12 + events.length * slotWidth, y: eventTop, width: slotWidth, height: 20, fill: '#FFF1C2', stroke: '#BF8700', 'stroke-dasharray': '4 2' })); bottom = Math.max(bottom, eventTop + 20); }
     links.forEach(link => {
       if (link.rule && link.rule !== selectedRule) return;
@@ -346,7 +599,7 @@
     if (scope.close) box.append(button('Close record', () => showRecord(scope.close))); else box.append(document.createTextNode(' No close record '));
     if (scope.ghost) { const ghost = document.createElementNS(html, 'div'); ghost.textContent = scope.ghost; box.append(ghost); }
     const pre = document.createElementNS(html, 'pre'); pre.id = 'timeline-json'; pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; box.append(pre, button('Copy JSON', copy));
-    showRecord(record(scope, index)); drawTimeline(scope, rule); showDrawer(); status.textContent = `Scope ${scope.id} timeline`;
+    showRecord(record(scope, index)); drawTimeline(scope, rule); showDrawer(); setStatus(`Scope ${scope.id} timeline`, null);
     back.focus();
   }
   function reset() {
@@ -368,10 +621,10 @@
   });
   elements.forEach((el, id) => {
     activate(el, () => openFrame(id, el));
-    el.addEventListener('mouseenter', () => { status.textContent = summary(id); });
-    el.addEventListener('focus', () => { status.textContent = summary(id); });
-    el.addEventListener('mouseleave', () => { status.textContent = message; });
-    el.addEventListener('blur', () => { status.textContent = message; });
+    el.addEventListener('mouseenter', () => { showFrameStatus(id); });
+    el.addEventListener('focus', () => { showFrameStatus(id); });
+    el.addEventListener('mouseleave', () => { setStatus(message, null); });
+    el.addEventListener('blur', () => { setStatus(message, null); });
   });
   activate(document.getElementById('search'), () => {
     const value = window.prompt('Search frames and evidence', query); if (value === null) return;
@@ -380,6 +633,7 @@
   });
   activate(document.getElementById('reset'), reset);
   activate(document.getElementById('theme'), () => svg.classList.toggle('dark'));
+  if (labelControl) activate(labelControl, cycleLabelMode);
   activate(document.getElementById('drawer-close'), closeDrawer);
   function syncFilterControls() {
     if (!filterControl) return;
@@ -419,8 +673,8 @@
     const file = files[Number(el.dataset.file)], rule = el.dataset.rule;
     const scopes = file.scopes.filter(scope => visible(file, scope) && (scope.links || []).some(link => link.rule === rule));
     leaveTimeline(); zoom = null; closeDrawer(); layout(); trigger = el;
-    if (!scopes.length) { message = 'No unambiguous event relationships available'; status.textContent = message; return; }
-    picker = { rule, scopes }; page = 0; showPicker(); showDrawer(); message = `${scopes.length} eligible scopes for ${rule}`; status.textContent = message;
+    if (!scopes.length) { message = 'No unambiguous event relationships available'; setStatus(message, null); return; }
+    picker = { rule, scopes }; page = 0; showPicker(); showDrawer(); message = `${scopes.length} eligible scopes for ${rule}`; setStatus(message, null);
   }));
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); reset(); }

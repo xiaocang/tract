@@ -1,0 +1,8 @@
+name: e2e
+# End-to-end scenario runtimes: scenario names plus a few domain conventions.
+# No sugar: every candidate was a one-to-one rename of a kernel primitive.
+default_timing:
+  scenario_start: before
+  scenario_end: after
+  screenshot: after
+  error: before

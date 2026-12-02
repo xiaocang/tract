@@ -7,11 +7,35 @@ import (
 	"github.com/xiaocang/tract/checker"
 )
 
+// SourceKey identifies one event inside one evidence file.
+type SourceKey struct {
+	ScopeID string
+	EventID string
+}
+
+// Input is one evidence file and everything the renderer knows about it.
+//
+// Sources is a per-file overlay: it never mutates checker.Event, and it can
+// only add display information (native event.src merged with contract anchor
+// backfill). Keeping it per file means two evidence files can never collide on
+// the same scope_id/event_id.
 type Input struct {
 	Path     string
 	Evidence *checker.Evidence
 	Report   *checker.Report
 	Contract *checker.Contract
+	Sources  map[SourceKey]*checker.Source
+}
+
+// source resolves the display source for one event: the overlay wins, and pure
+// evidence mode falls back to the event's own src.
+func (in Input) source(scopeID string, event *checker.Event) *checker.Source {
+	if in.Sources != nil {
+		if src, ok := in.Sources[SourceKey{ScopeID: scopeID, EventID: event.ID}]; ok {
+			return src
+		}
+	}
+	return event.Src
 }
 
 type depthResult struct {

@@ -75,7 +75,18 @@ frame to zoom in and browse its occurrences. **Inspect** shows the original
 event JSON. **Open scope** shows the sequence, closure record, and recorded
 spawn relationships for one execution. **Zoom out** returns to the full graph
 with the current search and verdict filter. Search with `/` and reset with `Esc`.
-Viewers with JavaScript disabled display the static overview.
+Viewers with JavaScript disabled display the static overview. **Label: Event**
+switches frames between event names and source signatures. Hovering a frame fills
+a fixed two-line status slot: the frame summary, then the merged source card
+(`func · dir/file:line`, or the top signature distribution for a polymorphic
+frame). A frame with no source information leaves that second line blank rather
+than showing a bare unannotated count. Signatures, search hits and the source
+card all follow the active verdict, rule and **Hide PASS** filters, so a
+signature that only occurs in a hidden scope never appears on a visible frame.
+
+A contract may declare a `dialect` for runtime syntax sugar and `anchors` to
+backfill display-only source locations; see [dialects and sugar](docs/spec.md#33-dialects-and-sugar).
+Add `--dialect-dir <dir>` to load or override a dialect from your own project.
 
 Check graphs keep the overall report visible. Each matching scope also has a
 verdict calculated from that scope alone. Use the verdict filter or **Hide

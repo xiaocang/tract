@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=../../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: tract.graph.run
+description: "The real `tract graph` pipeline: evidence only, no dialect or contract."
+dialect: tract-self
+facts:
+  exit_code: { from: tract.exit, path: code }
+# graph_ok is defined as the negation of graph_error plus the pre-render
+# stages, so a new stage event is added in one place and both stay in step.
+predicates:
+  graph_error: "failed(tract.graph.guard, tract.graph.render, tract.graph.write)"
+  graph_ok: "not failed(tract.args.parse, tract.evidence.load) and not graph_error"
+invariants:
+  - id: pure_graph_ignores_dialect
+    forbids: [tract.dialect.load, tract.dialect.desugar, tract.contract.parse]
+
+  # A clean run must render, write and exit 0. Skipping os.WriteFile must not
+  # look like a pass.
+  - id: graph_success_completes_pipeline
+    when: "graph_ok"
+    requires: [tract.graph.render, tract.graph.write, tract.exit]
+
+  - id: graph_render_before_write
+    when: "graph_ok"
+    precedes: [tract.graph.render, tract.graph.write]
+
+  - id: graph_success_exits_zero
+    when: "graph_ok"
+    assert: "exit_code == 0"
+
+  # After a guard error: no SVG render and no file write. (The sugar also
+  # forbids tract.verdict.summary, which `tract graph` never emits.)
+  - id: graph_overwrite_guard_blocks_write
+    stage_error_blocks_output:
+      stage: tract.graph.guard
+
+  - id: graph_error_exits_three
+    when: "graph_error"
+    assert: "exit_code == 3"
+
+  - id: graph_preserves_raw_record
+    when: "exists(tract.graph.snapshot)"
+    overlay_preserves_raw_record:
+      fields: [raw_records_sha256, top_seq_digest, record_count]

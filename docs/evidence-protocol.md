@@ -43,8 +43,21 @@ One record per observed event, including each scope root and recorded spawn.
 | `parent_id` | No | Non-null string containing the event ID of the recorded parent. Omit it when no parent is known. |
 | `data` | No | JSON object or `null`. Contains event-specific facts. |
 | `err` | No | JSON object or `null`. Contains event-specific error details. An empty object is still an error object. |
+| `src` | No | JSON object or `null` describing the call site that emitted the event. See below. |
 
 The reader enforces non-empty `run_id` and event `id`. A scope containing events necessarily has a non-empty `scope_id`, because it equals the root event's `id`. The reader accepts an empty `sdk`, `trace_id`, or event `name`, and an empty `scope_id` on a close-only record. Producers should use non-empty values for these fields. An empty `parent_id` is read as a missing link during lineage evaluation.
+
+### `event.src`
+
+Optional call-site metadata produced by an SDK collector. It is display-only: it never affects a verdict, ordering, weighting or graph fold key, and a reader may ignore it entirely.
+
+| Field | Required | Type and meaning |
+| --- | --- | --- |
+| `file` | No | String, a repository-relative path using `/` separators. |
+| `line` | No | Non-negative decimal JSON integer. `0` and omission both mean "unknown line" when backfilling. |
+| `func` | No | String, the original function signature such as `(*RateLimiter).Allow(ctx, req)`. |
+
+`src` may be omitted or `null`. When present it must be a JSON object; unknown additional fields are ignored. `file` and `func` must be strings, and `line` must be a plain non-negative decimal integer within `int64` range. A string `"84"`, a float `84.5`, an exponent `1e2`, a negative number and an out-of-range value are all input errors. Historical evidence without `src` stays valid and renders exactly as before.
 
 Producers can choose the keys in `data` and `err` with the contract author. Preserve explicit null values for known null fields. Leave a field absent when its value was unavailable. The expression evaluator distinguishes these cases and compares JSON numbers exactly. To reference names in expressions, use dot-separated identifiers such as `payment.attempt` and field paths such as `provider.status`.
 
@@ -106,6 +119,6 @@ With the CLI built, `./tract check receipt.tract.yaml receipt.jsonl` reports bot
 
 ## 6. Invalid input and insufficient evidence
 
-Invalid JSON, multiple values on one line, missing or repeated metadata, unsupported versions, missing required fields, wrong field types, duplicate event IDs, conflicting trace IDs within a scope, duplicate closes, negative `pending_async`, and an event-bearing scope without its root are input errors. `tract check` reports them with exit code `3`.
+Invalid JSON, multiple values on one line, missing or repeated metadata, unsupported versions, missing required fields, wrong field types, duplicate event IDs, conflicting trace IDs within a scope, duplicate closes, negative `pending_async`, a malformed `src`, and an event-bearing scope without its root are input errors. `tract check` reports them with exit code `3`.
 
 A missing `close`, incomplete closure, or degraded instrumentation can leave valid evidence insufficient for a particular check. Those cases go through contract evaluation and may yield `INSUF`. The format allows a session with only `meta`; without any matching scope the checker has no observations to exercise the contract.

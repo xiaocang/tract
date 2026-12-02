@@ -1,7 +1,7 @@
 // Package checker implements the tract/0.1 three-valued verdict engine.
 //
 // Inputs are (1) a parsed contract - the shape below is the contract with the
-// parser and must stay flat, one struct for all seven invariant primitives -
+// parser and must stay flat, one struct for all eight invariant primitives -
 // and (2) an evidence file in the tract-evidence/0.1 JSONL format.
 //
 // The engine never executes user scripts: `when` is a closed micro-syntax
@@ -13,13 +13,21 @@ const ContractSpec = "tract/0.1"
 
 // Contract is one *.tract.yaml file.
 type Contract struct {
-	Spec        string       `yaml:"spec"`
-	Scope       string       `yaml:"scope"`
-	Description string       `yaml:"description"`
-	HitPolicy   string       `yaml:"hit_policy"` // "first" (default) | "unique"
-	Facts       FactBindings `yaml:"facts"`
-	Rules       []Rule       `yaml:"rules"`
-	Invariants  []Invariant  `yaml:"invariants"`
+	Spec        string            `yaml:"spec"`
+	Scope       string            `yaml:"scope"`
+	Description string            `yaml:"description"`
+	HitPolicy   string            `yaml:"hit_policy"` // "first" (default) | "unique"
+	Facts       FactBindings      `yaml:"facts"`
+	Predicates  PredicateBindings `yaml:"predicates"`
+	Rules       []Rule            `yaml:"rules"`
+	Invariants  []Invariant       `yaml:"invariants"`
+
+	// Dialect names the external runtime dialect that sugar invariants are
+	// desugared against. Anchors maps an event name to a source anchor string
+	// for display backfill. Neither field takes part in the verdict: the checker
+	// only carries them so the CLI and graph can use them as a source overlay.
+	Dialect string            `yaml:"dialect"`
+	Anchors map[string]string `yaml:"anchors"`
 }
 
 // FactBindings maps declared fact names to their event/path sources.
@@ -31,6 +39,11 @@ type Fact struct {
 	Path string `yaml:"path"`
 }
 
+// PredicateBindings maps declared predicate names to scope-level boolean
+// expressions in the same micro-syntax as `when`. A predicate may reference
+// facts and other predicates, but not it, err or followed_by outside any(...).
+type PredicateBindings map[string]string
+
 // Rule is one decision branch.
 type Rule struct {
 	ID       string   `yaml:"id"`
@@ -40,7 +53,7 @@ type Rule struct {
 	Note     string   `yaml:"note"`
 }
 
-// Invariant carries all seven primitives in flat fields; the checker dispatches
+// Invariant carries all eight primitives in flat fields; the checker dispatches
 // on whichever field is set. Exactly one primitive per invariant.
 type Invariant struct {
 	ID string `yaml:"id"`

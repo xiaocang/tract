@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,7 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>]
   tract graph <evidence.jsonl>... -o <graph.svg>
   tract lint [--strict] <behavior.yaml>...`
 
@@ -22,6 +23,12 @@ var Version = "dev"
 
 // Run executes one CLI command and returns its documented exit code.
 func Run(args []string, output io.Writer) (int, error) {
+	return runWithObserver(args, output, nil)
+}
+
+// runWithObserver is Run with an optional stage observer. Production passes
+// nil, which skips every observation; the self-check tests pass a real one.
+func runWithObserver(args []string, output io.Writer, obs *stageObserver) (int, error) {
 	if len(args) == 0 {
 		return 3, errors.New(usage)
 	}
@@ -33,55 +40,97 @@ func Run(args []string, output io.Writer) (int, error) {
 		fmt.Fprintln(output, Version)
 		return 0, nil
 	case "check":
-		return checkCommand(args[1:], output)
+		obs.begin("tract.check.run", map[string]any{
+			"has_dialect": false, "has_anchors": false, "has_svg": false, "has_dialect_dir": false, "evidence_count": 0,
+		})
+		code, err := checkCommand(args[1:], output, obs)
+		obs.end(code)
+		return code, err
 	case "lint":
-		return lintCommand(args[1:], output)
+		obs.begin("tract.lint.run", map[string]any{"strict": false})
+		code, err := lintCommand(args[1:], output, obs)
+		obs.end(code)
+		return code, err
 	case "graph":
-		return graphCommand(args[1:])
+		obs.begin("tract.graph.run", map[string]any{"evidence_count": 0})
+		code, err := graphCommand(args[1:], obs)
+		obs.end(code)
+		return code, err
 	}
 	return 3, fmt.Errorf("unknown command %q\n%s", args[0], usage)
 }
 
-func checkCommand(args []string, output io.Writer) (int, error) {
-	var svgPath string
-	if len(args) >= 2 && args[len(args)-2] == "--svg" {
-		svgPath = args[len(args)-1]
-		args = args[:len(args)-2]
+func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, error) {
+	options, err := parseCheckArgs(args)
+	obs.stage("tract.args.parse", nil, err)
+	if err != nil {
+		return 3, err
 	}
-	if len(args) < 2 {
-		return 3, fmt.Errorf("check needs a contract and at least one evidence file\n%s", usage)
-	}
-	spec, err := checker.LoadContract(args[0])
+	obs.rootData("has_svg", options.svgPath != "")
+	obs.rootData("has_dialect_dir", options.dialectDir != "")
+	obs.rootData("evidence_count", len(options.evidencePath))
+	// Dialect backfill is display-only, but a declared dialect and its anchors
+	// are still validated even when no SVG is written.
+	spec, loadedDialect, err := loadContract(options.contractPath, options.dialectDir, obs)
 	if err != nil {
 		return 3, fmt.Errorf("contract: %w", err)
 	}
-	paths := args[1:]
-	sources := make([]graph.Input, 0, len(paths))
-	code := 0
-	for _, path := range paths {
+	anchors := parseAnchors(spec, loadedDialect)
+	sources := make([]graph.Input, 0, len(options.evidencePath))
+	loaded := make([][]*checker.Subtree, 0, len(options.evidencePath))
+	code, missingClosure := 0, 0
+	for index, path := range options.evidencePath {
 		evidence, err := checker.LoadEvidence(path)
+		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
 		if err != nil {
 			return 3, fmt.Errorf("evidence %s: %w", path, err)
 		}
 		report, err := checker.Check(spec, evidence)
 		if err != nil {
+			obs.stage("tract.evidence.check", map[string]any{"index": index}, err)
 			return 3, fmt.Errorf("check %s: %w", path, err)
 		}
-		if len(paths) > 1 {
+		if len(options.evidencePath) > 1 {
 			fmt.Fprintf(output, "evidence %s\n", path)
 		}
 		writeReport(output, report, evidence)
 		if report.Code == 1 || (report.Code == 2 && code == 0) {
 			code = report.Code
 		}
-		sources = append(sources, graph.Input{Path: path, Evidence: evidence, Report: report, Contract: spec})
+		missingClosure += len(report.ClosureMissing)
+		loaded = append(loaded, evidence.Subtrees)
+		sources = append(sources, graph.Input{
+			Path:     path,
+			Evidence: evidence,
+			Report:   report,
+			Contract: spec,
+			Sources:  buildSources(evidence, anchors),
+		})
 	}
-	if svgPath != "" {
-		if err := writeGraph(svgPath, args, sources); err != nil {
+	if obs != nil {
+		obs.stage("tract.evidence.snapshot", inputSnapshot(loaded), nil)
+		obs.stage("tract.verdict.summary", map[string]any{
+			"status": statusName(code), "code": code, "missing_closure": missingClosure,
+		}, nil)
+	}
+	if options.svgPath != "" {
+		// Only real inputs are protected from being overwritten; flags never are.
+		inputs := append([]string{options.contractPath}, options.evidencePath...)
+		if err := writeGraph(options.svgPath, inputs, sources, obs); err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
 		}
 	}
 	return code, nil
+}
+
+func statusName(code int) string {
+	switch code {
+	case 0:
+		return "PASS"
+	case 1:
+		return "FAIL"
+	}
+	return "INSUF"
 }
 
 func writeReport(output io.Writer, report *checker.Report, evidence *checker.Evidence) {
@@ -106,26 +155,37 @@ func writeReport(output io.Writer, report *checker.Report, evidence *checker.Evi
 	fmt.Fprintf(output, "missing_closure: %d\n", len(report.ClosureMissing))
 }
 
-func graphCommand(args []string) (int, error) {
+func graphCommand(args []string, obs *stageObserver) (int, error) {
 	if len(args) < 3 || args[len(args)-2] != "-o" || args[len(args)-1] == "" {
-		return 3, fmt.Errorf("graph needs evidence files and -o <graph.svg>\n%s", usage)
+		err := fmt.Errorf("graph needs evidence files and -o <graph.svg>\n%s", usage)
+		obs.stage("tract.args.parse", nil, err)
+		return 3, err
 	}
+	obs.stage("tract.args.parse", nil, nil)
 	paths, output := args[:len(args)-2], args[len(args)-1]
+	obs.rootData("evidence_count", len(paths))
 	var inputs []graph.Input
-	for _, path := range paths {
+	loaded := make([][]*checker.Subtree, 0, len(paths))
+	for index, path := range paths {
 		evidence, err := checker.LoadEvidence(path)
+		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
 		if err != nil {
 			return 3, fmt.Errorf("evidence %s: %w", path, err)
 		}
+		loaded = append(loaded, evidence.Subtrees)
 		inputs = append(inputs, graph.Input{Path: path, Evidence: evidence})
 	}
-	if err := writeGraph(output, paths, inputs); err != nil {
+	if obs != nil {
+		obs.stage("tract.evidence.snapshot", inputSnapshot(loaded), nil)
+	}
+	if err := writeGraph(output, paths, inputs, obs); err != nil {
 		return 3, fmt.Errorf("svg: %w", err)
 	}
 	return 0, nil
 }
 
-func writeGraph(path string, inputs []string, sources []graph.Input) error {
+// checkOutputGuard refuses an SVG path that is, or points at, an input file.
+func checkOutputGuard(path string, inputs []string) error {
 	out, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -144,26 +204,55 @@ func writeGraph(path string, inputs []string, sources []graph.Input) error {
 			}
 		}
 	}
+	return nil
+}
+
+func writeGraph(path string, inputs []string, sources []graph.Input, obs *stageObserver) error {
+	guardErr := checkOutputGuard(path, inputs)
+	obs.stage("tract.graph.guard", nil, guardErr)
+	if guardErr != nil && !obs.mutate(mutateIgnoreGuard) {
+		return guardErr
+	}
 	data, err := graph.Render(sources)
+	obs.stage("tract.graph.render", nil, err)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	if obs.mutate(mutateTamperGraphData) {
+		data = bytes.Replace(data, []byte(`"seq":"`), []byte(`"seq":"9`), 1)
+	}
+	if obs != nil {
+		snapshot, err := renderedSnapshot(data)
+		if err != nil {
+			return err
+		}
+		obs.stage("tract.graph.snapshot", snapshot, nil)
+	}
+	if obs.mutate(mutateSkipWrite) {
+		return nil
+	}
+	err = os.WriteFile(path, data, 0644)
+	obs.stage("tract.graph.write", nil, err)
+	return err
 }
 
-func lintCommand(args []string, output io.Writer) (int, error) {
+func lintCommand(args []string, output io.Writer, obs *stageObserver) (int, error) {
 	strict := false
 	if len(args) > 0 && args[0] == "--strict" {
 		strict = true
 		args = args[1:]
 	}
+	obs.rootData("strict", strict)
 	if len(args) == 0 {
-		return 3, fmt.Errorf("lint needs at least one behavior contract\n%s", usage)
+		err := fmt.Errorf("lint needs at least one behavior contract\n%s", usage)
+		obs.stage("tract.args.parse", nil, err)
+		return 3, err
 	}
 
 	var reports []lint.Report
 	for _, path := range args {
 		report, err := lint.File(path)
+		obs.stage("tract.lint.parse", nil, err)
 		if err != nil {
 			return 3, err
 		}
@@ -181,6 +270,7 @@ func lintCommand(args []string, output io.Writer) (int, error) {
 	}
 	fmt.Fprintf(output, "tract lint: %d file(s), %d rule(s), %d error(s), %d warning(s)\n",
 		len(reports), ruleCount, errCount, warnCount)
+	obs.stage("tract.lint.report", map[string]any{"errors": errCount, "warnings": warnCount, "rules": ruleCount}, nil)
 	if errCount > 0 || (strict && warnCount > 0) {
 		return 1, nil
 	}

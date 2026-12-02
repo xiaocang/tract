@@ -12,7 +12,9 @@ import (
 
 const (
 	svgWidth     = 1000
-	overviewTop  = 92
+	statusTop    = 34
+	statusHeight = 58
+	overviewTop  = 104
 	frameHeight  = 20
 	rowStride    = 22
 	drawerHeight = 260
@@ -51,14 +53,35 @@ type graphScope struct {
 }
 
 type graphFrame struct {
-	File      int            `json:"file"`
-	Parent    int            `json:"parent"`
-	Name      string         `json:"name"`
-	Kind      string         `json:"kind"`
-	Synthetic string         `json:"synthetic"`
-	Ordinal   int            `json:"ordinal,omitempty"`
-	Children  []int          `json:"children"`
-	Refs      []frameRefJSON `json:"refs"`
+	File            int             `json:"file"`
+	Parent          int             `json:"parent"`
+	Name            string          `json:"name"`
+	Kind            string          `json:"kind"`
+	Synthetic       string          `json:"synthetic"`
+	Ordinal         int             `json:"ordinal,omitempty"`
+	Children        []int           `json:"children"`
+	Refs            []frameRefJSON  `json:"refs"`
+	Signatures      []signatureJSON `json:"signatures,omitempty"`
+	Files           []fileJSON      `json:"files,omitempty"`
+	Unannotated     int             `json:"unannotated,omitempty"`
+	ExtraSignatures int             `json:"extraSignatures,omitempty"`
+}
+
+// fileJSON is one file of a frame's file-only distribution (events that carry a
+// file but no func). Line follows the same unique-positive-line rule.
+type fileJSON struct {
+	File  string `json:"file"`
+	Line  int64  `json:"line,omitempty"`
+	Count int    `json:"count"`
+}
+
+// signatureJSON is one (func, file) entry of a frame's signature distribution.
+// Line is only set when every event in the group shares one positive line.
+type signatureJSON struct {
+	Func  string `json:"func"`
+	File  string `json:"file"`
+	Line  int64  `json:"line,omitempty"`
+	Count int    `json:"count"`
 }
 
 type frameRefJSON struct {
@@ -174,6 +197,16 @@ func assignFrame(model *graphModel, file, parent int, node *flameNode) int {
 	for _, ref := range node.refs {
 		frame.Refs = append(frame.Refs, frameRefJSON{Scope: ref.scope, Event: ref.event, Weight: ref.weight, Self: ref.self})
 	}
+	for _, entry := range node.signatureList() {
+		frame.Signatures = append(frame.Signatures, signatureJSON{Func: entry.Key.Func, File: entry.Key.File, Line: entry.Line, Count: entry.Count})
+	}
+	for _, entry := range node.fileList() {
+		frame.Files = append(frame.Files, fileJSON{File: entry.File, Line: entry.Line, Count: entry.Count})
+	}
+	if extra := len(frame.Signatures) - 1; extra > 0 {
+		frame.ExtraSignatures = extra
+	}
+	frame.Unannotated = node.unannotated
 	model.Frames = append(model.Frames, frame)
 	model.NodeIDs[node] = id
 	for _, child := range node.children {
@@ -258,7 +291,13 @@ func Render(inputs []Input) ([]byte, error) {
 					frameClass, id, fi, unresolvedAttr, styleAttr, escape(aria), id,
 					fmtCoord(g.x), g.y, fmtCoord(g.width), frameHeight, style.fill, stroke, strokeWidth, dash)
 				fmt.Fprintf(&fileBody, `<clipPath id="frame-clip-%d"><use href="#frame-box-%d"/></clipPath>`, id, id)
-				if text := labelFrame(displayFrameName(g.node), ordinal, int((g.width-8)/7.2)); text != "" {
+				limit := int((g.width - 8) / 7.2)
+				if head, sig := labelFrameWithSignature(g.node, ordinal, g.width, limit); sig != "" {
+					// Static SVG must be self-sufficient: GitHub renders <img> SVG without
+					// scripts, so the wide-frame signature is emitted here, not by script.js.
+					fmt.Fprintf(&fileBody, `<text class="frame-label" clip-path="url(#frame-clip-%d)" x="%s" y="%d" fill="%s"><tspan>%s</tspan><tspan class="frame-sig"> · %s</tspan></text>`,
+						id, fmtCoord(g.x+4), g.y+14, style.textFill, escape(head), escape(sig))
+				} else if text := labelFrame(displayFrameName(g.node), ordinal, limit); text != "" {
 					fmt.Fprintf(&fileBody, `<text class="frame-label" clip-path="url(#frame-clip-%d)" x="%s" y="%d" fill="%s">%s</text>`,
 						id, fmtCoord(g.x+4), g.y+14, style.textFill, escape(text))
 				}
@@ -318,8 +357,9 @@ func Render(inputs []Input) ([]byte, error) {
 	body.WriteString(`<text id="search" class="control" tabindex="0" role="button" x="12" y="22">Search /</text>`)
 	body.WriteString(`<text id="reset" class="control" tabindex="0" role="button" x="96" y="22">Reset</text>`)
 	body.WriteString(`<text id="theme" class="control" tabindex="0" role="button" x="160" y="22">Light/Dark</text>`)
-	body.WriteString(`<foreignObject id="status-box" x="12" y="34" width="976" height="44"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar">Click a frame to inspect</div></foreignObject>`)
-	body.WriteString(`<line class="toolbar-divider" x1="12" y1="82" x2="988" y2="82"/>`)
+	body.WriteString(`<text id="controls-label-mode" class="control" tabindex="0" role="button" x="840" y="22" aria-label="Toggle frame label mode">Label: Event</text>`)
+	fmt.Fprintf(&body, `<foreignObject id="status-box" x="12" y="%d" width="976" height="%d"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to inspect</div><div class="status-line source-line" id="status-source"></div></div></foreignObject>`, statusTop, statusHeight)
+	fmt.Fprintf(&body, `<line class="toolbar-divider" x1="12" y1="%d" x2="988" y2="%d"/>`, overviewTop-6, overviewTop-6)
 	body.WriteString(`</g>`)
 	body.WriteString(`<g id="overview" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">`)
 	body.Write(overview.Bytes())
@@ -352,6 +392,37 @@ func displayFrameName(node *flameNode) string {
 		return "(unnamed event)"
 	}
 	return node.name
+}
+
+// wideFrameWidth is the frame width from which Event mode appends the primary
+// signature. script.js uses the same threshold.
+const wideFrameWidth = 220
+
+// labelFrameWithSignature returns the event-name head and the trimmed primary
+// signature for a wide frame, mirroring script.js renderFrameLabel in Event
+// mode. sig is empty when the frame is narrow, has no signature, is a repeated
+// ordinal marker, or has no room for at least two signature characters.
+func labelFrameWithSignature(node *flameNode, ordinal int, width float64, limit int) (head, sig string) {
+	if ordinal > 1 || width < wideFrameWidth {
+		return "", ""
+	}
+	list := node.signatureList()
+	if len(list) == 0 {
+		return "", ""
+	}
+	head = displayFrameName(node)
+	if ordinal == 1 {
+		head += " #1"
+	}
+	room := limit - len([]rune(head)) - 3 // " · "
+	if room < 2 {
+		return "", ""
+	}
+	text := list[0].Key.Func
+	if extra := len(list) - 1; extra > 0 {
+		text += " (+" + strconv.Itoa(extra) + ")"
+	}
+	return head, label(text, room)
 }
 
 func labelFrame(name string, ordinal, limit int) string {

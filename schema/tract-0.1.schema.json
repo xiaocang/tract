@@ -42,6 +42,19 @@
         "$ref": "#/$defs/fact"
       }
     },
+    "predicates": {
+      "type": ["object", "null"],
+      "description": "Named scope-level boolean expressions. A predicate may reference facts and other predicates (no cycles), but not it, err or followed_by outside any(...).",
+      "propertyNames": {
+        "$ref": "#/$defs/factName"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "description": "Closed tract expression; syntax, references and cycles are checked by tract."
+      }
+    },
     "rules": {
       "type": ["array", "null"],
       "items": {
@@ -51,10 +64,50 @@
     "invariants": {
       "type": ["array", "null"],
       "items": {
-        "$ref": "#/$defs/invariant"
+        "$ref": "#/$defs/invariantOrSugar"
+      },
+      "description": "Kernel invariants, or dialect sugar objects when dialect is set."
+    },
+    "dialect": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*",
+      "description": "Runtime dialect name. Sugar invariants are desugared by tract check before strict validation."
+    },
+    "anchors": {
+      "type": ["object", "null"],
+      "description": "Event name to source anchor signature, used only to backfill display source information. Requires dialect.",
+      "propertyNames": {
+        "$ref": "#/$defs/eventName"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": ".*\\S.*"
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["dialect"]
+      },
+      "then": {
+        "$comment": "Dialect contracts allow sugar objects; tract check desugars and validates them."
+      },
+      "else": {
+        "$comment": "Without a dialect only the eight kernel primitives apply, and anchors are rejected (even an empty or null mapping, which check reports as a contract error).",
+        "properties": {
+          "invariants": {
+            "items": {
+              "$ref": "#/$defs/invariant"
+            }
+          },
+          "anchors": false
+        }
+      }
+    }
+  ],
   "anyOf": [
     {
       "required": [
@@ -94,6 +147,7 @@
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
     },
     "factName": {
+      "description": "Name of a fact or predicate: an id that is not an operator, literal, binding or built-in function.",
       "allOf": [
         {
           "$ref": "#/$defs/id"
@@ -116,7 +170,8 @@
               "any",
               "followed_by",
               "sum",
-              "contains"
+              "contains",
+              "failed"
             ]
           }
         }
@@ -192,6 +247,36 @@
       "required": [
         "id"
       ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": ".*\\S.*",
+          "description": "Optional closed tract expression; syntax is checked by tract."
+        }
+      }
+    },
+    "invariantOrSugar": {
+      "description": "A kernel invariant, or a dialect sugar object with an id and optional when.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/invariant"
+        },
+        {
+          "$ref": "#/$defs/sugar"
+        }
+      ]
+    },
+    "sugar": {
+      "type": "object",
+      "description": "Dialect sugar block such as rpc_lineage. tract check validates the key and parameters against the dialect declaration.",
+      "required": [
+        "id"
+      ],
+      "minProperties": 2,
       "properties": {
         "id": {
           "$ref": "#/$defs/id"

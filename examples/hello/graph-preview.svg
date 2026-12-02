@@ -1,50 +1,1033 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="225" viewBox="0 0 1200 225" role="img" aria-labelledby="title description">
-  <title id="title">Illustrative TractGraph view of the Hello World samples</title>
-  <desc id="description">Three independent sample recordings show a failed rule, insufficient evidence with no close record, and a passing rule. The event order is local to each recording; widths do not represent time.</desc>
-  <defs>
-    <pattern id="missing" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-      <rect width="8" height="8" fill="#fffbeb"/>
-      <rect width="2" height="8" fill="#bf8700" fill-opacity=".16"/>
-    </pattern>
-  </defs>
-  <rect width="1200" height="225" fill="#fff"/>
-  <rect width="1200" height="28" fill="#f6f8fa"/>
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#1f2328">
-    <text x="10" y="18" font-weight="bold">tract · Hello World samples</text>
-    <text x="320" y="18">1 FAIL · 1 INSUF · 1 PASS</text>
-    <text x="935" y="18" fill="#57606a">design illustration</text>
-    <rect x="10" y="28" width="393" height="3" fill="#cf222e"/>
-    <rect x="403" y="28" width="393" height="3" fill="#bf8700"/>
-    <rect x="796" y="28" width="394" height="3" fill="#2da44e"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="512" viewBox="0 0 1000 512" data-overview-top="104" data-overview-height="512" role="img" aria-label="tract evidence icicle graph"><style><![CDATA[.background {
+  fill: #ffffff;
+}
+.control {
+  cursor: pointer;
+  fill: #0969da;
+}
+.control:hover,
+.control:focus {
+  text-decoration: underline;
+  outline: none;
+}
+.status-bar {
+  font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #57606a;
+  overflow: hidden;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 2px 0;
+  --source-fg: #1f2328;
+  --source-muted: #6e7781;
+  --source-accent: #0969da;
+}
+.status-line {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source-line {
+  color: var(--source-fg);
+}
+.source-line:empty::before {
+  content: "\00a0";
+}
+.source-dir,
+.source-count {
+  color: var(--source-muted);
+}
+.source-name {
+  color: var(--source-fg);
+  font-weight: 600;
+}
+.source-line-no {
+  color: var(--source-accent);
+  font-weight: 600;
+}
+.source-sep {
+  color: var(--source-muted);
+}
+.toolbar-divider,
+.drawer-divider {
+  stroke: #d0d7de;
+  stroke-width: 1;
+}
+.file-header {
+  font-weight: 600;
+  fill: #1f2328;
+}
+.file-empty,
+.file-empty-filter,
+.footer-file-label {
+  fill: #57606a;
+}
+.flame-frame {
+  cursor: pointer;
+  --seed: 0.5;
+  --ratio: 0;
+  --depth: 0;
+  --frame-h: calc(205 + var(--seed) * 15);
+  --frame-s: calc(18% + var(--seed) * 10% - var(--depth) * 1%);
+  --frame-l: calc(91% - var(--seed) * 4% + var(--depth) * 0.5%);
+  --frame-dark-l: calc(20% + var(--seed) * 5% + var(--depth) * 0.6%);
+}
+.flame-frame.status-unrated.plain {
+  --frame-h: calc(205 + var(--seed) * 15);
+  --frame-s: calc(28% + var(--seed) * 20% - var(--depth) * 1.5%);
+  --frame-l: calc(90% - var(--seed) * 7% + var(--depth) * 0.7%);
+  --frame-dark-l: calc(21% + var(--seed) * 8% + var(--depth) * 0.8%);
+}
+.flame-frame.status-pass {
+  --frame-h: calc(132 + var(--seed) * 14);
+  --frame-s: calc(36% + var(--ratio) * 32% + var(--seed) * 6% - var(--depth) * 1.5%);
+  --frame-l: calc(93% - var(--ratio) * 9% - var(--seed) * 3% + var(--depth) * 0.5%);
+  --frame-dark-l: calc(17% + var(--ratio) * 8% + var(--seed) * 3% - var(--depth) * 0.4%);
+}
+.flame-frame.status-insuf {
+  --frame-h: calc(40 + var(--seed) * 8);
+  --frame-s: calc(46% + var(--ratio) * 36% + var(--seed) * 6% - var(--depth) * 1.5%);
+  --frame-l: calc(93% - var(--ratio) * 11% - var(--seed) * 3% + var(--depth) * 0.5%);
+  --frame-dark-l: calc(18% + var(--ratio) * 9% + var(--seed) * 3% - var(--depth) * 0.4%);
+}
+.flame-frame.status-fail {
+  --frame-h: calc(350 + var(--seed) * 10);
+  --frame-s: calc(42% + var(--ratio) * 34% + var(--seed) * 6% - var(--depth) * 1.5%);
+  --frame-l: calc(93% - var(--ratio) * 10% - var(--seed) * 3% + var(--depth) * 0.5%);
+  --frame-dark-l: calc(20% + var(--ratio) * 10% + var(--seed) * 3% - var(--depth) * 0.4%);
+}
+.flame-frame:focus {
+  outline: none;
+}
+.flame-frame rect {
+  fill: hsl(var(--frame-h) var(--frame-s) var(--frame-l));
+  stroke: #ffffff;
+  stroke-width: 1;
+  stroke-dasharray: none;
+}
+/* Close most of the two-pixel row gap on continuations, keeping side borders intact. */
+.flame-frame.repeat > rect {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transform: scaleY(1.075);
+}
+.flame-frame .frame-label {
+  fill: #1f2328;
+  pointer-events: none;
+  user-select: none;
+}
+.frame-sig {
+  fill: #6e7781;
+}
+.timeline-ghost {
+  fill: hsl(44 82% 88%);
+  stroke: #bf8700;
+  stroke-width: 2;
+  stroke-dasharray: 5 2.5;
+}
+.timeline-link {
+  fill: none;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.timeline-link.status-pass {
+  stroke: #0969da;
+}
+.timeline-link.status-fail {
+  stroke: #cf222e;
+}
+.timeline-link.status-insuf {
+  stroke: #9a6700;
+}
+.timeline-link.async {
+  stroke: #8250df;
+  stroke-dasharray: 3 2;
+}
+.timeline-caption {
+  pointer-events: none;
+}
+.timeline-caption.status-pass {
+  fill: #0969da;
+}
+.timeline-caption.status-fail {
+  fill: #cf222e;
+}
+.timeline-caption.status-insuf {
+  fill: #9a6700;
+}
+.dim {
+  opacity: 0.25;
+}
+.rule-filter {
+  cursor: pointer;
+  fill: #57606a;
+}
+.rule-filter:hover,
+.rule-filter:focus {
+  fill: #0969da;
+  text-decoration: underline;
+  outline: none;
+}
+.drawer-bg {
+  fill: #ffffff;
+  stroke: #d0d7de;
+  stroke-width: 1;
+}
+.drawer-title {
+  font: 600 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  fill: #1f2328;
+}
+.drawer-content {
+  overflow: auto;
+  height: 100%;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #1f2328;
+  box-sizing: border-box;
+}
+.drawer-content pre {
+  background: #f6f8fa;
+  color: #1f2328;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin: 6px 0;
+}
+.control-select {
+  background: #f6f8fa;
+  color: #1f2328;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin: 2px 4px 2px 0;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  max-width: 100%;
+  box-sizing: border-box;
+  color-scheme: light;
+}
+.drawer-button {
+  background: #f6f8fa;
+  color: #1f2328;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  padding: 2px 7px;
+  margin: 2px 4px 2px 0;
+  font: inherit;
+  cursor: pointer;
+}
+.drawer-button:hover:not(:disabled) {
+  background: #eaeef2;
+  border-color: #afb8c1;
+}
+.drawer-button:focus-visible,
+.control-select:focus-visible {
+  outline: 2px solid #0969da;
+  outline-offset: 1px;
+}
+.drawer-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dark {
+  color: #e6edf3;
+}
+.dark .background {
+  fill: #0d1117;
+}
+.dark text {
+  fill: #e6edf3;
+}
+.dark .control {
+  fill: #58a6ff;
+}
+.dark .status-bar {
+  color: #8b949e;
+  --source-fg: #e6edf3;
+  --source-muted: #8b949e;
+  --source-accent: #58a6ff;
+}
+.dark .toolbar-divider,
+.dark .drawer-divider {
+  stroke: #30363d;
+}
+.dark .file-header {
+  fill: #e6edf3;
+}
+.dark .file-empty,
+.dark .file-empty-filter,
+.dark .footer-file-label,
+.dark .rule-filter {
+  fill: #8b949e;
+}
+.dark .rule-filter:hover,
+.dark .rule-filter:focus {
+  fill: #58a6ff;
+}
+.dark .flame-frame rect {
+  fill: hsl(var(--frame-h) var(--frame-s) var(--frame-dark-l));
+  stroke: #0d1117;
+}
+.dark .flame-frame .frame-label {
+  fill: #e6edf3;
+}
+.dark .frame-sig {
+  fill: #8b949e;
+}
+.flame-frame.violation rect {
+  fill: #cf222e;
+}
+.dark .flame-frame.violation rect {
+  fill: #b62324;
+}
+.flame-frame.violation .frame-label,
+.dark .flame-frame.violation .frame-label {
+  fill: #ffffff;
+}
+.flame-frame.violation .frame-sig,
+.dark .flame-frame.violation .frame-sig {
+  fill: #ffffff;
+}
+.flame-frame.incomplete rect {
+  stroke: #bf8700;
+  stroke-width: 2;
+  stroke-dasharray: 5 2.5;
+}
+.dark .flame-frame.incomplete rect {
+  stroke: #d29922;
+  stroke-width: 2;
+  stroke-dasharray: 5 2.5;
+}
+.dark .timeline-ghost {
+  fill: hsl(44 60% 22%);
+  stroke: #d29922;
+  stroke-width: 2;
+  stroke-dasharray: 5 2.5;
+}
+.dark .timeline-link.status-pass {
+  stroke: #58a6ff;
+}
+.dark .timeline-link.status-fail {
+  stroke: #ff7b72;
+}
+.dark .timeline-link.status-insuf {
+  stroke: #d29922;
+}
+.dark .timeline-link.async {
+  stroke: #bc8cff;
+}
+.dark .timeline-caption.status-pass {
+  fill: #58a6ff;
+}
+.dark .timeline-caption.status-fail {
+  fill: #ff7b72;
+}
+.dark .timeline-caption.status-insuf {
+  fill: #d29922;
+}
+.flame-frame:focus rect,
+.flame-frame.match rect {
+  stroke: #0969da;
+  stroke-width: 2;
+}
+.dark .flame-frame:focus rect,
+.dark .flame-frame.match rect {
+  stroke: #58a6ff;
+  stroke-width: 2;
+}
+.flame-frame.selected rect {
+  stroke: #8250df;
+  stroke-width: 2;
+}
+.dark .flame-frame.selected rect {
+  stroke: #a371f7;
+  stroke-width: 2;
+}
+.dark .drawer-bg {
+  fill: #161b22;
+  stroke: #30363d;
+}
+.dark .drawer-title {
+  fill: #e6edf3;
+}
+.dark .drawer-content {
+  color: #e6edf3;
+}
+.dark .drawer-content pre {
+  background: #0d1117;
+  color: #e6edf3;
+  border-color: #30363d;
+}
+.dark .control-select {
+  background: #21262d;
+  color: #e6edf3;
+  border-color: #30363d;
+  color-scheme: dark;
+}
+.dark .drawer-button {
+  background: #21262d;
+  color: #e6edf3;
+  border-color: #30363d;
+}
+.dark .drawer-button:hover:not(:disabled) {
+  background: #30363d;
+  border-color: #8b949e;
+}
+.dark .drawer-button:focus-visible,
+.dark .control-select:focus-visible {
+  outline-color: #58a6ff;
+}
+]]></style><defs><marker id="rule-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs><rect class="background" x="0" y="0" width="1000" height="512" fill="#ffffff"/><g id="controls" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><text id="search" class="control" tabindex="0" role="button" x="12" y="22">Search /</text><text id="reset" class="control" tabindex="0" role="button" x="96" y="22">Reset</text><text id="theme" class="control" tabindex="0" role="button" x="160" y="22">Light/Dark</text><text id="controls-label-mode" class="control" tabindex="0" role="button" x="840" y="22" aria-label="Toggle frame label mode">Label: Event</text><foreignObject id="status-box" x="12" y="34" width="976" height="58"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to inspect</div><div class="status-line source-line" id="status-source"></div></div></foreignObject><line class="toolbar-divider" x1="12" y1="98" x2="988" y2="98"/></g><g id="overview" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><g class="file-group" data-file="0" data-top="104" data-bottom="170"><text class="file-header" x="12" y="117" fill="#1f2328">File 1 · pass.jsonl · run hello_pass · example/0.1 · overall PASS</text><text class="file-empty-filter" data-file="0" data-filter-empty="0" x="12" y="140" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-pass" data-frame="0" data-file="0" style="--seed:0.9202;--ratio:1.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-0" x="12" y="126" width="976" height="20" rx="1" fill="#DAFBE1" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-0"><use href="#frame-box-0"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-0)" x="16" y="140" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-pass" data-frame="1" data-file="0" style="--seed:0.3327;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="exit.zero emit, 1 scopes"><rect id="frame-box-1" x="12" y="148" width="488" height="20" rx="1" fill="#DAFBE1" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-1"><use href="#frame-box-1"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-1)" x="16" y="162" fill="#1f2328">exit.zero</text><title>exit.zero · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g><g class="flame-frame status-pass" data-frame="2" data-file="0" style="--seed:0.9766;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-2" x="500" y="148" width="488" height="20" rx="1" fill="#DAFBE1" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-2"><use href="#frame-box-2"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-2)" x="504" y="162" fill="#1f2328">verdict</text><title>verdict · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g></g><g class="file-group" data-file="1" data-top="190" data-bottom="256"><text class="file-header" x="12" y="203" fill="#1f2328">File 2 · fail.jsonl · run hello_fail · example/0.1 · overall FAIL</text><text class="file-empty-filter" data-file="1" data-filter-empty="1" x="12" y="226" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-fail" data-frame="3" data-file="1" style="--seed:0.9202;--ratio:1.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-3" x="12" y="212" width="976" height="20" rx="1" fill="#FFDCE0" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-3"><use href="#frame-box-3"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-3)" x="16" y="226" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-fail" data-frame="4" data-file="1" style="--seed:0.3643;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="exit.one emit, 1 scopes"><rect id="frame-box-4" x="12" y="234" width="488" height="20" rx="1" fill="#FFDCE0" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-4"><use href="#frame-box-4"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-4)" x="16" y="248" fill="#1f2328">exit.one</text><title>exit.one · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g><g class="flame-frame status-fail" data-frame="5" data-file="1" style="--seed:0.9766;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-5" x="500" y="234" width="488" height="20" rx="1" fill="#FFDCE0" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-5"><use href="#frame-box-5"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-5)" x="504" y="248" fill="#1f2328">verdict</text><title>verdict · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g></g><g class="file-group" data-file="2" data-top="276" data-bottom="342"><text class="file-header" x="12" y="289" fill="#1f2328">File 3 · insuf.jsonl · run hello_insuf · example/0.1 · overall INSUF</text><text class="file-empty-filter" data-file="2" data-filter-empty="2" x="12" y="312" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-insuf incomplete" data-frame="6" data-file="2" style="--seed:0.9202;--ratio:1.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-6" x="12" y="298" width="976" height="20" rx="1" fill="#FFF1C2" stroke="#bf8700" stroke-width="2" stroke-dasharray="5 2.5"/><clipPath id="frame-clip-6"><use href="#frame-box-6"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-6)" x="16" y="312" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-insuf incomplete" data-frame="7" data-file="2" style="--seed:0.9766;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-7" x="12" y="320" width="976" height="20" rx="1" fill="#FFF1C2" stroke="#bf8700" stroke-width="2" stroke-dasharray="5 2.5"/><clipPath id="frame-clip-7"><use href="#frame-box-7"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-7)" x="16" y="334" fill="#1f2328">verdict</text><title>verdict · weight 1 · self 1 · 1 scopes · 1 events</title></g></g></g><g id="footer" data-top="362" data-bottom="504" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><line class="toolbar-divider" x1="12" y1="362" x2="988" y2="362"/><text class="footer-file-label" x="12" y="389" fill="#57606a">File 1 · pass.jsonl</text><text class="rule-filter" tabindex="0" role="button" data-file="0" data-rule="pass_exits_zero" x="12" y="407" fill="#57606a">PASS pass_exits_zero: 1 matching subtree(s) satisfied the branch</text><text class="footer-file-label" x="12" y="431" fill="#57606a">File 2 · fail.jsonl</text><text class="rule-filter" tabindex="0" role="button" data-file="1" data-rule="pass_exits_zero" x="12" y="449" fill="#57606a">FAIL pass_exits_zero: scope hello_run: required event &#34;exit.zero&#34; never appeared</text><text class="footer-file-label" x="12" y="473" fill="#57606a">File 3 · insuf.jsonl</text><text class="rule-filter" tabindex="0" role="button" data-file="2" data-rule="pass_exits_zero" x="12" y="491" fill="#57606a">INSUF pass_exits_zero: scope hello_run: required event &#34;exit.zero&#34; never appeared; scope hello_run emitted 2 events but has no close reco…</text></g><g id="drawer" visibility="hidden" transform="translate(0, 512)" data-height="260"><rect class="drawer-bg" x="12" y="0" width="976" height="260" rx="4" fill="#ffffff" stroke="#d0d7de"/><text id="drawer-title" class="drawer-title" x="24" y="22"></text><text id="drawer-close" class="control drawer-close" tabindex="0" role="button" x="940" y="22">Close</text><line class="drawer-divider" x1="12" y1="32" x2="988" y2="32" stroke="#d0d7de"/><foreignObject id="drawer-body" x="20" y="38" width="960" height="212"><div xmlns="http://www.w3.org/1999/xhtml" id="drawer-json" class="drawer-content"></div></foreignObject></g><script type="application/json" id="graph-data"><![CDATA[{"files":[{"path":"pass.jsonl","run":"hello_pass","sdk":"example/0.1","report":{"scope":"tract.run","rules":[{"id":"pass_exits_zero","kind":"rule","status":"PASS","reason":"1 matching subtree(s) satisfied the branch","trace_id":"hello_trace","scope_id":"hello_run"}],"code":0,"events":3,"scopes":1},"roots":[0],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"PASS","incomplete":false,"closeError":false,"root":0,"close":"{\"type\":\"close\",\"complete\":true,\"pending_async\":0,\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"2","flags":0,"slot":[0,0,0]},{"json":"{\"type\":\"event\",\"id\":\"exit\",\"parent_id\":\"hello_run\",\"seq\":3,\"name\":\"exit.zero\",\"kind\":\"emit\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"3","flags":0,"slot":[1,1,0]}],"ghost":"","links":[],"rules":{"pass_exits_zero":"PASS"}}],"incomplete":0,"closeErrors":0},{"path":"fail.jsonl","run":"hello_fail","sdk":"example/0.1","report":{"scope":"tract.run","rules":[{"id":"pass_exits_zero","kind":"rule","status":"FAIL","reason":"scope hello_run: required event \"exit.zero\" never appeared","trace_id":"hello_trace","scope_id":"hello_run"}],"code":1,"events":3,"scopes":1},"roots":[3],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"FAIL","incomplete":false,"closeError":false,"root":0,"close":"{\"type\":\"close\",\"complete\":true,\"pending_async\":0,\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"2","flags":0,"slot":[0,0,0]},{"json":"{\"type\":\"event\",\"id\":\"exit\",\"parent_id\":\"hello_run\",\"seq\":3,\"name\":\"exit.one\",\"kind\":\"emit\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"3","flags":0,"slot":[1,1,0]}],"ghost":"","links":[],"rules":{"pass_exits_zero":"FAIL"}}],"incomplete":0,"closeErrors":0},{"path":"insuf.jsonl","run":"hello_insuf","sdk":"example/0.1","report":{"scope":"tract.run","rules":[{"id":"pass_exits_zero","kind":"rule","status":"INSUF","reason":"scope hello_run: required event \"exit.zero\" never appeared; scope hello_run emitted 2 events but has no close record","trace_id":"hello_trace","scope_id":"hello_run"}],"code":2,"events":2,"scopes":1,"closure_missing":["hello_run"]},"roots":[6],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"INSUF","incomplete":true,"closeError":false,"root":0,"close":null,"events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"2","flags":0,"slot":[0,0,0]}],"ghost":"no close record","links":[],"rules":{"pass_exits_zero":"INSUF"}}],"incomplete":1,"closeErrors":0}],"frames":[{"file":0,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[1,2],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":0,"parent":0,"name":"exit.zero","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":2,"weight":0.5,"self":0.5}],"unannotated":1},{"file":0,"parent":0,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":0.5,"self":0.5}],"unannotated":1},{"file":1,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[4,5],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":1,"parent":3,"name":"exit.one","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":2,"weight":0.5,"self":0.5}],"unannotated":1},{"file":1,"parent":3,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":0.5,"self":0.5}],"unannotated":1},{"file":2,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[7],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":2,"parent":6,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":1,"self":1}],"unannotated":1}]}]]></script><script><![CDATA[(() => {
+  const svg = document.documentElement;
+  const model = JSON.parse(document.getElementById('graph-data').textContent);
+  const frames = model.frames || [];
+  const files = model.files || [];
+  const overview = document.getElementById('overview');
+  const footer = document.getElementById('footer');
+  const drawer = document.getElementById('drawer');
+  const title = document.getElementById('drawer-title');
+  const statusSummary = document.getElementById('status-summary');
+  const statusSource = document.getElementById('status-source');
+  const labelControl = document.getElementById('controls-label-mode');
+  const box = document.getElementById('drawer-json');
+  const ns = 'http://www.w3.org/2000/svg';
+  const html = 'http://www.w3.org/1999/xhtml';
+  const originalHeight = Number(svg.getAttribute('viewBox').split(/\s+/)[3]);
+  const elements = [];
+  const base = [];
+  for (const el of overview.querySelectorAll('.flame-frame[data-frame]')) {
+    const id = Number(el.dataset.frame);
+    if (!Number.isInteger(id) || id < 0) continue;
+    elements[id] = el;
+    base[id] = { y: Number(el.querySelector('rect').getAttribute('y')) };
+  }
+  let zoom = null, selected = null, timeline = null, timelineGroup = null;
+  let query = '', raw = '', page = 0, rows = [], picker = null, trigger = null;
+  let message = 'Click a frame to inspect';
+  let labelMode = 'Event';
+  const geometry = [];
+  let filterControl, ruleFilterControl, hideControl, verdict = '', ruleFilter = '', hidePass = false;
+  files.forEach(file => { file.roots ||= []; file.scopes ||= []; });
 
-    <rect x="10" y="42" width="1180" height="20" rx="1" fill="#ffdce0" stroke="#f199a2"/>
-    <rect x="10" y="43" width="3" height="18" fill="#cf222e"/>
-    <text x="17" y="56">fail.jsonl · tract.run · hello_trace / hello_run</text>
-    <text x="1015" y="56" fill="#82071e">FAIL · pass_exits_zero</text>
-    <rect x="10" y="63" width="500" height="20" rx="1" fill="#fce8ea"/>
-    <text x="16" y="77">#2 verdict · status: "PASS"</text>
-    <rect x="511" y="63" width="350" height="20" rx="1" fill="#f9d5d9"/>
-    <text x="517" y="77">#3 exit.one · closed</text>
-    <rect x="862" y="63" width="328" height="20" rx="1" fill="#cf222e" stroke="#a40e26"/>
-    <text x="868" y="77" fill="#fff">missing: exit.zero</text>
-
-    <rect x="10" y="97" width="1180" height="20" rx="1" fill="#fff1c2" stroke="#d4a72c" stroke-dasharray="4 2"/>
-    <rect x="10" y="98" width="3" height="18" fill="#bf8700"/>
-    <text x="17" y="111">insuf.jsonl · tract.run · hello_trace / hello_run</text>
-    <text x="970" y="111" fill="#633c01">INSUF · missing_closure</text>
-    <rect x="10" y="118" width="500" height="20" rx="1" fill="#fef6d8"/>
-    <text x="16" y="132">#2 verdict · status: "PASS"</text>
-    <rect x="511" y="118" width="679" height="20" rx="1" fill="url(#missing)" stroke="#d4a72c" stroke-dasharray="4 2"/>
-    <text x="517" y="132" fill="#7d4e00">missing: exit.zero / close record</text>
-
-    <rect x="10" y="152" width="1180" height="20" rx="1" fill="#dafbe1" stroke="#82cfa0"/>
-    <rect x="10" y="153" width="3" height="18" fill="#1a7f37"/>
-    <text x="17" y="166">pass.jsonl · tract.run · hello_trace / hello_run</text>
-    <text x="1015" y="166" fill="#116329">PASS · pass_exits_zero</text>
-    <rect x="10" y="173" width="500" height="20" rx="1" fill="#eaf7ee"/>
-    <text x="16" y="187">#2 verdict · status: "PASS"</text>
-    <rect x="511" y="173" width="679" height="20" rx="1" fill="#cee7d6"/>
-    <text x="517" y="187">#3 exit.zero · closed</text>
-    <text x="10" y="216" fill="#57606a">Independent recordings · missing blocks are annotations, not events · widths do not encode time</text>
-  </g>
-</svg>
+  function activate(el, action) {
+    el.addEventListener('click', action);
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); action(e); }
+    });
+  }
+  function visible(file, scope) {
+    if (!scope) return false;
+    if (ruleFilter && (scope.rules || {})[ruleFilter] !== verdict) return false;
+    if (!ruleFilter && verdict && (scope.verdict || 'Unrated') !== verdict) return false;
+    return !(hidePass && scope.verdict === 'PASS');
+  }
+  function refs(frame) { return (frame.refs || []).filter(ref => visible(files[frame.file], files[frame.file].scopes[ref.scope])); }
+  function weight(frame) { return refs(frame).reduce((sum, ref) => sum + ref.weight, 0); }
+  // frameSignatures is the same (func, file) distribution the Go side computes,
+  // but restricted to the refs that survive the active Verdict / Rule / Hide
+  // PASS filter, so search and Hover never report a signature that only occurs
+  // in a hidden scope. The cache is reset whenever a filter can change refs().
+  let signatureCache = new WeakMap();
+  function invalidateSignatures() { signatureCache = new WeakMap(); }
+  function frameSignatures(frame) {
+    const cached = signatureCache.get(frame);
+    if (cached) return cached;
+    const groups = new Map();
+    let unannotated = 0;
+    for (const ref of refs(frame)) {
+      if (ref.event < 0) continue;
+      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      if (!src || !src.func) { unannotated++; continue; }
+      const key = `${src.func}\u0000${src.file || ''}`;
+      let entry = groups.get(key);
+      if (!entry) { entry = { func: src.func, file: src.file || '', line: 0, count: 0, mixed: false }; groups.set(key, entry); }
+      entry.count++;
+      if (src.line > 0) {
+        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
+        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
+      } else { entry.line = 0; entry.mixed = true; }
+    }
+    const order = (a, b) => b.count - a.count || (a.func < b.func ? -1 : a.func > b.func ? 1 : 0) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+    const result = { signatures: [...groups.values()].sort(order), unannotated };
+    signatureCache.set(frame, result);
+    return result;
+  }
+  function name(frame) {
+    const label = frame.name || '(unnamed event)';
+    return frame.ordinal ? `${label} #${frame.ordinal}` : label;
+  }
+  const fmtNum = n => Number(n.toPrecision(6));
+  function colorFrame(node, severity, ratio, violation) {
+    const status = violation ? 'fail' : severity.toLowerCase() || 'unrated';
+    for (const key of ['fail', 'insuf', 'pass', 'unrated']) {
+      node.classList.toggle('status-' + key, key === status);
+    }
+    node.classList.toggle('violation', violation);
+    node.style.setProperty('--ratio', severity ? ratio.toFixed(4) : violation ? '1' : '0');
+  }
+  const utf8 = new TextEncoder();
+  function nameSeed(name) {
+    let hash = 2166136261;
+    for (const byte of utf8.encode(name)) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+    return ((hash % 10000) / 10000).toFixed(4);
+  }
+  function fit(text, width) {
+    const limit = Math.floor(Math.max(0, width - 8) / 7);
+    if (limit < 2) return '';
+    const chars = Array.from(text);
+    return chars.length <= limit ? text : chars.slice(0, limit - 1).join('') + '…';
+  }
+  function fitLabel(text, value, width, suffix = '', atomic = false) {
+    const measure = (part, extra) => { text.textContent = part + extra; return text.getComputedTextLength(); };
+    if (measure(value, suffix) <= width - 8) return;
+    if (atomic) { text.textContent = ''; return; }
+    const chars = Array.from(value);
+    let low = 0, high = chars.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (measure(chars.slice(0, mid).join('') + '…', suffix) <= width - 8) low = mid; else high = mid - 1;
+    }
+    text.textContent = low === 0 ? '' : chars.slice(0, low).join('') + (low < chars.length ? '…' : '') + suffix;
+  }
+  // Event labels show the event name plus a lightly styled primary signature
+  // on wide frames; Signature labels show the primary signature itself. Both
+  // modes share one getComputedTextLength based truncation, so a long signature
+  // is shortened to the remaining room instead of being dropped whole.
+  const wideFrame = 220;
+  function signatureText(primary, extra) {
+    return `${primary}${extra > 0 ? ` (+${extra})` : ''}`;
+  }
+  function setParts(text, parts) {
+    text.textContent = '';
+    for (const part of parts) {
+      if (!part.value) continue;
+      const tspan = svgNode('tspan', part.className ? { class: part.className } : {});
+      tspan.textContent = part.prefix + part.value;
+      text.append(tspan);
+    }
+  }
+  function truncatePart(text, shown, part, width) {
+    const limit = width - 8, chars = Array.from(part.value);
+    const measure = value => { setParts(text, shown.concat([{ ...part, value }])); return text.getComputedTextLength(); };
+    let low = 0, high = chars.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (measure(chars.slice(0, mid).join('') + '…') <= limit) low = mid; else high = mid - 1;
+    }
+    if (low === 0) return null;
+    return { ...part, value: chars.slice(0, low).join('') + '…' };
+  }
+  function applyFrameLabel(text, parts, width) {
+    text.textContent = '';
+    const shown = [];
+    const limit = width - 8;
+    for (const part of parts) {
+      if (!part.value) continue;
+      setParts(text, shown.concat([part]));
+      if (text.getComputedTextLength() <= limit) { shown.push(part); continue; }
+      const trimmed = truncatePart(text, shown, part, width);
+      if (trimmed) shown.push(trimmed);
+      break;
+    }
+    setParts(text, shown);
+  }
+  function renderFrameLabel(frame, text, width) {
+    if (frame.ordinal > 1) { fitLabel(text, `#${frame.ordinal}`, width, '', true); return; }
+    const name = frame.name || '(unnamed event)';
+    const ordinal = frame.ordinal ? ' #1' : '';
+    const list = frameSignatures(frame).signatures, primary = list[0], extra = Math.max(0, list.length - 1);
+    if (labelMode === 'Signature') {
+      if (!primary) { fitLabel(text, name, width, ordinal); return; }
+      fitLabel(text, signatureText(primary.func, extra), width, ordinal);
+      return;
+    }
+    if (!primary || width < wideFrame) { fitLabel(text, name, width, ordinal); return; }
+    applyFrameLabel(text, [
+      { prefix: '', value: name + ordinal },
+      { prefix: ' · ', value: signatureText(primary.func, extra), className: 'frame-sig' },
+    ], width);
+  }
+  function descendant(id, ancestor) {
+    for (let parent = frames[id].parent; parent >= 0; parent = frames[parent].parent) if (parent === ancestor) return true;
+    return false;
+  }
+  function updateFrame(id, x, width, shown, ancestor) {
+    const frame = frames[id], el = elements[id], rect = el.querySelector('rect');
+    el.style.display = shown ? '' : 'none';
+    el.classList.toggle('dim', ancestor);
+    el.classList.toggle('selected', selected === id);
+    const matched = !!query && frameMatches(id);
+    el.classList.toggle('match', matched);
+    el.style.opacity = query && !matched ? '0.2' : '';
+    if (!shown) return;
+    rect.setAttribute('x', x); rect.setAttribute('width', width);
+    geometry[id] = { x, width };
+    const visibleRefs = refs(frame), scopeIDs = new Set(visibleRefs.map(ref => ref.scope));
+    const scopeList = [...scopeIDs].map(index => files[frame.file].scopes[index]);
+    const violation = visibleRefs.some(ref => ref.event >= 0 && (files[frame.file].scopes[ref.scope].events[ref.event].flags & 4));
+    const counts = { FAIL: 0, INSUF: 0, PASS: 0 };
+    for (const scope of scopeList) if (scope.verdict) counts[scope.verdict]++;
+    const severity = ['FAIL', 'INSUF', 'PASS'].find(key => counts[key]) || '';
+    colorFrame(el, severity, severity ? counts[severity] / scopeIDs.size : 0, violation);
+    el.classList.toggle('incomplete', scopeList.some(scope => scope.incomplete));
+    el.setAttribute('aria-label', `${name(frame)} ${frame.kind}, ${scopeIDs.size} scopes`);
+    let text = el.querySelector('text');
+    if (!text) {
+      text = svgNode('text', { class: 'frame-label', 'clip-path': `url(#frame-clip-${id})` });
+      el.append(text);
+    }
+    text.setAttribute('pointer-events', 'none');
+    text.setAttribute('x', x + 4); text.setAttribute('y', base[id].y + 14);
+    renderFrameLabel(frame, text, width);
+  }
+  function layout() {
+    invalidateSignatures();
+    zoomOut.style.display = zoom === null ? 'none' : '';
+    const boxes = new Map();
+    files.forEach(file => {
+      const total = file.roots.reduce((sum, id) => sum + weight(frames[id]), 0);
+      function place(id, x, width) {
+        boxes.set(id, { x, width });
+        const parentWeight = weight(frames[id]);
+        let childX = x;
+        for (const child of frames[id].children || []) {
+          const childWidth = parentWeight ? width * weight(frames[child]) / parentWeight : 0;
+          place(child, childX, childWidth); childX += childWidth;
+        }
+      }
+      let x = 12;
+      for (const root of file.roots) { const width = total ? 976 * weight(frames[root]) / total : 0; place(root, x, width); x += width; }
+    });
+    const ancestors = new Set();
+    for (let id = zoom; id !== null && id >= 0; id = frames[id].parent) ancestors.add(id);
+    function zoomBox(id) {
+      const chain = [];
+      for (let current = id; current !== zoom; current = frames[current].parent) chain.unshift(current);
+      let x = 12, width = 976;
+      for (const child of chain) {
+        const parent = frames[frames[child].parent], total = weight(parent) || 1;
+        let offset = 0;
+        for (const sibling of parent.children || []) { if (sibling === child) break; offset += weight(frames[sibling]); }
+        x += width * offset / total; width *= weight(frames[child]) / total;
+      }
+      return { x, width };
+    }
+    frames.forEach((frame, id) => {
+      let geometry = boxes.get(id) || { x: 12, width: 0 };
+      let shown = weight(frame) > 0;
+      const inZoomFile = zoom !== null && frame.file === frames[zoom].file;
+      if (inZoomFile) {
+        if (ancestors.has(id)) geometry = { x: 12, width: 976 };
+        else if (descendant(id, zoom)) geometry = zoomBox(id);
+        else shown = false;
+      }
+      updateFrame(id, geometry.x, geometry.width, shown, inZoomFile && ancestors.has(id) && id !== zoom);
+    });
+    document.querySelectorAll('.file-empty-filter').forEach(el => {
+      const file = files[Number(el.dataset.file)];
+      el.style.display = file && file.scopes.length && !file.scopes.some(scope => visible(file, scope)) ? 'inline' : 'none';
+    });
+  }
+  function indexStrings(value, terms) {
+    if (typeof value === 'string') terms.push(value.toLowerCase());
+    else if (value && typeof value === 'object') {
+      for (const item of Object.values(value)) indexStrings(item, terms);
+    }
+  }
+  const searchIndex = new Map();
+  function matchesRecord(record) {
+    if (!record) return false;
+    let terms = searchIndex.get(record);
+    if (!terms) {
+      terms = [record.toLowerCase()];
+      indexStrings(JSON.parse(record), terms);
+      searchIndex.set(record, terms);
+    }
+    return terms.some(term => term.includes(query));
+  }
+  function sourceText(src) {
+    if (!src) return '';
+    return [src.func || '', src.file || '', src.line ? String(src.line) : ''].join(' ').toLowerCase();
+  }
+  function matches(frame, ref) {
+    const file = files[frame.file], scope = file.scopes[ref.scope];
+    if (!visible(file, scope)) return false;
+    const rawName = frame.name || '(unnamed event)';
+    if (`${rawName} ${frame.kind}`.toLowerCase().includes(query) || name(frame).toLowerCase().includes(query)) return true;
+    // Anchored/backfilled sources and the filtered signature distribution are
+    // searchable even when the raw record carries no src at all.
+    if (frameSignatures(frame).signatures.some(entry => sourceText(entry).includes(query))) return true;
+    if (ref.event >= 0) {
+      const event = scope.events[ref.event];
+      if (matchesRecord(event.json)) return true;
+      if (sourceText(event.src).includes(query)) return true;
+    }
+    if (ref.event < 0 && (scope.id.toLowerCase().includes(query) || scope.trace.toLowerCase().includes(query))) return true;
+    return (ref.event < 0 || ref.event === scope.root) && matchesRecord(scope.close);
+  }
+  function frameMatches(id) { return refs(frames[id]).some(ref => matches(frames[id], ref)); }
+  function setStatus(summaryText, sourceNode) {
+    statusSummary.textContent = summaryText;
+    statusSource.replaceChildren();
+    if (sourceNode) statusSource.append(sourceNode);
+  }
+  const dirName = file => {
+    const index = file.lastIndexOf('/');
+    return index < 0 ? '' : file.slice(0, index + 1);
+  };
+  const baseName = file => {
+    const index = file.lastIndexOf('/');
+    return index < 0 ? file : file.slice(index + 1);
+  };
+  function span(className, value) {
+    const el = document.createElementNS(html, 'span');
+    el.className = className;
+    el.textContent = value;
+    return el;
+  }
+  // One file[:line] slot: directory muted, file name and line highlighted.
+  function fileNode(file, line, boldFile) {
+    const wrap = document.createElementNS(html, 'span');
+    const dir = dirName(file), name = baseName(file);
+    if (dir) wrap.append(span('source-dir', dir));
+    wrap.append(span(boldFile ? 'source-name' : 'source-file', name));
+    if (line > 0) wrap.append(span('source-line-no', `:${line}`));
+    return wrap;
+  }
+  function shortFile(file, line) {
+    if (!file) return '';
+    return `${baseName(file)}${line > 0 ? `:${line}` : ''}`;
+  }
+  function sourceSummary(src) {
+    if (!src) return '';
+    const parts = [];
+    const file = shortFile(src.file, src.line || 0);
+    if (file) parts.push(file);
+    if (src.func) parts.push(src.func);
+    return parts.join(' ');
+  }
+  function sourceCard(signatures, unannotated, files) {
+    const card = document.createElementNS(html, 'span');
+    const list = signatures || [];
+    if (list.length === 1) {
+      const entry = list[0];
+      card.append(document.createTextNode(entry.func));
+      if (entry.file) {
+        card.append(span('source-sep', ' · '));
+        card.append(fileNode(entry.file, entry.line || 0, true));
+      }
+      if (unannotated > 0) {
+        card.append(span('source-sep', ' · '));
+        card.append(span('source-count', `unannotated ×${unannotated}`));
+      }
+    } else if (list.length > 1) {
+      list.slice(0, 3).forEach((entry, index) => {
+        if (index > 0) card.append(span('source-sep', ' · '));
+        card.append(document.createTextNode(entry.func));
+        if (entry.file) {
+          card.append(span('source-sep', ' '));
+          card.append(fileNode(entry.file, entry.line || 0, false));
+        }
+        card.append(span('source-count', ` ×${entry.count}`));
+      });
+      if (unannotated > 0) {
+        card.append(span('source-sep', ' · '));
+        card.append(span('source-count', `unannotated ×${unannotated}`));
+      }
+    } else if (files && files.length) {
+      const entry = files[0];
+      card.append(fileNode(entry.file, entry.line || 0, true));
+    }
+    // A frame with no source information at all keeps the slot blank instead of
+    // naming a count that carries no location.
+    return card.childNodes.length ? card : null;
+  }
+  function frameFiles(frame) {
+    const seen = new Map();
+    for (const ref of refs(frame)) {
+      if (ref.event < 0) continue;
+      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      if (!src || !src.file) continue;
+      const key = `${src.func || ''}\u0000${src.file}\u0000${src.line || 0}`;
+      if (!seen.has(key)) seen.set(key, { func: src.func || '', file: src.file, line: src.line || 0 });
+    }
+    return [...seen.values()];
+  }
+  function updateMessage() {
+    if (!query) { message = 'Click a frame to inspect'; }
+    else {
+      const matched = new Set();
+      frames.forEach(frame => refs(frame).forEach(ref => { if (matches(frame, ref)) matched.add(`${frame.file}:${ref.scope}`); }));
+      message = `${matched.size} matching scopes`;
+    }
+    setStatus(message, null);
+  }
+  function summary(id) {
+    const frame = frames[id], file = files[frame.file], visibleRefs = refs(frame);
+    const scopeIDs = new Set(visibleRefs.map(ref => ref.scope));
+    const scopes = [...scopeIDs].map(index => file.scopes[index]);
+    const events = visibleRefs.filter(ref => ref.event >= 0);
+    const count = flag => events.filter(ref => file.scopes[ref.scope].events[ref.event].flags & flag).length;
+    const countVerdict = verdict => scopes.filter(scope => (scope.verdict || 'unrated') === verdict).length;
+    const total = file.scopes.filter(scope => visible(file, scope)).length;
+    const matched = query ? new Set(visibleRefs.filter(ref => matches(frame, ref)).map(ref => ref.scope)).size : 0;
+    const share = fmtNum(weight(frame)), self = fmtNum(visibleRefs.reduce((sum, ref) => sum + ref.self, 0));
+    return `${name(frame)} ${frame.kind} · weight ${share} · ${total ? (100 * weight(frame) / total).toFixed(2) : '0'}% · self ${self} · ${scopeIDs.size} scopes · ${events.length} events · event errors ${count(2)} · close errors ${scopes.filter(scope => scope.closeError).length} · incomplete ${scopes.filter(scope => scope.incomplete).length} · ${countVerdict('FAIL')} FAIL/${countVerdict('INSUF')} INSUF/${countVerdict('PASS')} PASS/${countVerdict('unrated')} unrated · violations ${count(4)}${elements[id].dataset.unresolved ? ' · unresolved' : ''}${query ? ` · matched ${matched}/${scopeIDs.size} scopes` : ''}`;
+  }
+  function pretty(input) {
+    let output = '', depth = 0, quoted = false, escaped = false;
+    for (let i = 0; i < input.length; i++) {
+      const c = input[i];
+      if (quoted) { output += c; if (escaped) escaped = false; else if (c === '\\') escaped = true; else if (c === '"') quoted = false; continue; }
+      if (c === '"') { quoted = true; output += c; }
+      else if (c === '{' || c === '[') { output += c; depth++; if (input[i + 1] !== '}' && input[i + 1] !== ']') output += '\n' + '  '.repeat(depth); }
+      else if (c === '}' || c === ']') { depth--; if (input[i - 1] !== '{' && input[i - 1] !== '[') output += '\n' + '  '.repeat(depth); output += c; }
+      else if (c === ',') output += ',\n' + '  '.repeat(depth);
+      else if (c === ':') output += ': ';
+      else output += c;
+    }
+    return output;
+  }
+  function button(label, action) {
+    const el = document.createElementNS(html, 'button'); el.type = 'button'; el.textContent = label;
+    el.className = 'drawer-button';
+    el.addEventListener('click', action); return el;
+  }
+  function copy() { if (raw) navigator.clipboard?.writeText(pretty(raw)); }
+  function record(scope, index) { return index >= 0 ? scope.events[index]?.json || '' : scope.close || (scope.root >= 0 ? scope.events[scope.root]?.json : '') || ''; }
+  function showRecord(value) {
+    raw = value || '';
+    if (timeline) { const pre = box.querySelector('#timeline-json'); if (pre) pre.textContent = raw ? pretty(raw) : 'No record to inspect'; return; }
+    box.replaceChildren();
+    const pre = document.createElementNS(html, 'pre'); pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; pre.textContent = raw ? pretty(raw) : 'No record to inspect';
+    box.append(pre, button('Copy JSON', copy), button('Back to occurrences', () => { raw = ''; showPage(); }));
+  }
+  function pagination(count, render) {
+    const previous = button('Previous', () => { page--; render(); }); previous.disabled = page === 0;
+    const next = button('Next', () => { page++; render(); }); next.disabled = (page + 1) * 25 >= count;
+    box.append(previous, document.createTextNode(` Page ${page + 1} · ${count} occurrences `), next);
+  }
+  function showPage() {
+    raw = ''; box.replaceChildren();
+    if (!rows.length) { box.textContent = 'No scopes match the filter'; return; }
+    pagination(rows.length, showPage);
+    for (const { ref, scope } of rows.slice(page * 25, page * 25 + 25)) {
+      const event = ref.event >= 0 ? JSON.parse(scope.events[ref.event].json) : null;
+      const root = scope.root >= 0 ? JSON.parse(scope.events[scope.root].json) : null;
+      const src = ref.event >= 0 ? scope.events[ref.event].src : null;
+      const test = typeof root?.data?.test === 'string' ? ` · ${root.data.test}` : '';
+      const origin = src ? sourceSummary(src) : '';
+      const row = document.createElementNS(html, 'div');
+      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${origin ? ` · ${origin}` : ''}${query && matches(frames[selected], ref) ? ' · match' : ''} `;
+      row.append(button('Inspect', () => showRecord(record(scope, ref.event))), button('Open scope', e => openTimeline(scope, ref.event, '', e.currentTarget)));
+      box.append(row);
+    }
+  }
+  function showDrawer() { drawer.setAttribute('visibility', 'visible'); resize(); }
+  function closeDrawer() { if (timeline) leaveTimeline(); drawer.setAttribute('visibility', 'hidden'); raw = ''; selected = null; picker = null; layout(); resize(); }
+  function resize() {
+    const contentBottom = timeline ? timeline.bottom : Number(footer.dataset.bottom);
+    const open = drawer.getAttribute('visibility') !== 'hidden';
+    const drawerTop = Math.max(Number(svg.dataset.overviewTop || 104), contentBottom + 20);
+    if (open) drawer.setAttribute('transform', `translate(0 ${drawerTop})`);
+    const height = open ? drawerTop + Number(drawer.dataset.height) : originalHeight;
+    svg.setAttribute('height', height); svg.setAttribute('viewBox', `0 0 1000 ${height}`);
+    const background = svg.querySelector('.background'); if (background) background.setAttribute('height', height);
+  }
+  function showFrameStatus(id) {
+    const frame = frames[id], aggregate = frameSignatures(frame);
+    setStatus(summary(id), sourceCard(aggregate.signatures, aggregate.unannotated, frameFiles(frame)));
+  }
+  function relabel() {
+    frames.forEach((frame, id) => {
+      const el = elements[id];
+      if (!el) return;
+      const text = el.querySelector('text');
+      const stored = geometry[id];
+      if (text && stored && el.style.display !== 'none') renderFrameLabel(frame, text, stored.width);
+    });
+  }
+  function cycleLabelMode() {
+    labelMode = labelMode === 'Event' ? 'Signature' : 'Event';
+    if (labelControl) labelControl.textContent = `Label: ${labelMode}`;
+    if (timeline) drawTimeline(timeline.scope, timeline.rule || ''); else relabel();
+  }
+  function openFrame(id, source) {
+    leaveTimeline(); picker = null; raw = ''; selected = id; zoom = id; page = 0; trigger = source || elements[id];
+    const frame = frames[id], file = files[frame.file];
+    rows = refs(frame).map(ref => ({ ref, scope: file.scopes[ref.scope] })).sort((a, b) => a.ref.scope - b.ref.scope || a.ref.event - b.ref.event);
+    title.textContent = fit(summary(id), 860); title.setAttribute('aria-label', summary(id));
+    showPage(); showDrawer(); layout(); showFrameStatus(id);
+  }
+  function leaveTimeline() {
+    if (timelineGroup) timelineGroup.remove(); timelineGroup = null; timeline = null; raw = '';
+    overview.style.display = ''; footer.style.display = '';
+  }
+  function svgNode(tag, attrs = {}) { const el = document.createElementNS(ns, tag); for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value); return el; }
+  function timelineLabel(event, data) {
+    const prefix = event.seq ? `${event.seq} ` : '';
+    const name = data.name || '(unnamed event)';
+    const func = event.src && event.src.func;
+    if (labelMode === 'Signature' && func) return prefix + func;
+    return prefix + name;
+  }
+  function timelineRootLabel(event, data, scope) {
+    const func = event.src && event.src.func;
+    if (labelMode === 'Signature' && func) return func;
+    return `${data.name || '(unnamed event)'} · ${data.kind || 'scope'} · ${scope.id}`;
+  }
+  function drawTimeline(scope, selectedRule) {
+    if (timeline) timeline.rule = selectedRule;
+    if (timelineGroup) timelineGroup.remove();
+    const group = svgNode('g', { id: 'timeline-view', 'font-family': 'ui-monospace,monospace', 'font-size': '11' });
+    svg.insertBefore(group, footer);
+    const links = scope.links || [], captions = links.filter(link => link.rule && link.rule === selectedRule && link.caption);
+    const rootY = Number(svg.dataset.overviewTop || 104), eventTop = rootY + 22 + (links.some(link => link.rule) ? Math.max(24, captions.length * 16 + 8) : 0);
+    const events = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
+    const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, events.length + ghostSlots), points = new Map();
+    let bottom = rootY + 20;
+    function frame(event, index, x, y, width, label) {
+      const record = JSON.parse(event.json), node = svgNode('g', { class: 'flame-frame timeline-frame', tabindex: '0', role: 'button', 'data-event-index': index, 'aria-label': `${label} ${record.kind || ''}` });
+      if (event.flags & 1) node.setAttribute('data-unresolved', 'true');
+      node.append(svgNode('rect', { x, y, width, height: 20 }));
+      node.style.setProperty('--seed', nameSeed(record.name || '(unnamed event)'));
+      node.style.setProperty('--depth', Math.min(event.slot ? event.slot[2] + 1 : 0, 6));
+      node.classList.toggle('plain', timeline.plain);
+      colorFrame(node, scope.verdict, 1, Boolean(event.flags & 4));
+      node.classList.toggle('incomplete', scope.incomplete);
+      const text = svgNode('text', { class: 'frame-label', x: x + 4, y: y + 14 });
+      node.append(text); group.append(node); fitLabel(text, label, width);
+      const tip = svgNode('title'); tip.textContent = label; node.append(tip);
+      activate(node, () => showRecord(event.json)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
+    }
+    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, timelineRootLabel(event, data, scope)); }
+    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, timelineLabel(event, data)); });
+    if (ghostSlots) { group.append(svgNode('rect', { class: 'timeline-ghost', x: 12 + events.length * slotWidth, y: eventTop, width: slotWidth, height: 20, fill: '#FFF1C2', stroke: '#BF8700', 'stroke-dasharray': '4 2' })); bottom = Math.max(bottom, eventTop + 20); }
+    links.forEach(link => {
+      if (link.rule && link.rule !== selectedRule) return;
+      const from = points.get(link.from), to = points.get(link.to); if (!from || !to) return;
+      let cx = (from.x + to.x) / 2; if (from.x === to.x) cx = Math.max(12, Math.min(988, cx + (cx < 500 ? 64 : -64)));
+      const cy = Math.max(rootY + 20, Math.min(from.y, to.y) - 14);
+      const kindClass = link.rule ? (link.status === 'FAIL' ? 'status-fail' : link.status === 'INSUF' ? 'status-insuf' : 'status-pass') : 'async';
+      const path = svgNode('path', { class: `timeline-link ${kindClass}`, d: `M ${from.x} ${from.y} Q ${cx} ${cy} ${to.x} ${to.y}`, 'marker-end': 'url(#rule-arrow)' });
+      group.append(path);
+      if (link.rule && link.caption) {
+        const text = svgNode('text', { class: `timeline-caption ${kindClass}`, x: 16, y: rootY + 36 + captions.indexOf(link) * 16 });
+        group.append(text); fitLabel(text, link.caption, 968);
+        const tip = svgNode('title'); tip.textContent = link.caption; text.append(tip);
+      }
+    });
+    timelineGroup = group; timeline.bottom = bottom; resize();
+  }
+  function showPicker() {
+    raw = ''; box.replaceChildren(); title.textContent = fit(`${picker.rule} · ${picker.scopes.length} eligible scopes`, 860);
+    pagination(picker.scopes.length, showPicker);
+    picker.scopes.slice(page * 25, page * 25 + 25).forEach(scope => box.append(button(`Open scope ${scope.id}`, e => openTimeline(scope, -1, picker.rule, e.currentTarget))));
+  }
+  function openTimeline(scope, index = -1, rule = '', source = null) {
+    const returnFocus = source || document.activeElement;
+    const returnIndex = returnFocus?.parentNode ? [...box.querySelectorAll('button')].indexOf(returnFocus) : -1;
+    const plain = selected !== null && elements[selected].classList.contains('plain');
+    leaveTimeline(); timeline = { scope, plain, bottom: 70, returnFocus, returnIndex };
+    overview.style.display = 'none'; footer.style.display = 'none';
+    title.textContent = fit(`Scope ${scope.id} · ${scope.verdict || 'unrated'}`, 860);
+    const back = button('Back to graph', () => {
+      const focus = timeline.returnFocus, returnIndex = timeline.returnIndex; leaveTimeline();
+      if (picker) { showPicker(); showDrawer(); } else if (selected !== null) { title.textContent = fit(summary(selected), 860); showPage(); showDrawer(); } else closeDrawer();
+      layout(); resize();
+      const replacement = returnIndex >= 0 ? box.querySelectorAll('button')[returnIndex] : null;
+      if (focus?.isConnected) focus.focus(); else if (replacement) replacement.focus(); else if (trigger?.isConnected) trigger.focus();
+    });
+    box.replaceChildren(back);
+    const selector = document.createElementNS(html, 'select'); selector.className = 'control-select'; selector.setAttribute('aria-label', 'Rule overlay');
+    function option(label, value) { const el = document.createElementNS(html, 'option'); el.value = value; el.textContent = label; selector.append(el); }
+    option('No rule overlay', ''); [...new Set((scope.links || []).filter(link => link.rule).map(link => link.rule))].forEach(id => option(id, id));
+    selector.value = rule; selector.addEventListener('change', () => drawTimeline(scope, selector.value)); box.append(selector);
+    if (scope.root >= 0) box.append(button('Scope root', () => showRecord(scope.events[scope.root].json)));
+    if (scope.close) box.append(button('Close record', () => showRecord(scope.close))); else box.append(document.createTextNode(' No close record '));
+    if (scope.ghost) { const ghost = document.createElementNS(html, 'div'); ghost.textContent = scope.ghost; box.append(ghost); }
+    const pre = document.createElementNS(html, 'pre'); pre.id = 'timeline-json'; pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; box.append(pre, button('Copy JSON', copy));
+    showRecord(record(scope, index)); drawTimeline(scope, rule); showDrawer(); setStatus(`Scope ${scope.id} timeline`, null);
+    back.focus();
+  }
+  function reset() {
+    const focus = trigger; leaveTimeline(); zoom = null; query = ''; closeDrawer();
+    verdict = ''; ruleFilter = ''; hidePass = false;
+    if (ruleFilterControl) ruleFilterControl.value = '';
+    syncFilterControls();
+    layout(); updateMessage(); resize();
+    if (focus?.isConnected && focus.getAttribute('visibility') !== 'hidden' && focus.style.display !== 'none') focus.focus(); else document.getElementById('reset').focus();
+  }
+  function control(text, x, action) {
+    const el = svgNode('text', { class: 'control', tabindex: '0', role: 'button', x, y: 22 }); el.textContent = text; document.getElementById('controls').append(el); activate(el, action); return el;
+  }
+  const zoomOut = control('Zoom out', 620, () => {
+    const previous = zoom;
+    zoom = null;
+    closeDrawer(); updateMessage();
+    elements[previous]?.focus();
+  });
+  elements.forEach((el, id) => {
+    activate(el, () => openFrame(id, el));
+    el.addEventListener('mouseenter', () => { showFrameStatus(id); });
+    el.addEventListener('focus', () => { showFrameStatus(id); });
+    el.addEventListener('mouseleave', () => { setStatus(message, null); });
+    el.addEventListener('blur', () => { setStatus(message, null); });
+  });
+  activate(document.getElementById('search'), () => {
+    const value = window.prompt('Search frames and evidence', query); if (value === null) return;
+    const next = value.toLowerCase(); if (next !== query) { query = next; leaveTimeline(); zoom = null; closeDrawer(); }
+    layout(); updateMessage(); resize();
+  });
+  activate(document.getElementById('reset'), reset);
+  activate(document.getElementById('theme'), () => svg.classList.toggle('dark'));
+  if (labelControl) activate(labelControl, cycleLabelMode);
+  activate(document.getElementById('drawer-close'), closeDrawer);
+  function syncFilterControls() {
+    if (!filterControl) return;
+    filterControl.value = verdict;
+    hideControl.textContent = hidePass ? 'Show PASS' : 'Hide PASS';
+    hideControl.setAttribute('aria-pressed', String(hidePass));
+  }
+  if (files.some(file => file.report)) {
+    const host = svgNode('foreignObject', { x: 232, y: 3, width: 168, height: 28 });
+    ruleFilterControl = document.createElementNS(html, 'select');
+    ruleFilterControl.className = 'control-select';
+    ruleFilterControl.setAttribute('aria-label', 'Rule');
+    const rules = new Map();
+    for (const file of files) for (const result of file.report?.rules || []) rules.set(result.id, result.kind);
+    for (const [value, label] of [['', 'All rules'], ...rules]) {
+      const option = document.createElementNS(html, 'option');
+      option.value = value; option.textContent = label === 'invariant' ? `${value} (invariant)` : value;
+      ruleFilterControl.append(option);
+    }
+    host.append(ruleFilterControl); document.getElementById('controls').append(host);
+    const verdictHost = svgNode('foreignObject', { x: 408, y: 3, width: 110, height: 28 });
+    filterControl = document.createElementNS(html, 'select');
+    filterControl.className = 'control-select';
+    filterControl.setAttribute('aria-label', 'Scope verdict');
+    for (const value of ['', 'FAIL', 'INSUF', 'PASS', 'Unrated']) {
+      const option = document.createElementNS(html, 'option');
+      option.value = value; option.textContent = value || 'All scopes'; filterControl.append(option);
+    }
+    verdictHost.append(filterControl); document.getElementById('controls').append(verdictHost);
+    function changed() { leaveTimeline(); zoom = null; closeDrawer(); layout(); updateMessage(); syncFilterControls(); }
+    ruleFilterControl.addEventListener('change', () => { ruleFilter = ruleFilterControl.value; if (ruleFilter && !verdict) verdict = 'PASS'; changed(); });
+    filterControl.addEventListener('change', () => { verdict = filterControl.value; hidePass = false; changed(); });
+    hideControl = control('Hide PASS', 528, () => { hidePass = !hidePass; ruleFilter = ''; verdict = ''; ruleFilterControl.value = ''; changed(); });
+    syncFilterControls();
+  }
+  document.querySelectorAll('.rule-filter').forEach(el => activate(el, () => {
+    const file = files[Number(el.dataset.file)], rule = el.dataset.rule;
+    const scopes = file.scopes.filter(scope => visible(file, scope) && (scope.links || []).some(link => link.rule === rule));
+    leaveTimeline(); zoom = null; closeDrawer(); layout(); trigger = el;
+    if (!scopes.length) { message = 'No unambiguous event relationships available'; setStatus(message, null); return; }
+    picker = { rule, scopes }; page = 0; showPicker(); showDrawer(); message = `${scopes.length} eligible scopes for ${rule}`; setStatus(message, null);
+  }));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); reset(); }
+    else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); document.getElementById('search').dispatchEvent(new MouseEvent('click')); }
+    else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && raw && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) copy();
+  });
+  layout();
+})();
+]]></script></svg>

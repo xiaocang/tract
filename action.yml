@@ -11,6 +11,14 @@ inputs:
   evidence:
     description: Path to the JSON Lines evidence, relative to the caller workspace.
     required: true
+  dialect-dir:
+    description: Optional directory of external dialect YAML files, relative to the caller workspace. Passed as --dialect-dir.
+    required: false
+    default: ''
+  svg:
+    description: Optional path for the report SVG, relative to the caller workspace. Passed as --svg, so it can be uploaded as an artifact.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -25,10 +33,15 @@ runs:
         TRACT_ACTION_ROOT: ${{ github.action_path }}
         TRACT_CONTRACT: ${{ inputs.contract }}
         TRACT_EVIDENCE: ${{ inputs.evidence }}
+        TRACT_DIALECT_DIR: ${{ inputs.dialect-dir }}
+        TRACT_SVG: ${{ inputs.svg }}
       run: |
         set -euo pipefail
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
         work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
         trap 'rm -rf -- "$work"' EXIT
         bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"
-        "$work/tract" check "$TRACT_CONTRACT" "$TRACT_EVIDENCE"
+        args=(check "$TRACT_CONTRACT" "$TRACT_EVIDENCE")
+        if [ -n "$TRACT_DIALECT_DIR" ]; then args+=(--dialect-dir "$TRACT_DIALECT_DIR"); fi
+        if [ -n "$TRACT_SVG" ]; then args+=(--svg "$TRACT_SVG"); fi
+        "$work/tract" "${args[@]}"

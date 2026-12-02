@@ -1,0 +1,17 @@
+name: service
+# Long-running service / worker runtimes: request lifecycles and async handoff.
+default_timing:
+  request: before
+  reply: after
+  worker_request: before
+  worker_event: after
+  error: before
+  cancellation: before
+sugar_primitives:
+  # Fixes the worker event names, so one word replaces a two-name convention.
+  rpc_lineage:
+    desugar_to: async_from
+    params: {}
+    template:
+      async_from: service.worker.request
+      target: service.worker.response

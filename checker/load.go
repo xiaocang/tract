@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,8 +20,13 @@ func LoadContract(path string) (*Contract, error) {
 	return ParseContract(b)
 }
 
-// ParseContract parses contract YAML from memory.
+// ParseContract parses contract YAML from memory. It is the strict path: after
+// the CLI has desugared a dialect contract, every unknown key, unknown primitive
+// and unknown sugar name still fails here.
 func ParseContract(b []byte) (*Contract, error) {
+	if err := checkContractMetaTypes(b); err != nil {
+		return nil, err
+	}
 	var c Contract
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true) // an unknown key is a typo, not a no-op
@@ -37,7 +43,125 @@ func ParseContract(b []byte) (*Contract, error) {
 	if _, err := prepareContract(&c); err != nil {
 		return nil, err
 	}
+	if err := validateContractMeta(&c); err != nil {
+		return nil, err
+	}
 	return &c, nil
+}
+
+// checkContractMetaTypes rejects non-string `dialect` and `anchors` scalars
+// before yaml decodes them into Go strings. An integer, boolean or float would
+// otherwise be accepted silently by a direct ParseContract call that never went
+// through the dialect desugar pass. It also rejects `anchors` without a dialect
+// even when the mapping is empty, matching the desugar pass and the JSON Schema
+// path. Any other YAML problem is left to the main decoder so its wording stays
+// unchanged.
+func checkContractMetaTypes(b []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		return nil
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	dialect := ""
+	var anchors *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		if key.Kind != yaml.ScalarNode {
+			continue
+		}
+		switch key.Value {
+		case "dialect":
+			if err := requireStringScalar(value); err != nil {
+				return fmt.Errorf("parse contract: line %d: dialect %v", value.Line, err)
+			}
+			resolved := value
+			if resolved.Kind == yaml.AliasNode && resolved.Alias != nil {
+				resolved = resolved.Alias
+			}
+			if resolved.Kind == yaml.ScalarNode && resolved.Tag != "!!null" {
+				dialect = strings.TrimSpace(resolved.Value)
+			}
+		case "anchors":
+			anchors = value
+			if err := checkAnchorTypes(value); err != nil {
+				return err
+			}
+		}
+	}
+	if anchors != nil && dialect == "" {
+		return fmt.Errorf("parse contract: contract declares anchors but no dialect; anchors need a dialect to parse them")
+	}
+	return nil
+}
+
+func checkAnchorTypes(node *yaml.Node) error {
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if err := requireStringScalar(value); err != nil {
+			return fmt.Errorf("parse contract: line %d: anchors[%q] %v", value.Line, key.Value, err)
+		}
+	}
+	return nil
+}
+
+func requireStringScalar(node *yaml.Node) error {
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if node.Kind != yaml.ScalarNode {
+		return nil
+	}
+	if node.Tag == "!!null" {
+		return nil
+	}
+	if node.Tag != "" && node.Tag != "!!str" {
+		return fmt.Errorf("must be a string, got a %s value", node.Tag)
+	}
+	return nil
+}
+
+// validateContractMeta checks the display-only dialect and anchors metadata.
+// They never reach the verdict engine, but a malformed anchor string must fail
+// as a contract error rather than silently vanishing.
+func validateContractMeta(c *Contract) error {
+	if c.Dialect != "" && strings.TrimSpace(c.Dialect) == "" {
+		return fmt.Errorf("contract dialect must not be blank")
+	}
+	if len(c.Anchors) > 0 {
+		if strings.TrimSpace(c.Dialect) == "" {
+			return fmt.Errorf("contract declares anchors but no dialect; anchors need a dialect to parse them")
+		}
+		names := make([]string, 0, len(c.Anchors))
+		for name := range c.Anchors {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if strings.TrimSpace(name) == "" {
+				return fmt.Errorf("contract anchors has an empty event name")
+			}
+			if strings.TrimSpace(c.Anchors[name]) == "" {
+				return fmt.Errorf("contract anchors[%q] must not be blank", name)
+			}
+		}
+	}
+	return nil
 }
 
 // UnmarshalYAML enforces strict invariant keys, rejects duplicate keys and
@@ -235,5 +359,51 @@ func (fb *FactBindings) UnmarshalYAML(n *yaml.Node) error {
 		out[name] = fact
 	}
 	*fb = out
+	return nil
+}
+
+// UnmarshalYAML enforces a strict predicates mapping: string keys, no duplicate
+// names, no merge keys, and string expression values. Blank expressions and
+// naming rules are checked when the contract is prepared, alongside facts.
+func (pb *PredicateBindings) UnmarshalYAML(n *yaml.Node) error {
+	rootLine := n.Line
+	n = aliasTarget(n)
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+		*pb = nil
+		return nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: predicates must be a YAML mapping", rootLine)
+	}
+	out := make(PredicateBindings, len(n.Content)/2)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k := n.Content[i]
+		v := n.Content[i+1]
+		keyLine := k.Line
+		k = aliasTarget(k)
+		if k.Tag == "!!merge" {
+			return fmt.Errorf("line %d: merge key %q is not allowed in predicates", keyLine, k.Value)
+		}
+		if k.Kind != yaml.ScalarNode || (k.Tag != "" && k.Tag != "!!str") {
+			return fmt.Errorf("line %d: predicate name %q must be a string", keyLine, k.Value)
+		}
+		name := k.Value
+		if _, exists := out[name]; exists {
+			return fmt.Errorf("line %d: duplicate predicate %q", keyLine, name)
+		}
+		valLine := v.Line
+		val := aliasTarget(v)
+		if val.Kind == yaml.ScalarNode && val.Tag == "!!null" {
+			return fmt.Errorf("line %d: predicate %q must not be null", valLine, name)
+		}
+		if val.Kind != yaml.ScalarNode || (val.Tag != "" && val.Tag != "!!str") {
+			return fmt.Errorf("line %d: predicate %q must be a string expression", valLine, name)
+		}
+		if strings.TrimSpace(val.Value) == "" {
+			return fmt.Errorf("line %d: predicate %q must not be blank", valLine, name)
+		}
+		out[name] = val.Value
+	}
+	*pb = out
 	return nil
 }

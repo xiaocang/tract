@@ -23,10 +23,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generate tract's own evidence from the real pipeline
+        run: go test ./internal/cli -run TestSelfCheckSamples -count=1
+        env:
+          TRACT_WRITE_SELF_CHECK_EVIDENCE: "1"
       - uses: ./
         with:
           contract: examples/self-check.tract.yaml
           evidence: examples/self-check-all.jsonl
+      - name: Check the source example with a built-in dialect
+        uses: ./
+        with:
+          contract: examples/source/source.tract.yaml
+          evidence: examples/source/source.jsonl
+      - name: Check tract's own pipeline
+        uses: ./
+        with:
+          contract: examples/self-check/contracts/check-pipeline.tract.yaml
+          evidence: examples/self-check/evidence/check.jsonl
+          dialect-dir: examples/self-check/dialects
+          svg: ${{ runner.temp }}/self-check.svg
+      - name: Check tract's own graph command
+        uses: ./
+        with:
+          contract: examples/self-check/contracts/graph-render.tract.yaml
+          evidence: examples/self-check/evidence/graph.jsonl
+          dialect-dir: examples/self-check/dialects
+      - name: Check tract's own lint command
+        uses: ./
+        with:
+          contract: examples/self-check/contracts/lint-cli.tract.yaml
+          evidence: examples/self-check/evidence/lint.jsonl
+      - name: Require the SVG output to be written
+        run: test -s "$RUNNER_TEMP/self-check.svg"
       - uses: ./lint
         with:
           contracts: 'examples/*.behavior.yaml'
@@ -43,3 +75,14 @@ jobs:
         run: |
           echo "::error::tract check accepted contradictory evidence"
           exit 1
+
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate every example contract against the JSON Schema
+        run: |
+          set -euo pipefail
+          pipx run check-jsonschema==0.33.0 \
+            --schemafile schema/tract-0.1.schema.json \
+            $(find examples -name '*.tract.yaml' | sort)

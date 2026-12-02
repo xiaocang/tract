@@ -2,6 +2,7 @@ package checker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -26,6 +27,7 @@ import (
 //	         | 'followed_by' '(' name ',' posint ')'
 //	         | 'sum' '(' name ',' name ')'
 //	         | 'contains' '(' expr ',' expr ')'
+//	         | 'failed' '(' name (',' name)* ')'
 //	         | operand
 //	operand := literal | path
 //	path    := ident ('.' ident)*
@@ -34,6 +36,14 @@ import (
 // means the `hit` field of the event named `cache.lookup`. Because event names
 // themselves contain dots, resolution takes the longest prefix that matches an
 // event present in the subtree.
+//
+// `failed(e1, e2, ...)` is shorthand for `any(e1, it.err != null) or
+// any(e2, it.err != null) or ...`; the parser expands it to exactly that tree.
+//
+// A bare identifier that names a declared fact or predicate is that binding,
+// never an event path. A predicate is a named, scope-level boolean expression:
+// it is evaluated against the current scope even when referenced inside
+// any(...) or on_error.when, so `it` and `err` never leak into it.
 
 // resolve is the three-valued outcome of reading one value out of the evidence.
 // A path is not a boolean: the difference between "the field says false" and
@@ -78,6 +88,12 @@ type evalCtx struct {
 	err      map[string]any // err object of the event an on_error prerequisite refers to
 	it       *Event         // bound occurrence inside an any(...) predicate
 	degraded map[string]bool
+	preds    map[string]predicateResult // per-scope memo; nil disables memoization
+}
+
+type predicateResult struct {
+	v  bool
+	st resolve
 }
 
 func (c *evalCtx) named(name string) []*Event {
@@ -112,6 +128,36 @@ func (n factNode) eval(c *evalCtx) (any, resolve) {
 	default:
 		return nil, resolveAmbiguous
 	}
+}
+
+// predicateNode is a reference to a declared predicate. Its value depends only
+// on the scope, so one evaluation per scope is enough: without the memo a
+// diamond-shaped predicate DAG would be re-evaluated exponentially often.
+type predicateNode struct {
+	name string
+	expr node
+}
+
+func (n predicateNode) eval(c *evalCtx) (any, resolve) {
+	if c == nil || c.sub == nil {
+		return nil, resolveMissing
+	}
+	if r, ok := c.preds[n.name]; ok {
+		return predicateValue(r)
+	}
+	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds}
+	v, st := evalBool(n.expr, &scope)
+	if c.preds != nil {
+		c.preds[n.name] = predicateResult{v: v, st: st}
+	}
+	return predicateValue(predicateResult{v: v, st: st})
+}
+
+func predicateValue(r predicateResult) (any, resolve) {
+	if r.st != resolveFound {
+		return nil, r.st
+	}
+	return r.v, resolveFound
 }
 
 type notNode struct{ x node }
@@ -611,14 +657,15 @@ type parser struct {
 	toks  []token
 	pos   int
 	facts map[string]factNode
+	preds *predicateResolver
 }
 
-func parseWhen(s string, facts map[string]factNode) (node, error) {
+func parseWhen(s string, facts map[string]factNode, preds *predicateResolver) (node, error) {
 	toks, err := tokenize(s)
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks, facts: facts}
+	p := &parser{toks: toks, facts: facts, preds: preds}
 	n, err := p.parseOr()
 	if err != nil {
 		return nil, err
@@ -669,6 +716,9 @@ func (p *parser) expectDottedName(fn, argName string) (string, error) {
 	if argName == "event name" {
 		if _, shadowed := p.facts[t.text]; shadowed {
 			return "", fmt.Errorf("%s: event name %q is also a declared fact; rename one of them", fn, t.text)
+		}
+		if p.preds.has(t.text) {
+			return "", fmt.Errorf("%s: event name %q is also a declared predicate; rename one of them", fn, t.text)
 		}
 	}
 	return t.text, nil
@@ -978,10 +1028,17 @@ func (p *parser) parsePrimary() (node, error) {
 				return nil, fmt.Errorf("contains: %w", err)
 			}
 			return containsNode{text: textExpr, fragment: fragExpr}, nil
+		case "failed":
+			p.next()
+			return p.parseFailed()
 		}
 		if fact, ok := p.facts[name]; ok {
 			p.next()
 			return fact, nil
+		}
+		if p.preds.has(name) {
+			p.next()
+			return p.preds.resolve(name)
 		}
 		if !validDottedName(name) {
 			return nil, fmt.Errorf("invalid path %q", name)
@@ -990,6 +1047,99 @@ func (p *parser) parsePrimary() (node, error) {
 		return pathNode{segs: strings.Split(name, ".")}, nil
 	}
 	return nil, fmt.Errorf("unexpected token %q", t.text)
+}
+
+// parseFailed parses the argument list of failed(...) after the keyword and
+// expands it into the equivalent any(e, it.err != null) disjunction, so the
+// evaluator and the degraded-dependency walk need no new node kind.
+func (p *parser) parseFailed() (node, error) {
+	if _, err := p.expect(tokLParen, "'('"); err != nil {
+		return nil, fmt.Errorf("failed: %w", err)
+	}
+	if p.peek().kind == tokRParen {
+		return nil, fmt.Errorf("failed requires at least one event name")
+	}
+	var out node
+	for {
+		evName, err := p.expectDottedName("failed", "event name")
+		if err != nil {
+			return nil, err
+		}
+		n := anyNode{event: evName, pred: cmpNode{op: "!=", l: pathNode{segs: []string{"it", "err"}}, r: litNode{nil}}}
+		if out == nil {
+			out = n
+		} else {
+			out = orNode{out, n}
+		}
+		t := p.next()
+		switch t.kind {
+		case tokComma:
+			continue
+		case tokRParen:
+			return out, nil
+		default:
+			return nil, fmt.Errorf("failed: expected ',' or ')', got %q", t.text)
+		}
+	}
+}
+
+// predicateResolver compiles the contract's named predicates on demand, so a
+// predicate may reference another regardless of declaration order. A reference
+// back into the chain being compiled is a cycle and fails the contract.
+type predicateResolver struct {
+	src   map[string]string
+	facts map[string]factNode
+	done  map[string]predicateNode
+	stack []string
+}
+
+// predicateError carries the innermost predicate an error belongs to, so a
+// failure deep in a reference chain is not re-wrapped by every caller.
+type predicateError struct {
+	name string
+	err  error
+}
+
+func (e *predicateError) Error() string { return fmt.Sprintf("predicate %q: %v", e.name, e.err) }
+func (e *predicateError) Unwrap() error { return e.err }
+
+func (r *predicateResolver) has(name string) bool {
+	if r == nil {
+		return false
+	}
+	_, ok := r.src[name]
+	return ok
+}
+
+func (r *predicateResolver) resolve(name string) (node, error) {
+	if n, ok := r.done[name]; ok {
+		return n, nil
+	}
+	for i, open := range r.stack {
+		if open == name {
+			chain := append(append([]string{}, r.stack[i:]...), name)
+			return nil, &predicateError{name: name, err: fmt.Errorf("reference cycle %s", strings.Join(chain, " -> "))}
+		}
+	}
+	r.stack = append(r.stack, name)
+	defer func() { r.stack = r.stack[:len(r.stack)-1] }()
+
+	ast, err := parseWhen(r.src[name], r.facts, r)
+	if err == nil {
+		// A predicate is scope-level: it, err and followed_by only make sense
+		// with an occurrence or error object the predicate does not have.
+		err = validateExprBindings(ast, false, false)
+	}
+	if err != nil {
+		var pe *predicateError
+		if errors.As(err, &pe) {
+			return nil, err
+		}
+		return nil, &predicateError{name: name, err: err}
+	}
+	n := predicateNode{name: name, expr: ast}
+	r.done[name] = n
+	return n, nil
 }
 
 // validateExprBindings checks that `it.data`/`it.err` and `followed_by` only
@@ -1018,6 +1168,8 @@ func validateExprBindings(n node, allowErr, inAny bool) error {
 		}
 	case anyNode:
 		return validateExprBindings(x.pred, allowErr, true)
+	case predicateNode:
+		return nil // validated as a scope-level expression when it was compiled
 	case notNode:
 		return validateExprBindings(x.x, allowErr, inAny)
 	case andNode:
@@ -1066,6 +1218,8 @@ func describeNode(n node) string {
 		return fmt.Sprintf("followed_by(%s, %d)", x.event, x.min)
 	case containsNode:
 		return "contains(...)"
+	case predicateNode:
+		return x.name
 	case addNode:
 		return fmt.Sprintf("a %s expression", x.op)
 	case pathNode:

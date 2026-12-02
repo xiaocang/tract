@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: tract.check.run
+description: The real `tract check` pipeline, observed from its own call sites.
+dialect: tract-self
+# Anchors carry no line so ordinary refactors do not drift them. They only fill
+# what an event's native src left empty.
+anchors:
+  tract.dialect.load: "internal/dialect/loader.go::Load"
+  tract.dialect.desugar: "internal/dialect/desugar.go::Desugar"
+  tract.contract.parse: "checker/load.go::ParseContract"
+  tract.verdict.summary: "internal/cli/cli.go::checkCommand"
+  tract.graph.write: "internal/cli/cli.go::writeGraph"
+facts:
+  has_dialect: { from: tract.check.run, path: has_dialect }
+  has_anchors: { from: tract.check.run, path: has_anchors }
+  has_dialect_dir: { from: tract.check.run, path: has_dialect_dir }
+  status: { from: tract.verdict.summary, path: status }
+  verdict_code: { from: tract.verdict.summary, path: code }
+  exit_code: { from: tract.exit, path: code }
+predicates:
+  svg_error: "failed(tract.graph.guard, tract.graph.render, tract.graph.write)"
+invariants:
+  - id: plain_contract_skips_dialect_pipeline
+    when: "not has_dialect and not has_anchors and not has_dialect_dir"
+    forbids: [tract.dialect.load, tract.dialect.desugar]
+
+  # Stops a dialect contract from calling the strict parser first, erroring on
+  # an unknown sugar key and never desugaring, which would dodge the order
+  # check below.
+  - id: strict_parse_requires_desugar
+    when: "has_dialect and exists(tract.contract.parse)"
+    requires: [tract.dialect.desugar]
+
+  # Sugar for: precedes: [tract.dialect.desugar, tract.contract.parse]
+  - id: desugar_runs_before_strict_parse
+    when: "exists(tract.dialect.desugar) and exists(tract.contract.parse)"
+    desugar_before_strict_parse: {}
+
+  - id: verdict_status_code_consistent
+    when: "exists(tract.verdict.summary)"
+    assert: >-
+      (status == 'PASS' and verdict_code == 0)
+      or (status == 'FAIL' and verdict_code == 1)
+      or (status == 'INSUF' and verdict_code == 2)
+
+  # Only without a command-level error. After a verdict, a guard, render or
+  # write failure exits 3 instead of the verdict code.
+  - id: verdict_code_matches_exit
+    when: "exists(tract.verdict.summary) and not svg_error"
+    # Sugar for: preserve [code] from tract.verdict.summary to tract.exit
+    verdict_code_preserved_to_exit: {}
+
+  # After a desugar error: no verdict, no SVG render, no file write.
+  - id: desugar_error_blocks_output
+    stage_error_blocks_output:
+      stage: tract.dialect.desugar
+
+  - id: desugar_error_exits_three
+    when: "failed(tract.dialect.desugar)"
+    assert: "exit_code == 3"
+
+  # The verdict is printed before tract.graph.guard (seq order), which is
+  # normal. on_error only forbids work after a guard error.
+  - id: overwrite_guard_blocks_write
+    stage_error_blocks_output:
+      stage: tract.graph.guard
+
+  - id: post_verdict_svg_error_exits_three
+    when: "svg_error"
+    assert: "exit_code == 3"
+
+  # Single and multi evidence alike: the first snapshot comes from the input
+  # records, the second from the graph-data decoded out of the rendered SVG.
+  - id: svg_overlay_keeps_raw_record
+    when: "exists(tract.graph.snapshot)"
+    overlay_preserves_raw_record:
+      fields: [raw_records_sha256, top_seq_digest, record_count]

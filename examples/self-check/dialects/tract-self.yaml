@@ -1,0 +1,66 @@
+name: tract-self
+# anchor_pattern is omitted: tract-self inherits the default
+# "<file>::<func>[:<line>]", which already fits Go package functions, pointer
+# receiver methods and generic signatures.
+#
+# tract-self only fixes tract's own architecture invariants. Plain kernel
+# primitives (requires, forbids, precedes, assert) are written directly in the
+# contracts instead of being renamed here.
+default_timing:
+  cli_dispatch: before
+  dialect_load: before
+  dialect_desugar: before
+  contract_parse: before
+  evidence_load: before
+  evidence_snapshot: after
+  verdict_summary: after
+  graph_guard: before
+  graph_render: after
+  graph_snapshot: after
+  graph_write: after
+  lint_eval: after
+  exit: after
+  error: before
+
+sugar_primitives:
+  # Zero-parameter sugar: dialect desugaring must run strictly before
+  # checker.ParseContract, so a sugar key never reaches the strict parser.
+  desugar_before_strict_parse:
+    desugar_to: precedes
+    params: {}
+    template:
+      precedes: [tract.dialect.desugar, tract.contract.parse]
+
+  # Zero-parameter sugar: the summarized verdict code reaches the process exit
+  # code unchanged. Callers narrow it with `when` to runs without a
+  # command-level error.
+  verdict_code_preserved_to_exit:
+    desugar_to: preserve
+    params: {}
+    template:
+      preserve: [code]
+      from: tract.verdict.summary
+      to: tract.exit
+
+  # string parameter: once a stage records a non-empty err, nothing after it may
+  # print a verdict, render an SVG or write a file. A verdict printed before the
+  # error is unaffected.
+  stage_error_blocks_output:
+    desugar_to: on_error
+    params:
+      stage: string
+    template:
+      on_error: "$stage"
+      forbids: [tract.verdict.summary, tract.graph.render, tract.graph.write]
+
+  # string_list parameter: source overlay and anchor backfill must not rewrite
+  # the raw evidence snapshot. Both endpoints occur once per invocation and the
+  # fields are top-level data keys.
+  overlay_preserves_raw_record:
+    desugar_to: preserve
+    params:
+      fields: string_list
+    template:
+      preserve: "$fields"
+      from: tract.evidence.snapshot
+      to: tract.graph.snapshot
