@@ -499,6 +499,14 @@
     overview.style.display = ''; footer.style.display = '';
   }
   function svgNode(tag, attrs = {}) { const el = document.createElementNS(ns, tag); for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value); return el; }
+  // Timeline frames are single events, so the status line shows that event and
+  // its merged (native or anchor backfilled) source instead of a frame summary.
+  function showEventStatus(event, label, record) {
+    const src = event.src || {};
+    const entry = { func: src.func || '', file: src.file || '', line: src.line || 0, count: 1 };
+    const card = entry.func ? sourceCard([entry], 0, []) : entry.file ? sourceCard([], 0, [entry]) : null;
+    setStatus(`${label} ${record.kind || ''}${event.seq ? ` · seq ${event.seq}` : ''}`.trim(), card);
+  }
   function timelineLabel(event, data) {
     const prefix = event.seq ? `${event.seq} ` : '';
     const name = data.name || '(unnamed event)';
@@ -533,6 +541,10 @@
       const text = svgNode('text', { class: 'frame-label', x: x + 4, y: y + 14 });
       node.append(text); group.append(node); fitLabel(text, label, width);
       const tip = svgNode('title'); tip.textContent = label; node.append(tip);
+      node.addEventListener('mouseenter', () => { showEventStatus(event, label, record); });
+      node.addEventListener('focus', () => { showEventStatus(event, label, record); });
+      node.addEventListener('mouseleave', () => { setStatus(message, null); });
+      node.addEventListener('blur', () => { setStatus(message, null); });
       activate(node, () => showRecord(event.json)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
     }
     if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, timelineRootLabel(event, data, scope)); }

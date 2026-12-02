@@ -112,3 +112,25 @@ func TestTimelineForbiddenFlagsAndIncompleteClosure(t *testing.T) {
 		t.Fatalf("ghost=%q", details.ghost)
 	}
 }
+
+func TestTimelineFramesBindStatusToHoverAndFocus(t *testing.T) {
+	events := []*checker.Event{sourceEvent("a", "step", "root", "svc/a.go", "Do", 3)}
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(svg)
+	for _, want := range []string{
+		"node.addEventListener('mouseenter', () => { showEventStatus(event, label, record); });",
+		"node.addEventListener('focus', () => { showEventStatus(event, label, record); });",
+		"node.addEventListener('mouseleave', () => { setStatus(message, null); });",
+		"node.addEventListener('blur', () => { setStatus(message, null); });",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("timeline frame lost %q", want)
+		}
+	}
+	if strings.Contains(script, "innerHTML") {
+		t.Fatal("timeline status must be built with DOM APIs")
+	}
+}
