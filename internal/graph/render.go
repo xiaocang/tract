@@ -62,8 +62,17 @@ type graphFrame struct {
 	Children        []int           `json:"children"`
 	Refs            []frameRefJSON  `json:"refs"`
 	Signatures      []signatureJSON `json:"signatures,omitempty"`
+	Files           []fileJSON      `json:"files,omitempty"`
 	Unannotated     int             `json:"unannotated,omitempty"`
 	ExtraSignatures int             `json:"extraSignatures,omitempty"`
+}
+
+// fileJSON is one file of a frame's file-only distribution (events that carry a
+// file but no func). Line follows the same unique-positive-line rule.
+type fileJSON struct {
+	File  string `json:"file"`
+	Line  int64  `json:"line,omitempty"`
+	Count int    `json:"count"`
 }
 
 // signatureJSON is one (func, file) entry of a frame's signature distribution.
@@ -190,6 +199,9 @@ func assignFrame(model *graphModel, file, parent int, node *flameNode) int {
 	}
 	for _, entry := range node.signatureList() {
 		frame.Signatures = append(frame.Signatures, signatureJSON{Func: entry.Key.Func, File: entry.Key.File, Line: entry.Line, Count: entry.Count})
+	}
+	for _, entry := range node.fileList() {
+		frame.Files = append(frame.Files, fileJSON{File: entry.File, Line: entry.Line, Count: entry.Count})
 	}
 	if extra := len(frame.Signatures) - 1; extra > 0 {
 		frame.ExtraSignatures = extra

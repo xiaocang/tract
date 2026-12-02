@@ -355,24 +355,38 @@
         card.append(span('source-sep', ' · '));
         card.append(span('source-count', `unannotated ×${unannotated}`));
       }
-    } else if (files && files.length) {
-      const entry = files[0];
-      card.append(fileNode(entry.file, entry.line || 0, true));
+    } else if (files && files.length === 1) {
+      card.append(fileNode(files[0].file, files[0].line || 0, true));
+    } else if (files && files.length > 1) {
+      files.slice(0, 3).forEach((entry, index) => {
+        if (index > 0) card.append(span('source-sep', ' · '));
+        card.append(fileNode(entry.file, entry.line || 0, false));
+        card.append(span('source-count', ` ×${entry.count}`));
+      });
     }
     // A frame with no source information at all keeps the slot blank instead of
     // naming a count that carries no location.
     return card.childNodes.length ? card : null;
   }
+  // File-only distribution: Go aggregates it for the whole frame; it is only
+  // rebuilt here when a Verdict / Rule / Hide PASS filter hides some refs.
   function frameFiles(frame) {
-    const seen = new Map();
-    for (const ref of refs(frame)) {
+    const visibleRefs = refs(frame);
+    if (visibleRefs.length === (frame.refs || []).length) return frame.files || [];
+    const groups = new Map();
+    for (const ref of visibleRefs) {
       if (ref.event < 0) continue;
       const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
-      if (!src || !src.file) continue;
-      const key = `${src.func || ''}\u0000${src.file}\u0000${src.line || 0}`;
-      if (!seen.has(key)) seen.set(key, { func: src.func || '', file: src.file, line: src.line || 0 });
+      if (!src || !src.file || src.func) continue;
+      let entry = groups.get(src.file);
+      if (!entry) { entry = { file: src.file, line: 0, count: 0, mixed: false }; groups.set(src.file, entry); }
+      entry.count++;
+      if (src.line > 0) {
+        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
+        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
+      } else { entry.line = 0; entry.mixed = true; }
     }
-    return [...seen.values()];
+    return [...groups.values()].sort((a, b) => b.count - a.count || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   }
   function updateMessage() {
     if (!query) { message = 'Click a frame to inspect'; }

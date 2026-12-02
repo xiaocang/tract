@@ -295,3 +295,45 @@ func TestUnannotatedSourcesKeepTheStatusSlotBlank(t *testing.T) {
 		t.Fatal("sourceCard still renders an unannotated-only status line")
 	}
 }
+
+func TestFileOnlyFramesAggregateFilesInGo(t *testing.T) {
+	events := []*checker.Event{
+		sourceEvent("a", "x", "root", "svc/a.go", "", 5),
+		sourceEvent("b", "x", "root", "svc/a.go", "", 5),
+		sourceEvent("c", "x", "root", "svc/b.go", "", 1),
+		sourceEvent("d", "x", "root", "svc/b.go", "", 2),
+		sourceEvent("e", "x", "root", "svc/b.go", "", 3),
+		sourceEvent("f", "x", "root", "svc/c.go", "Fn", 9),
+	}
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := readGraphModel(t, svg)
+	frame := frameByName(&model, "x")
+	if frame == nil {
+		t.Fatal("frame missing")
+	}
+	if len(frame.Files) != 2 {
+		t.Fatalf("files=%+v (a func-bearing event must not join the file distribution)", frame.Files)
+	}
+	if first := frame.Files[0]; first.File != "svc/b.go" || first.Count != 3 || first.Line != 0 {
+		t.Fatalf("conflicting lines must show only the file: %+v", first)
+	}
+	if second := frame.Files[1]; second.File != "svc/a.go" || second.Count != 2 || second.Line != 5 {
+		t.Fatalf("a uniform line must be kept: %+v", second)
+	}
+	if frame.Unannotated != 5 {
+		t.Fatalf("unannotated=%d", frame.Unannotated)
+	}
+}
+
+func TestFileDistributionTieIsDeterministic(t *testing.T) {
+	node := newFlameNode("x", "emit", "", nil)
+	node.recordSignature(&checker.Source{File: "z.go"})
+	node.recordSignature(&checker.Source{File: "a.go"})
+	list := node.fileList()
+	if len(list) != 2 || list[0].File != "a.go" {
+		t.Fatalf("tie must sort by file: %+v", list)
+	}
+}

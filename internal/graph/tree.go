@@ -41,6 +41,32 @@ type flameNode struct {
 	signatures map[signatureKey]*signatureCount
 	// unannotated counts real event references that lack a func.
 	unannotated int
+	// files aggregates the func-less references that still carry a file, so a
+	// frame with only file metadata can show where it came from.
+	files map[string]*fileCount
+}
+
+type fileCount struct {
+	File  string
+	Count int
+	Line  int64 // unique positive line in this file, or 0
+	mixed bool
+}
+
+// mergeLine folds one event line into a group's shared line. The group keeps a
+// line only while every member has the same positive one; a missing, zero or
+// different line makes the group show just its file.
+func mergeLine(line *int64, mixed *bool, next *int64) {
+	if next == nil || *next <= 0 {
+		*line, *mixed = 0, true
+		return
+	}
+	switch {
+	case *line == 0 && !*mixed:
+		*line = *next
+	case *line != *next:
+		*line, *mixed = 0, true
+	}
 }
 
 type signatureKey struct {
@@ -148,7 +174,7 @@ func normalizeScope(scope *checker.Subtree) occurrence {
 }
 
 func newFlameNode(name, kind, synthetic string, parent *flameNode) *flameNode {
-	return &flameNode{name: name, kind: kind, synthetic: synthetic, parent: parent, scopes: make(map[int]struct{}), signatures: map[signatureKey]*signatureCount{}}
+	return &flameNode{name: name, kind: kind, synthetic: synthetic, parent: parent, scopes: make(map[int]struct{}), signatures: map[signatureKey]*signatureCount{}, files: map[string]*fileCount{}}
 }
 
 func childFrame(parent *flameNode, name, kind, synthetic string) *flameNode {
@@ -266,6 +292,15 @@ func buildTrees(inputs []Input) ([][]*flameNode, [][]*normalizedScope, error) {
 func (node *flameNode) recordSignature(src *checker.Source) {
 	if src == nil || src.Func == "" {
 		node.unannotated++
+		if src != nil && src.File != "" {
+			entry := node.files[src.File]
+			if entry == nil {
+				entry = &fileCount{File: src.File}
+				node.files[src.File] = entry
+			}
+			entry.Count++
+			mergeLine(&entry.Line, &entry.mixed, src.Line)
+		}
 		return
 	}
 	key := signatureKey{Func: src.Func, File: src.File}
@@ -275,22 +310,22 @@ func (node *flameNode) recordSignature(src *checker.Source) {
 		node.signatures[key] = entry
 	}
 	entry.Count++
-	if src.Line == nil || *src.Line <= 0 {
-		// The group is no longer uniform: some events in it have no usable
-		// line, so showing the line of another member would be a lie.
-		entry.Line = 0
-		entry.mixed = true
-		return
+	mergeLine(&entry.Line, &entry.mixed, src.Line)
+}
+
+// fileList returns the file-only distribution ordered by count desc, then file.
+func (node *flameNode) fileList() []fileCount {
+	out := make([]fileCount, 0, len(node.files))
+	for _, entry := range node.files {
+		out = append(out, *entry)
 	}
-	switch {
-	case entry.Line == 0 && !entry.mixed:
-		entry.Line = *src.Line
-	case entry.Line != *src.Line:
-		// Two different lines in one (func, file) group: showing either
-		// one would be a lie, so the group shows only the file.
-		entry.Line = 0
-		entry.mixed = true
-	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].File < out[j].File
+	})
+	return out
 }
 
 // signatureList returns the distribution ordered by count desc, then func and
