@@ -915,3 +915,265 @@ invariants:
 		}
 	})
 }
+
+func TestFailedBuiltin(t *testing.T) {
+	const healthy = `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}`
+	const degradedB = `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0,"degraded":["b"]}`
+	const root = `{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":0,"name":"work","kind":"scope"}`
+	const aOK = `{"type":"event","id":"a1","trace_id":"t","scope_id":"s","seq":1,"name":"a","kind":"emit"}`
+	const aErr = `{"type":"event","id":"a2","trace_id":"t","scope_id":"s","seq":2,"name":"a","kind":"emit","err":{"code":1}}`
+	const bOK = `{"type":"event","id":"b1","trace_id":"t","scope_id":"s","seq":3,"name":"b","kind":"emit"}`
+	const closeRec = `{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`
+
+	exprs := []string{
+		"failed(a)",
+		"failed(a, b)",
+		"not failed(a, b)",
+		"failed(a) or true",
+		"failed(a) and false",
+	}
+	// Each failed(...) form must give exactly the verdict of its documented
+	// expansion; the want columns pin that verdict explicitly as well.
+	expand := map[string]string{
+		"failed(a)":           "any(a, it.err != null)",
+		"failed(a, b)":        "any(a, it.err != null) or any(b, it.err != null)",
+		"not failed(a, b)":    "not (any(a, it.err != null) or any(b, it.err != null))",
+		"failed(a) or true":   "any(a, it.err != null) or true",
+		"failed(a) and false": "any(a, it.err != null) and false",
+	}
+	for _, tc := range []struct {
+		name    string
+		records []string
+		want    []Status // one per exprs entry
+	}{
+		{"error reported", []string{healthy, root, aOK, aErr, bOK, closeRec}, []Status{Pass, Pass, Fail, Pass, Fail}},
+		{"error before closure", []string{healthy, root, aErr}, []Status{Pass, Pass, Fail, Pass, Fail}},
+		{"clean closed scope", []string{healthy, root, aOK, bOK, closeRec}, []Status{Fail, Fail, Pass, Pass, Fail}},
+		{"clean but unclosed scope", []string{healthy, root, aOK, bOK}, []Status{Insuf, Insuf, Insuf, Pass, Fail}},
+		{"clean with one argument degraded", []string{degradedB, root, aOK, bOK, closeRec}, []Status{Fail, Insuf, Insuf, Pass, Fail}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := mustEvidence(t, strings.Join(tc.records, "\n"))
+			var b strings.Builder
+			b.WriteString("spec: tract/0.1\nscope: work\ninvariants:\n")
+			for i, e := range exprs {
+				fmt.Fprintf(&b, "  - id: sugar_%d\n    assert: %q\n  - id: plain_%d\n    assert: %q\n", i, e, i, expand[e])
+			}
+			rep, err := Check(mustParse(t, b.String()), ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := statuses(rep)
+			for i, e := range exprs {
+				sugar, plain := fmt.Sprintf("sugar_%d", i), fmt.Sprintf("plain_%d", i)
+				if st[sugar] != tc.want[i] {
+					t.Errorf("%s = %s, want %s: %s", e, st[sugar], tc.want[i], reasonOf(rep, sugar))
+				}
+				if st[sugar] != st[plain] {
+					t.Errorf("%s = %s but its expansion %s = %s", e, st[sugar], expand[e], st[plain])
+				}
+			}
+		})
+	}
+}
+
+func TestFailedBuiltinRejectsBadArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{"no arguments", `assert: "failed()"`, "at least one event name"},
+		{"numeric argument", `assert: "failed(1)"`, "valid event name"},
+		{"missing comma", `assert: "failed(a b)"`, "expected ',' or ')'"},
+		{"trailing comma", `assert: "failed(a,)"`, "valid event name"},
+		{"unclosed", `assert: "failed(a"`, "expected ',' or ')'"},
+		{"bare keyword", `assert: "failed"`, "failed: expected '('"},
+		{"fact as event", `assert: "failed(sig)"`, "also a declared fact"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "spec: tract/0.1\nscope: work\nfacts:\n  sig: {from: input, path: sig}\ninvariants:\n  - id: x\n    " + tc.src + "\n"
+			_, err := ParseContract([]byte(src))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+	t.Run("fact named failed is reserved", func(t *testing.T) {
+		src := "spec: tract/0.1\nscope: work\nfacts:\n  failed: {from: input, path: sig}\ninvariants:\n  - id: x\n    requires: [a]\n"
+		_, err := ParseContract([]byte(src))
+		if err == nil || !strings.Contains(err.Error(), `fact name "failed" is reserved`) {
+			t.Fatalf("error = %v, want reserved-name error", err)
+		}
+	})
+}
+
+func TestNamedPredicates(t *testing.T) {
+	const root = `{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":0,"name":"run","kind":"scope"}`
+	const closeRec = `{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}`
+	pipeline := `spec: tract/0.1
+scope: run
+facts:
+  exit_code: {from: exit, path: code}
+predicates:
+  run_ok: "not failed(parse) and not run_error"
+  run_error: "failed(render, write)"
+invariants:
+  - id: ok_completes
+    when: "run_ok"
+    requires: [render, write, exit]
+  - id: ok_exits_zero
+    when: "run_ok"
+    assert: "exit_code == 0"
+  - id: error_exits_three
+    when: "run_error"
+    assert: "exit_code == 3"
+`
+	// An invariant whose when matches no scope is INSUF (never vacuously PASS).
+	ev := func(records ...string) *Evidence {
+		return mustEvidence(t, strings.Join(append([]string{meta, root}, append(records, closeRec)...), "\n"))
+	}
+	for _, tc := range []struct {
+		name string
+		ev   *Evidence
+		want map[string]Status
+	}{
+		{
+			"clean run",
+			ev(`{"type":"event","id":"p","trace_id":"t","scope_id":"s","seq":1,"name":"parse","kind":"emit"}`,
+				`{"type":"event","id":"r","trace_id":"t","scope_id":"s","seq":2,"name":"render","kind":"emit"}`,
+				`{"type":"event","id":"w","trace_id":"t","scope_id":"s","seq":3,"name":"write","kind":"emit"}`,
+				`{"type":"event","id":"x","trace_id":"t","scope_id":"s","seq":4,"name":"exit","kind":"emit","data":{"code":0}}`),
+			map[string]Status{"ok_completes": Pass, "ok_exits_zero": Pass, "error_exits_three": Insuf},
+		},
+		{
+			"skipped write",
+			ev(`{"type":"event","id":"r","trace_id":"t","scope_id":"s","seq":2,"name":"render","kind":"emit"}`,
+				`{"type":"event","id":"x","trace_id":"t","scope_id":"s","seq":4,"name":"exit","kind":"emit","data":{"code":0}}`),
+			map[string]Status{"ok_completes": Fail, "ok_exits_zero": Pass, "error_exits_three": Insuf},
+		},
+		{
+			"write error with wrong exit",
+			ev(`{"type":"event","id":"r","trace_id":"t","scope_id":"s","seq":2,"name":"render","kind":"emit"}`,
+				`{"type":"event","id":"w","trace_id":"t","scope_id":"s","seq":3,"name":"write","kind":"emit","err":{"msg":"denied"}}`,
+				`{"type":"event","id":"x","trace_id":"t","scope_id":"s","seq":4,"name":"exit","kind":"emit","data":{"code":0}}`),
+			map[string]Status{"ok_completes": Insuf, "ok_exits_zero": Insuf, "error_exits_three": Fail},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rep, err := Check(mustParse(t, pipeline), tc.ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for id, want := range tc.want {
+				if got := statuses(rep)[id]; got != want {
+					t.Errorf("%s = %s, want %s: %s", id, got, want, reasonOf(rep, id))
+				}
+			}
+		})
+	}
+
+	t.Run("referenced inside any and on_error.when", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: run
+predicates:
+  strict: "exists(strict_mode)"
+invariants:
+  - id: strict_item_seen
+    assert: "any(item, it.data.ok and strict)"
+  - id: strict_error_stops
+    on_error: step
+    when: "strict and err.code == 1"
+    forbids: [publish]
+`)
+		rep, err := Check(c, mustEvidence(t, strings.Join([]string{meta, root,
+			`{"type":"event","id":"m","trace_id":"t","scope_id":"s","seq":1,"name":"strict_mode","kind":"emit"}`,
+			`{"type":"event","id":"i","trace_id":"t","scope_id":"s","seq":2,"name":"item","kind":"emit","data":{"ok":true}}`,
+			`{"type":"event","id":"e","trace_id":"t","scope_id":"s","seq":3,"name":"step","kind":"emit","err":{"code":1}}`,
+			`{"type":"event","id":"p","trace_id":"t","scope_id":"s","seq":4,"name":"publish","kind":"emit"}`,
+			closeRec}, "\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		if st["strict_item_seen"] != Pass {
+			t.Errorf("strict_item_seen = %s, want PASS: %s", st["strict_item_seen"], reasonOf(rep, "strict_item_seen"))
+		}
+		if st["strict_error_stops"] != Fail {
+			t.Errorf("strict_error_stops = %s, want FAIL: %s", st["strict_error_stops"], reasonOf(rep, "strict_error_stops"))
+		}
+	})
+
+	t.Run("non-boolean predicate is unreadable", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: run
+predicates:
+  how_many: "count(item)"
+invariants:
+  - id: bare
+    assert: "how_many"
+  - id: compared
+    assert: "how_many == 1"
+`)
+		rep, err := Check(c, mustEvidence(t, strings.Join([]string{meta, root,
+			`{"type":"event","id":"i","trace_id":"t","scope_id":"s","seq":1,"name":"item","kind":"emit"}`, closeRec}, "\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"bare", "compared"} {
+			if got := statuses(rep)[id]; got != Insuf {
+				t.Errorf("%s = %s, want INSUF: %s", id, got, reasonOf(rep, id))
+			}
+		}
+	})
+
+	t.Run("degraded event inside a nested predicate downgrades the verdict", func(t *testing.T) {
+		c := mustParse(t, `spec: tract/0.1
+scope: run
+predicates:
+  inner: "exists(probe)"
+  outer: "inner and true"
+invariants:
+  - id: via_when
+    when: "outer"
+    requires: [done]
+  - id: via_assert
+    assert: "outer"
+  - id: unrelated
+    requires: [done]
+`)
+		degraded := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0,"degraded":["probe"]}`
+		rep, err := Check(c, mustEvidence(t, strings.Join([]string{degraded, root,
+			`{"type":"event","id":"p","trace_id":"t","scope_id":"s","seq":1,"name":"probe","kind":"emit"}`,
+			`{"type":"event","id":"d","trace_id":"t","scope_id":"s","seq":2,"name":"done","kind":"emit"}`,
+			closeRec}, "\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := statuses(rep)
+		for _, id := range []string{"via_when", "via_assert"} {
+			if st[id] != Insuf || !strings.Contains(reasonOf(rep, id), `"probe"`) {
+				t.Errorf("%s = %s (%s), want INSUF naming probe", id, st[id], reasonOf(rep, id))
+			}
+		}
+		if st["unrelated"] != Pass {
+			t.Errorf("unrelated = %s, want PASS: %s", st["unrelated"], reasonOf(rep, "unrelated"))
+		}
+	})
+
+	t.Run("diamond-shaped DAG stays fast", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("spec: tract/0.1\nscope: run\npredicates:\n  p0: \"exists(item)\"\n")
+		const depth = 40
+		for i := 1; i <= depth; i++ {
+			fmt.Fprintf(&b, "  p%d: \"p%d and p%d\"\n", i, i-1, i-1)
+		}
+		fmt.Fprintf(&b, "invariants:\n  - id: deep\n    assert: \"p%d\"\n", depth)
+		rep, err := Check(mustParse(t, b.String()), mustEvidence(t, strings.Join([]string{meta, root,
+			`{"type":"event","id":"i","trace_id":"t","scope_id":"s","seq":1,"name":"item","kind":"emit"}`, closeRec}, "\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(rep)["deep"]; got != Pass {
+			t.Fatalf("deep = %s, want PASS: %s", got, reasonOf(rep, "deep"))
+		}
+	})
+}

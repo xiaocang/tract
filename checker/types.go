@@ -13,13 +13,14 @@ const ContractSpec = "tract/0.1"
 
 // Contract is one *.tract.yaml file.
 type Contract struct {
-	Spec        string       `yaml:"spec"`
-	Scope       string       `yaml:"scope"`
-	Description string       `yaml:"description"`
-	HitPolicy   string       `yaml:"hit_policy"` // "first" (default) | "unique"
-	Facts       FactBindings `yaml:"facts"`
-	Rules       []Rule       `yaml:"rules"`
-	Invariants  []Invariant  `yaml:"invariants"`
+	Spec        string            `yaml:"spec"`
+	Scope       string            `yaml:"scope"`
+	Description string            `yaml:"description"`
+	HitPolicy   string            `yaml:"hit_policy"` // "first" (default) | "unique"
+	Facts       FactBindings      `yaml:"facts"`
+	Predicates  PredicateBindings `yaml:"predicates"`
+	Rules       []Rule            `yaml:"rules"`
+	Invariants  []Invariant       `yaml:"invariants"`
 
 	// Dialect names the external runtime dialect that sugar invariants are
 	// desugared against. Anchors maps an event name to a source anchor string
@@ -37,6 +38,11 @@ type Fact struct {
 	From string `yaml:"from"`
 	Path string `yaml:"path"`
 }
+
+// PredicateBindings maps declared predicate names to scope-level boolean
+// expressions in the same micro-syntax as `when`. A predicate may reference
+// facts and other predicates, but not it, err or followed_by outside any(...).
+type PredicateBindings map[string]string
 
 // Rule is one decision branch.
 type Rule struct {

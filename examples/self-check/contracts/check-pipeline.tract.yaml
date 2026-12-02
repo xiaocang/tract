@@ -18,6 +18,8 @@ facts:
   status: { from: tract.verdict.summary, path: status }
   verdict_code: { from: tract.verdict.summary, path: code }
   exit_code: { from: tract.exit, path: code }
+predicates:
+  svg_error: "failed(tract.graph.guard, tract.graph.render, tract.graph.write)"
 invariants:
   - id: plain_contract_skips_dialect_pipeline
     when: "not has_dialect and not has_anchors and not has_dialect_dir"
@@ -45,11 +47,7 @@ invariants:
   # Only without a command-level error. After a verdict, a guard, render or
   # write failure exits 3 instead of the verdict code.
   - id: verdict_code_matches_exit
-    when: >-
-      exists(tract.verdict.summary)
-      and not any(tract.graph.guard, it.err != null)
-      and not any(tract.graph.render, it.err != null)
-      and not any(tract.graph.write, it.err != null)
+    when: "exists(tract.verdict.summary) and not svg_error"
     # Sugar for: preserve [code] from tract.verdict.summary to tract.exit
     verdict_code_preserved_to_exit: {}
 
@@ -59,7 +57,7 @@ invariants:
       stage: tract.dialect.desugar
 
   - id: desugar_error_exits_three
-    when: "any(tract.dialect.desugar, it.err != null)"
+    when: "failed(tract.dialect.desugar)"
     assert: "exit_code == 3"
 
   # The verdict is printed before tract.graph.guard (seq order), which is
@@ -69,10 +67,7 @@ invariants:
       stage: tract.graph.guard
 
   - id: post_verdict_svg_error_exits_three
-    when: >-
-      any(tract.graph.guard, it.err != null)
-      or any(tract.graph.render, it.err != null)
-      or any(tract.graph.write, it.err != null)
+    when: "svg_error"
     assert: "exit_code == 3"
 
   # Single and multi evidence alike: the first snapshot comes from the input

@@ -184,9 +184,7 @@ func prepareFacts(bindings FactBindings) (map[string]factNode, error) {
 		if !validID(name) {
 			return nil, fmt.Errorf("invalid fact name %q", name)
 		}
-		switch name {
-		case "and", "or", "not", "in", "true", "false", "null", "it", "err",
-			"exists", "count", "field", "any", "followed_by", "sum", "contains":
+		if reservedName(name) {
 			return nil, fmt.Errorf("fact name %q is reserved", name)
 		}
 		binding := bindings[name]
@@ -199,6 +197,56 @@ func prepareFacts(bindings FactBindings) (map[string]factNode, error) {
 		facts[name] = factNode{event: binding.From, path: strings.Split(binding.Path, ".")}
 	}
 	return facts, nil
+}
+
+// reservedName reports whether a fact or predicate name would collide with an
+// operator, literal, binding or built-in function of the expression syntax.
+func reservedName(name string) bool {
+	switch name {
+	case "and", "or", "not", "in", "true", "false", "null", "it", "err",
+		"exists", "count", "field", "any", "followed_by", "sum", "contains", "failed":
+		return true
+	}
+	return false
+}
+
+// preparePredicates checks predicate names and compiles every declared
+// predicate, used or not, so a broken or cyclic definition always fails the
+// contract instead of lying dormant until something references it.
+func preparePredicates(bindings PredicateBindings, facts map[string]factNode) (*predicateResolver, error) {
+	if len(bindings) == 0 {
+		return nil, nil
+	}
+	names := make([]string, 0, len(bindings))
+	for name := range bindings {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !validID(name) {
+			return nil, fmt.Errorf("invalid predicate name %q", name)
+		}
+		if reservedName(name) {
+			return nil, fmt.Errorf("predicate name %q is reserved", name)
+		}
+		if _, clash := facts[name]; clash {
+			return nil, fmt.Errorf("predicate %q is also a declared fact; rename one of them", name)
+		}
+		if strings.TrimSpace(bindings[name]) == "" {
+			return nil, fmt.Errorf("predicate %q: expression must not be blank", name)
+		}
+	}
+	r := &predicateResolver{
+		src:   map[string]string(bindings),
+		facts: facts,
+		done:  make(map[string]predicateNode, len(names)),
+	}
+	for _, name := range names {
+		if _, err := r.resolve(name); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
 }
 
 func prepareContract(c *Contract) (*preparedContract, error) {
@@ -225,6 +273,10 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 	}
 
 	facts, err := prepareFacts(c.Facts)
+	if err != nil {
+		return nil, err
+	}
+	preds, err := preparePredicates(c.Predicates, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +311,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 		if len(reqs) == 0 && len(forbs) == 0 {
 			return nil, fmt.Errorf("%s needs requires or forbids", owner)
 		}
-		whenAST, err := parseWhen(r.When, facts)
+		whenAST, err := parseWhen(r.When, facts, preds)
 		if err != nil {
 			return nil, fmt.Errorf("%s: invalid when: %w", owner, err)
 		}
@@ -542,7 +594,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 			if err := rejectForeign("target", inv.Target != ""); err != nil {
 				return nil, err
 			}
-			assertAST, err := parseWhen(inv.Assert, facts)
+			assertAST, err := parseWhen(inv.Assert, facts, preds)
 			if err != nil {
 				return nil, fmt.Errorf("%s: invalid assert: %w", owner, err)
 			}
@@ -555,7 +607,7 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 		}
 
 		if inv.When != "" {
-			whenAST, err := parseWhen(inv.When, facts)
+			whenAST, err := parseWhen(inv.When, facts, preds)
 			if err != nil {
 				return nil, fmt.Errorf("%s: invalid when: %w", owner, err)
 			}
@@ -734,7 +786,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 
 // ruleMatches evaluates one rule's pre-parsed condition in one subtree.
 func ruleMatches(r preparedRule, sub *Subtree, idx *subtreeIndex, degraded map[string]bool) (bool, resolve) {
-	return evalBool(r.whenAST, &evalCtx{sub: sub, idx: idx, degraded: degraded})
+	return evalBool(r.whenAST, &evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}})
 }
 
 // hasAfter reports whether the named event occurred strictly after seq.
@@ -773,7 +825,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		// on_error's `when` is evaluated per error event inside evalOnError, not
 		// here: at subtree level there is no error object to read err.<field> from.
 		if inv.whenAST != nil && inv.kind != primOnError {
-			ok, st := evalBool(inv.whenAST, &evalCtx{sub: sub, idx: idx, degraded: degraded})
+			ok, st := evalBool(inv.whenAST, &evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}})
 			if st == resolveAmbiguous {
 				insufs = append(insufs, fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.when))
 				continue
@@ -833,7 +885,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 				}
 			}
 		case primAssert:
-			ok, st := evalBool(inv.assertAST, &evalCtx{sub: sub, idx: idx, degraded: degraded})
+			ok, st := evalBool(inv.assertAST, &evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}})
 			switch {
 			case st == resolveAmbiguous:
 				insufs = append(insufs, fmt.Sprintf("scope %s: assert %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.assertExpr))
@@ -1018,7 +1070,7 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 			continue
 		}
 		if inv.whenAST != nil {
-			ok, st := evalBool(inv.whenAST, &evalCtx{sub: sub, idx: idx, err: e.Err, degraded: degraded})
+			ok, st := evalBool(inv.whenAST, &evalCtx{sub: sub, idx: idx, err: e.Err, degraded: degraded, preds: map[string]predicateResult{}})
 			if st != resolveFound {
 				// The filter cannot be read for this error, so whether it
 				// required a retry is unknown. Treating it as "did not match"
@@ -1205,12 +1257,21 @@ func collectExprRefs(n node) exprRefs {
 	if n == nil {
 		return refs
 	}
-	walkExprRefs(n, &refs)
+	walkExprRefs(n, &refs, map[string]bool{})
 	return refs
 }
 
-func walkExprRefs(n node, refs *exprRefs) {
+// walkExprRefs collects the events an expression depends on, descending into
+// referenced predicates (each once) so meta.degraded reaches through them.
+func walkExprRefs(n node, refs *exprRefs, seenPreds map[string]bool) {
+	walk := func(child node) { walkExprRefs(child, refs, seenPreds) }
 	switch x := n.(type) {
+	case predicateNode:
+		if seenPreds[x.name] {
+			return
+		}
+		seenPreds[x.name] = true
+		walk(x.expr)
 	case existsNode:
 		refs.staticEvents = append(refs.staticEvents, x.name)
 	case countNode:
@@ -1227,30 +1288,30 @@ func walkExprRefs(n node, refs *exprRefs) {
 	case anyNode:
 		refs.hasOccur = true
 		refs.staticEvents = append(refs.staticEvents, x.event)
-		walkExprRefs(x.pred, refs)
+		walk(x.pred)
 	case followedByNode:
 		refs.hasOccur = true
 		refs.staticEvents = append(refs.staticEvents, x.event)
 	case containsNode:
-		walkExprRefs(x.text, refs)
-		walkExprRefs(x.fragment, refs)
+		walk(x.text)
+		walk(x.fragment)
 	case addNode:
-		walkExprRefs(x.l, refs)
-		walkExprRefs(x.r, refs)
+		walk(x.l)
+		walk(x.r)
 	case pathNode:
 		if len(x.segs) > 0 && x.segs[0] != "err" && x.segs[0] != "it" {
 			refs.legacyPaths = append(refs.legacyPaths, x.segs)
 		}
 	case notNode:
-		walkExprRefs(x.x, refs)
+		walk(x.x)
 	case andNode:
-		walkExprRefs(x.l, refs)
-		walkExprRefs(x.r, refs)
+		walk(x.l)
+		walk(x.r)
 	case orNode:
-		walkExprRefs(x.l, refs)
-		walkExprRefs(x.r, refs)
+		walk(x.l)
+		walk(x.r)
 	case cmpNode:
-		walkExprRefs(x.l, refs)
-		walkExprRefs(x.r, refs)
+		walk(x.l)
+		walk(x.r)
 	}
 }

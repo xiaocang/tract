@@ -42,6 +42,19 @@
         "$ref": "#/$defs/fact"
       }
     },
+    "predicates": {
+      "type": ["object", "null"],
+      "description": "Named scope-level boolean expressions. A predicate may reference facts and other predicates (no cycles), but not it, err or followed_by outside any(...).",
+      "propertyNames": {
+        "$ref": "#/$defs/factName"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": ".*\\S.*",
+        "description": "Closed tract expression; syntax, references and cycles are checked by tract."
+      }
+    },
     "rules": {
       "type": ["array", "null"],
       "items": {
@@ -134,6 +147,7 @@
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
     },
     "factName": {
+      "description": "Name of a fact or predicate: an id that is not an operator, literal, binding or built-in function.",
       "allOf": [
         {
           "$ref": "#/$defs/id"
@@ -156,7 +170,8 @@
               "any",
               "followed_by",
               "sum",
-              "contains"
+              "contains",
+              "failed"
             ]
           }
         }

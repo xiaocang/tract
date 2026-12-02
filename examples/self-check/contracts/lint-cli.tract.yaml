@@ -12,7 +12,7 @@ facts:
 # so such a run turns the rule off (false) instead of making it INSUF.
 invariants:
   - id: lint_parse_error_exits_three
-    when: "any(tract.args.parse, it.err != null) or any(tract.lint.parse, it.err != null)"
+    when: "failed(tract.args.parse, tract.lint.parse)"
     assert: "exit_code == 3"
 
   - id: lint_error_exits_one

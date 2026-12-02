@@ -361,3 +361,49 @@ func (fb *FactBindings) UnmarshalYAML(n *yaml.Node) error {
 	*fb = out
 	return nil
 }
+
+// UnmarshalYAML enforces a strict predicates mapping: string keys, no duplicate
+// names, no merge keys, and string expression values. Blank expressions and
+// naming rules are checked when the contract is prepared, alongside facts.
+func (pb *PredicateBindings) UnmarshalYAML(n *yaml.Node) error {
+	rootLine := n.Line
+	n = aliasTarget(n)
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+		*pb = nil
+		return nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: predicates must be a YAML mapping", rootLine)
+	}
+	out := make(PredicateBindings, len(n.Content)/2)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k := n.Content[i]
+		v := n.Content[i+1]
+		keyLine := k.Line
+		k = aliasTarget(k)
+		if k.Tag == "!!merge" {
+			return fmt.Errorf("line %d: merge key %q is not allowed in predicates", keyLine, k.Value)
+		}
+		if k.Kind != yaml.ScalarNode || (k.Tag != "" && k.Tag != "!!str") {
+			return fmt.Errorf("line %d: predicate name %q must be a string", keyLine, k.Value)
+		}
+		name := k.Value
+		if _, exists := out[name]; exists {
+			return fmt.Errorf("line %d: duplicate predicate %q", keyLine, name)
+		}
+		valLine := v.Line
+		val := aliasTarget(v)
+		if val.Kind == yaml.ScalarNode && val.Tag == "!!null" {
+			return fmt.Errorf("line %d: predicate %q must not be null", valLine, name)
+		}
+		if val.Kind != yaml.ScalarNode || (val.Tag != "" && val.Tag != "!!str") {
+			return fmt.Errorf("line %d: predicate %q must be a string expression", valLine, name)
+		}
+		if strings.TrimSpace(val.Value) == "" {
+			return fmt.Errorf("line %d: predicate %q must not be blank", valLine, name)
+		}
+		out[name] = val.Value
+	}
+	*pb = out
+	return nil
+}

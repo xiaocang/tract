@@ -57,6 +57,7 @@ An executable contract is a single YAML mapping document with unique, known keys
 | `description` | Optional string. |
 | `hit_policy` | Optional `first` (default) or `unique`. |
 | `facts` | Optional mapping of names to event fields for use in expressions (§5.3). An empty mapping or `null` declares no facts. |
+| `predicates` | Optional mapping of names to scope-level boolean expressions for use in expressions (§5.4). An empty mapping or `null` declares no predicates. |
 | `rules` | Optional sequence of decision rules. |
 | `invariants` | Optional sequence of independent checks. |
 | `dialect` | Optional runtime dialect name (§3.3). Sugar invariants are expanded before the checks above apply. |
@@ -195,8 +196,19 @@ A bare dotted path uses the longest prefix that matches a recorded event name in
 | `followed_by(event, minimum)` | Inside `any`, counts occurrences of `event` with `seq` strictly greater than the bound occurrence's. The positive integer literal `minimum` is satisfied once enough occurrences are observed. With a shortfall, `false` requires reliable closure and healthy instrumentation for the name, otherwise `unknown`. |
 | `sum(event, path)` | Exact sum of the numeric field values. Requires reliable closure and healthy instrumentation for the name. The empty set sums to zero. Missing, null, or non-numeric fields yield `unknown`. |
 | `contains(text, fragment)` | Case-sensitive substring test. An empty string fragment is valid. Missing, null, or non-string operands yield `unknown`. |
+| `failed(event, ...)` | Takes one or more event names and is exactly `any(e1, it.err != null) or any(e2, it.err != null) or ...`. An occurrence with a non-null `err` decides `true` before closure. Otherwise `false` requires reliable closure and healthy instrumentation for every name, else `unknown`. Each name registers as a degraded-instrumentation dependency. |
 
 `it.data`, `it.err`, and `followed_by` bind to the nearest enclosing `any`. At the occurrence level, an absent or null `data` or `err` resolves to `null`, an empty object is a distinct value, and a child path through null or an absent key is unknown. `err` and `err.*` are valid only inside `on_error.when`.
+
+### 5.4. Named predicates
+
+A declaration such as `predicates: {graph_ok: "not failed(parse, load) and not graph_error"}` lets a bare `graph_ok` operand stand for that expression wherever an expression is allowed, including inside `any`, inside `on_error.when`, and in another predicate. A predicate always evaluates against the current scope, so it reads the same value inside `any` and `on_error.when` as at the top level.
+
+Each value is a non-blank expression string. Predicate names follow the rule ID grammar, share the reserved words of facts (§5.3), and must not equal a declared fact name. Duplicate keys and YAML merge keys are invalid. As with facts, an event-name argument to a built-in function must not equal a declared predicate name.
+
+A predicate body is a scope-level expression. Outside a nested `any`, it must not use `it.*`, `err`, `err.*`, or `followed_by`. A predicate may reference facts and other predicates in any declaration order, but the references must form a DAG; a self or mutual reference is a contract error. Every declared predicate is compiled, whether or not a rule or invariant uses it.
+
+A reference yields the predicate's three-valued result. A non-boolean body, such as `count(e)`, yields `unknown`. A rule or invariant that references a predicate registers every event its body depends on, transitively through nested predicates, as a degraded-instrumentation dependency (§4).
 
 ## 6. CLI and CI
 
