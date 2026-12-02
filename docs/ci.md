@@ -11,6 +11,26 @@ by tag (the moving major tag `@v1` or an exact release such as `@v1.0.0`).
     evidence: path/to/evidence.jsonl
 ```
 
+Two optional inputs mirror the CLI flags:
+
+| Input | Passed as | Use |
+| --- | --- | --- |
+| `dialect-dir` | `--dialect-dir` | Load or override dialects from your repository. |
+| `svg` | `--svg` | Write the report SVG, for example to upload as a build artifact. |
+
+```yaml
+- uses: xiaocang/tract@v1
+  with:
+    contract: contracts/service.tract.yaml
+    evidence: evidence/run.jsonl
+    dialect-dir: contracts/dialects
+    svg: ${{ runner.temp }}/report.svg
+- uses: actions/upload-artifact@v4
+  with:
+    name: tract-report
+    path: ${{ runner.temp }}/report.svg
+```
+
 The action builds the CLI from its own checkout and runs `tract check` in the
 caller workspace. Relative input paths therefore resolve against the calling
 repository, not the action. The step fails with the CLI's exit code: 1 for a
@@ -36,3 +56,22 @@ produces the same output.
 counterpart for a coding agent: loophole hunting and a five-dimension rubric.
 Keep it out of CI; only the deterministic lint gates a merge.
 
+## Tract checks itself
+
+[`examples/self-check`](../examples/self-check) is a living contract over tract's
+own `check`, `graph` and `lint` commands. It uses the external `tract-self`
+dialect, so CI passes `dialect-dir: examples/self-check/dialects`. The three
+contracts run in the `action` job against the evidence in
+`examples/self-check/evidence`, and the `schema` job validates every
+`examples/**/*.tract.yaml` against `schema/tract-0.1.schema.json`.
+
+The evidence comes from the real call sites in `internal/cli` (an unexported
+stage observer that production leaves nil), not from a log written after the
+process ends. After changing the pipeline, regenerate it with:
+
+```text
+go test ./internal/cli -run TestSelfCheckSamples -update
+```
+
+The default test run only requires the committed samples to keep passing, so a
+moved source line does not break CI.
