@@ -2,6 +2,7 @@ package checker
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -20,33 +21,32 @@ func TestSourceAcceptsValidShapes(t *testing.T) {
 		{name: "missing", extra: "", want: nil},
 		{name: "null", extra: `,"src":null`, want: nil},
 		{name: "full", extra: `,"src":{"file":"a/b.go","line":84,"func":"(*L).Allow"}`, want: &Source{File: "a/b.go", Line: ptrInt64(84), Func: "(*L).Allow"}},
-		{name: "subfields null", extra: `,"src":{"file":null,"line":null,"func":null}`, want: &Source{}},
+		{name: "subfields null", extra: `,"src":{"file":null,"line":null,"func":null,"stack":null,"stack_truncated":null}`, want: &Source{}},
 		{name: "zero line", extra: `,"src":{"file":"a.go","line":0}`, want: &Source{File: "a.go", Line: ptrInt64(0)}},
-		{name: "unknown extra fields", extra: `,"src":{"file":"a.go","line":3,"func":"f","column":12,"module":"m"}`, want: &Source{File: "a.go", Line: ptrInt64(3), Func: "f"}},
+		{name: "unknown extra and case-variant fields", extra: `,"src":{"file":"a.go","line":3,"func":"f","FILE":"ignored","Stack":[1],"column":12,"module":"m"}`, want: &Source{File: "a.go", Line: ptrInt64(3), Func: "f"}},
 		{name: "large int64", extra: `,"src":{"line":9223372036854775807}`, want: &Source{Line: ptrInt64(9223372036854775807)}},
+		{name: "empty stack and false truncated", extra: `,"src":{"file":"a.go","stack":[],"stack_truncated":false}`, want: &Source{File: "a.go"}},
+		{name: "truncated without stack", extra: `,"src":{"stack_truncated":true}`, want: &Source{StackTruncated: true}},
+		{
+			name:  "ordered callers with partial empty zero and max line",
+			extra: `,"src":{"file":"emit.go","func":"Emit","stack":[{"file":"inner.go","line":0,"func":"Inner","extra":"ignored","Line":"ignored"},{},{"line":9223372036854775807,"file":null,"func":"Outer"}],"stack_truncated":true}`,
+			want: &Source{
+				File: "emit.go",
+				Func: "Emit",
+				Stack: []StackFrame{
+					{File: "inner.go", Line: ptrInt64(0), Func: "Inner"},
+					{},
+					{Line: ptrInt64(9223372036854775807), Func: "Outer"},
+				},
+				StackTruncated: true,
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := mustEvidence(t, eventLine(tc.extra))
 			got := ev.Subtrees[0].Events[0].Src
-			if tc.want == nil {
-				if got != nil {
-					t.Fatalf("Src = %+v, want nil", got)
-				}
-				return
-			}
-			if got == nil {
-				t.Fatalf("Src = nil, want %+v", tc.want)
-			}
-			if got.File != tc.want.File || got.Func != tc.want.Func {
-				t.Fatalf("Src = %+v, want %+v", got, tc.want)
-			}
-			switch {
-			case tc.want.Line == nil && got.Line != nil:
-				t.Fatalf("Line = %d, want nil", *got.Line)
-			case tc.want.Line != nil && got.Line == nil:
-				t.Fatalf("Line = nil, want %d", *tc.want.Line)
-			case tc.want.Line != nil && *got.Line != *tc.want.Line:
-				t.Fatalf("Line = %d, want %d", *got.Line, *tc.want.Line)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Src = %#v, want %#v", got, tc.want)
 			}
 		})
 	}
@@ -54,26 +54,43 @@ func TestSourceAcceptsValidShapes(t *testing.T) {
 
 func TestSourceRejectsInvalidShapes(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		extra string
+		name     string
+		extra    string
+		wantPath string
 	}{
-		{"src is a string", `,"src":"a.go"`},
-		{"src is a list", `,"src":[1]`},
-		{"src is a number", `,"src":7`},
-		{"file is a number", `,"src":{"file":7}`},
-		{"file is an object", `,"src":{"file":{}}`},
-		{"func is a boolean", `,"src":{"func":true}`},
-		{"line is a string", `,"src":{"line":"84"}`},
-		{"line is a float", `,"src":{"line":84.5}`},
-		{"line is an exponent", `,"src":{"line":1e2}`},
-		{"line is negative", `,"src":{"line":-1}`},
-		{"line overflows int64", `,"src":{"line":9223372036854775808}`},
-		{"line is an object", `,"src":{"line":{}}`},
+		{"src is a string", `,"src":"a.go"`, `"src"`},
+		{"src is a list", `,"src":[1]`, `"src"`},
+		{"src is a number", `,"src":7`, `"src"`},
+		{"file is a number", `,"src":{"file":7}`, `"src.file"`},
+		{"file is an object", `,"src":{"file":{}}`, `"src.file"`},
+		{"func is a boolean", `,"src":{"func":true}`, `"src.func"`},
+		{"line is a string", `,"src":{"line":"84"}`, `"src.line"`},
+		{"line is a float", `,"src":{"line":84.5}`, `"src.line"`},
+		{"line is an exponent", `,"src":{"line":1e2}`, `"src.line"`},
+		{"line is negative", `,"src":{"line":-1}`, `"src.line"`},
+		{"line overflows int64", `,"src":{"line":9223372036854775808}`, `"src.line"`},
+		{"line is an object", `,"src":{"line":{}}`, `"src.line"`},
+		{"stack is an object", `,"src":{"stack":{}}`, `"src.stack"`},
+		{"stack is a string", `,"src":{"stack":"bad"}`, `"src.stack"`},
+		{"stack element is null", `,"src":{"stack":[null]}`, `"src.stack[0]"`},
+		{"stack element is a number", `,"src":{"stack":[1]}`, `"src.stack[0]"`},
+		{"stack frame file is number", `,"src":{"stack":[{"file":7}]}`, `"src.stack[0].file"`},
+		{"stack frame func is bool", `,"src":{"stack":[{"func":false}]}`, `"src.stack[0].func"`},
+		{"stack frame line is string", `,"src":{"stack":[{"line":"10"}]}`, `"src.stack[0].line"`},
+		{"stack frame line is float", `,"src":{"stack":[{"line":1.5}]}`, `"src.stack[0].line"`},
+		{"stack frame line is exponent", `,"src":{"stack":[{"line":1e2}]}`, `"src.stack[0].line"`},
+		{"stack frame line is negative", `,"src":{"stack":[{"line":-2}]}`, `"src.stack[0].line"`},
+		{"stack frame line overflows int64", `,"src":{"stack":[{"line":9223372036854775808}]}`, `"src.stack[0].line"`},
+		{"stack_truncated is string", `,"src":{"stack_truncated":"true"}`, `"src.stack_truncated"`},
+		{"stack_truncated is number", `,"src":{"stack_truncated":1}`, `"src.stack_truncated"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseEvidence(strings.NewReader(eventLine(tc.extra)))
 			if err == nil {
 				t.Fatalf("parseEvidence accepted %s", tc.extra)
+			}
+			if !strings.Contains(err.Error(), tc.wantPath) {
+				t.Fatalf("err = %q, want path %s", err.Error(), tc.wantPath)
 			}
 		})
 	}
@@ -87,11 +104,15 @@ func TestHistoricalEvidenceWithoutSrcStillParses(t *testing.T) {
 }
 
 func TestRawJSONPreservesUnknownFields(t *testing.T) {
-	line := `{"type":"event","id":"s_1","trace_id":"t_1","scope_id":"s_1","seq":1,"name":"work","kind":"scope","custom":{"nested":true},"src":{"file":"a.go","line":2}}`
+	line := `{"type":"event","id":"s_1","trace_id":"t_1","scope_id":"s_1","seq":1,"name":"work","kind":"scope","custom":{"nested":true},"src":{"file":"a.go","line":2,"stack":[{"file":"b.go","func":"Inner","note":"first"},{"file":"c.go","func":"Outer","note":"second"}]}}`
 	ev := mustEvidence(t, meta+"\n"+line+"\n"+`{"type":"close","trace_id":"t_1","scope_id":"s_1","complete":true,"pending_async":0,"note":"kept"}`)
 	event := ev.Subtrees[0].Events[0]
 	if !strings.Contains(event.RawJSON, `"custom":{"nested":true}`) {
 		t.Fatalf("RawJSON lost an unknown field: %s", event.RawJSON)
+	}
+	wantStack := `"stack":[{"file":"b.go","func":"Inner","note":"first"},{"file":"c.go","func":"Outer","note":"second"}]`
+	if !strings.Contains(event.RawJSON, wantStack) {
+		t.Fatalf("RawJSON lost stack order or unknown frame members: %s", event.RawJSON)
 	}
 	var roundTrip map[string]any
 	if err := json.Unmarshal([]byte(event.RawJSON), &roundTrip); err != nil {

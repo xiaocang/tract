@@ -45,7 +45,7 @@ func TestFrameSignaturesAggregateByFuncAndFileIgnoringLine(t *testing.T) {
 		sourceEvent("d", "store.incr", "root", "local.go", "", 7),
 		sourceEvent("e", "store.incr", "root", "", "", 0),
 	}
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestFrameSignaturesOrderByCountFirst(t *testing.T) {
 		sourceEvent("b", "x", "root", "a.go", "alpha", 1),
 		sourceEvent("c", "x", "root", "a.go", "alpha", 2),
 	}
-	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestFrameSignaturesTieBreakIsDeterministic(t *testing.T) {
 		for index, fn := range order {
 			events = append(events, sourceEvent(string(rune('a'+index)), "x", "root", fn+".go", fn, 1))
 		}
-		model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+		model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func TestSyntheticNodesAreNotUnannotated(t *testing.T) {
 	root := &checker.Event{ID: "root", Name: "run", Kind: "scope"}
 	detached := &checker.Event{ID: "d", Name: "orphan", Kind: "emit", ParentID: "missing"}
 	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, detached}, Close: &checker.Close{Complete: true}}
-	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}}})
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestRenderUsesPerFileSourceOverlay(t *testing.T) {
 			},
 		}
 	}
-	svg, err := Render([]Input{makeInput("one.jsonl", "one/root.go"), makeInput("two.jsonl", "two/root.go")})
+	svg, err := Render([]Input{makeInput("one.jsonl", "one/root.go"), makeInput("two.jsonl", "two/root.go")}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestTimelineSeqComesFromInt64NotRawJSON(t *testing.T) {
 	big := &checker.Event{ID: "b", Name: "mark", Kind: "emit", ParentID: "s", Seq: 1 << 62, RawJSON: `{"type":"event","id":"b"}`}
 	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, big}, Close: &checker.Close{Complete: true}}
 	occ := normalizeScope(scope)
-	details, err := buildTimeline(Input{}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil)
+	details, err := buildTimeline(Input{}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,12 +181,20 @@ func TestTimelineSeqComesFromInt64NotRawJSON(t *testing.T) {
 }
 
 func TestTimelineCarriesMergedSource(t *testing.T) {
+	line := int64(20)
 	root := &checker.Event{ID: "root", Name: "run", Kind: "scope"}
 	child := &checker.Event{ID: "c", Name: "mark", Kind: "emit", ParentID: "root", Src: &checker.Source{File: "native.go", Func: "Native"}}
 	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, child}, Close: &checker.Close{Complete: true}}
 	occ := normalizeScope(scope)
-	overlay := map[SourceKey]*checker.Source{{ScopeID: "s", EventID: "c"}: {File: "anchor.go", Func: "Anchored"}}
-	details, err := buildTimeline(Input{Sources: overlay}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil)
+	overlay := map[SourceKey]*checker.Source{
+		{ScopeID: "s", EventID: "c"}: {
+			File:           "anchor.go",
+			Func:           "Anchored",
+			Stack:          []checker.StackFrame{{File: "caller.go", Func: "Call", Line: &line}},
+			StackTruncated: true,
+		},
+	}
+	details, err := buildTimeline(Input{Sources: overlay}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,17 +207,43 @@ func TestTimelineCarriesMergedSource(t *testing.T) {
 			childIndex = index
 		}
 	}
-	if childIndex < 0 || details.events[childIndex].Src == nil || details.events[childIndex].Src.File != "anchor.go" {
-		t.Fatalf("overlay did not win: %+v", details.events[childIndex].Src)
+	got := details.events[childIndex].Src
+	if childIndex < 0 || got == nil || got.File != "anchor.go" || !got.StackTruncated || len(got.Stack) != 1 || got.Stack[0].Func != "Call" {
+		t.Fatalf("overlay did not win with callers: %+v", got)
 	}
 	if child.Src.File != "native.go" {
 		t.Fatal("overlay mutated checker.Event")
 	}
 }
 
+func TestTimelineMarksContractProofAndAncestors(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", Seq: 1}
+	mid := &checker.Event{ID: "mid", ParentID: "root", Name: "step.mid", Kind: "emit", Seq: 2}
+	target := &checker.Event{ID: "target", ParentID: "mid", Name: "step.done", Kind: "emit", Seq: 3}
+	noise := &checker.Event{ID: "noise", ParentID: "root", Name: "step.noise", Kind: "emit", Seq: 4}
+	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, mid, target, noise}, Close: &checker.Close{Complete: true}}
+	contract := &checker.Contract{
+		Spec:       checker.ContractSpec,
+		Scope:      "run",
+		Invariants: []checker.Invariant{{ID: "must_done", Requires: []string{"step.done"}}},
+	}
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}, Contract: contract}}, ViewEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := model.Files[0].Scopes[0].Events
+	wantProof := []bool{true, true, true, false}
+	for i, want := range wantProof {
+		got := events[i].Flags&8 != 0
+		if got != want {
+			t.Errorf("event[%d] proof flag = %t, want %t", i, got, want)
+		}
+	}
+}
+
 func TestStaticSVGDefaultsToEventLabels(t *testing.T) {
 	events := []*checker.Event{sourceEvent("a", "rate_limit.apply", "root", "rate_limit.go", "(*RateLimiter).Allow", 84)}
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +271,7 @@ func TestLayoutConstantsStayConsistent(t *testing.T) {
 		t.Fatalf("overview top %d does not follow the status box", overviewTop)
 	}
 	// The rendered SVG must use the same constants, not stale literals.
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith()}}}})
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith()}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +318,7 @@ func TestMixedLineGroupShowsOnlyTheFile(t *testing.T) {
 }
 
 func TestUnannotatedSourcesKeepTheStatusSlotBlank(t *testing.T) {
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith()}}}})
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith()}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +339,7 @@ func TestFileOnlyFramesAggregateFilesInGo(t *testing.T) {
 		sourceEvent("e", "x", "root", "svc/b.go", "", 3),
 		sourceEvent("f", "x", "root", "svc/c.go", "Fn", 9),
 	}
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +378,7 @@ func TestStaticSVGEmitsWideFrameSignatureTspan(t *testing.T) {
 		sourceEvent("b", "store.incr", "root", "local.go", "LocalStore.Incr", 7),
 		sourceEvent("c", "store.incr", "root", "redis.go", "RedisStore.Incr", 10),
 	}
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +416,7 @@ func TestRootlessSyntheticNodeIsNotUnannotated(t *testing.T) {
 	child.Seq = 2
 	head := &checker.Event{ID: "head", Name: "head", Kind: "emit", Seq: 1}
 	scope := &checker.Subtree{ScopeID: "rootless", Events: []*checker.Event{head, child}, Close: &checker.Close{Complete: true}}
-	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}}})
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}

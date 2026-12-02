@@ -7,6 +7,14 @@ import (
 	"github.com/xiaocang/tract/checker"
 )
 
+// View selects how the overview icicle arranges frames.
+type View string
+
+const (
+	ViewEvents View = "events"
+	ViewStack  View = "stack"
+)
+
 // SourceKey identifies one event inside one evidence file.
 type SourceKey struct {
 	ScopeID string
@@ -25,6 +33,7 @@ type Input struct {
 	Report   *checker.Report
 	Contract *checker.Contract
 	Sources  map[SourceKey]*checker.Source
+	EmptyMessage string
 }
 
 // source resolves the display source for one event: the overlay wins, and pure

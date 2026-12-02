@@ -12,6 +12,7 @@ import (
 type timelineEvent struct {
 	// JSON is the original record, unmodified, for Inspect / Copy JSON.
 	JSON string `json:"json"`
+	Name string `json:"name"`
 	// Seq is the event's int64 seq formatted in Go. The front end must not
 	// scrape "seq" out of JSON: the original record keeps its field order, so a
 	// nested data.seq can appear before the top-level one.
@@ -40,8 +41,12 @@ type timelineDetails struct {
 	links      []timelineLink
 }
 
-func buildTimeline(input Input, scope *checker.Subtree, events []*checker.Event, root int, parents []int, unresolved []bool, report *checker.Report) (timelineDetails, error) {
+func buildTimeline(input Input, scope *checker.Subtree, events []*checker.Event, root int, parents []int, unresolved []bool, report *checker.Report, contractRefs map[string]bool) (timelineDetails, error) {
 	result := timelineDetails{incomplete: !scope.Closed(), closeError: scope.Close != nil && scope.Close.Err != nil, links: []timelineLink{}}
+	var proof []bool
+	if input.Contract != nil && scope.Root != nil && scope.Root.Name == input.Contract.Scope && len(contractRefs) > 0 {
+		proof = markProofEvents(events, root, parents, contractRefs)
+	}
 	if report != nil {
 		result.verdict = scopeVerdict(Input{Report: report}, scope, 1)
 	} else {
@@ -95,7 +100,10 @@ func buildTimeline(input Input, scope *checker.Subtree, events []*checker.Event,
 		if event.Err != nil {
 			flags |= 2
 		}
-		result.events[i] = timelineEvent{JSON: encoded, Seq: strconv.FormatInt(event.Seq, 10), Src: input.source(scope.ScopeID, event), Flags: flags}
+		if len(proof) > i && proof[i] {
+			flags |= 8
+		}
+		result.events[i] = timelineEvent{JSON: encoded, Name: event.Name, Seq: strconv.FormatInt(event.Seq, 10), Src: input.source(scope.ScopeID, event), Flags: flags}
 		if i != root {
 			span := spans[event.ID]
 			result.events[i].Slot = []int{span.first, span.last, rows[event.ID]}
@@ -167,6 +175,18 @@ func buildTimeline(input Input, scope *checker.Subtree, events []*checker.Event,
 		result.ghost = ghostReason(input, scope, report)
 	}
 	return result, nil
+}
+
+func markProofEvents(events []*checker.Event, root int, parents []int, refs map[string]bool) []bool {
+	proof := make([]bool, len(events))
+	for i, event := range events {
+		if i == root || refs[event.Name] {
+			for cur := i; cur >= 0 && !proof[cur]; cur = parents[cur] {
+				proof[cur] = true
+			}
+		}
+	}
+	return proof
 }
 
 func eventMap(events []*checker.Event) map[string]*checker.Event {

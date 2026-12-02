@@ -105,6 +105,88 @@ func TestParseCheckArgsRejectsBadFlags(t *testing.T) {
 	}
 }
 
+func TestParseGraphArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantFiles  []string
+		wantOutput string
+		wantView   graph.View
+		wantScopes []string
+		wantProof  bool
+	}{
+		{
+			name:       "flags before and interleaved",
+			args:       []string{"--view=stack", "a.jsonl", "--scope", "s1", "b.jsonl", "--output=-", "--scope=order.flow", "--contract", "c.yaml", "--dialect-dir=d", "--proof-only"},
+			wantFiles:  []string{"a.jsonl", "b.jsonl"},
+			wantOutput: "-",
+			wantView:   graph.ViewStack,
+			wantScopes: []string{"s1", "order.flow"},
+			wantProof:  true,
+		},
+		{
+			name:       "defaults and short -o",
+			args:       []string{"a.jsonl", "-o", "out.svg"},
+			wantFiles:  []string{"a.jsonl"},
+			wantOutput: "out.svg",
+			wantView:   graph.ViewEvents,
+		},
+		{
+			name:       "literal dash positional filename",
+			args:       []string{"-", "-o", "out.svg"},
+			wantFiles:  []string{"-"},
+			wantOutput: "out.svg",
+			wantView:   graph.ViewEvents,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseGraphArgs(tc.args)
+			if err != nil {
+				t.Fatalf("parseGraphArgs(%v): %v", tc.args, err)
+			}
+			if len(got.evidencePaths) != len(tc.wantFiles) || got.outputPath != tc.wantOutput || got.view != tc.wantView || got.proofOnly != tc.wantProof {
+				t.Fatalf("parseGraphArgs(%v) = %+v", tc.args, got)
+			}
+			for i, f := range tc.wantFiles {
+				if got.evidencePaths[i] != f {
+					t.Fatalf("file[%d] = %q, want %q", i, got.evidencePaths[i], f)
+				}
+			}
+			for _, s := range tc.wantScopes {
+				if _, ok := got.scopeSelectors[s]; !ok {
+					t.Fatalf("missing scope selector %q in %+v", s, got.scopeSelectors)
+				}
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing evidence", []string{"-o", "out.svg"}, "at least one evidence file"},
+		{"missing output", []string{"a.jsonl"}, "needs -o or --output"},
+		{"duplicate output alias", []string{"a.jsonl", "-o", "a.svg", "--output", "b.svg"}, "more than once"},
+		{"duplicate view", []string{"a.jsonl", "-o", "a.svg", "--view", "events", "--view=stack"}, "more than once"},
+		{"invalid view", []string{"a.jsonl", "-o", "a.svg", "--view", "flame"}, "invalid graph view"},
+		{"unknown flag", []string{"a.jsonl", "-o", "a.svg", "--svg", "b.svg"}, "unknown flag"},
+		{"missing value", []string{"a.jsonl", "-o"}, "needs a value"},
+		{"missing value before next flag", []string{"a.jsonl", "--scope", "-o", "a.svg"}, "needs a value"},
+		{"blank value", []string{"a.jsonl", "-o", "   "}, "non-empty value"},
+		{"dialect-dir without contract", []string{"a.jsonl", "-o", "a.svg", "--dialect-dir", "d"}, "--dialect-dir requires --contract"},
+		{"proof-only without contract", []string{"a.jsonl", "-o", "a.svg", "--proof-only"}, "--proof-only requires --contract"},
+		{"proof-only with value", []string{"a.jsonl", "-o", "a.svg", "--contract", "c.yaml", "--proof-only=true"}, "does not take a value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseGraphArgs(tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("parseGraphArgs(%v) err=%v, want substring %q", tc.args, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckValidatesDialectWithoutSVG(t *testing.T) {
 	dir := t.TempDir()
 	dd := sugarDialectDir(t)
@@ -343,7 +425,7 @@ invariants:
 	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"flow","sdk":"test","ts":0}
 {"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"order.flow","kind":"scope"}
 {"type":"event","id":"open","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"cart.open","kind":"emit"}
-{"type":"event","id":"pay","parent_id":"s","data":{"seq":99},"trace_id":"t","scope_id":"s","seq":3,"name":"pay.submit","kind":"emit","unknown":"kept"}
+{"type":"event","id":"pay","parent_id":"s","data":{"seq":99},"trace_id":"t","scope_id":"s","seq":3,"name":"pay.submit","kind":"emit","unknown":"kept","src":{"stack":[{"file":"app/checkout.ts","func":"Checkout.submit","line":21,"note":"keep"}],"stack_truncated":true}}
 {"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
 `)
 	svg := filepath.Join(dir, "out.svg")
@@ -368,6 +450,12 @@ invariants:
 			}
 			if event.Src == nil || event.Src.Func != "Pay.submit" || event.Src.Line == nil || *event.Src.Line != 84 {
 				t.Fatalf("backfilled source = %+v", event.Src)
+			}
+			if !event.Src.StackTruncated || len(event.Src.Stack) != 1 || event.Src.Stack[0].Func != "Checkout.submit" || event.Src.Stack[0].Line == nil || *event.Src.Stack[0].Line != 21 {
+				t.Fatalf("native callers lost during backfill: %+v", event.Src)
+			}
+			if !strings.Contains(event.JSON, `"note":"keep"`) {
+				t.Fatalf("raw JSON lost unknown caller field: %s", event.JSON)
 			}
 		}
 	}
@@ -398,14 +486,28 @@ func TestGraphModeIgnoresContractsAndDialects(t *testing.T) {
 // types unexported.
 type svgModel struct {
 	Files []struct {
+		Report *checker.Report `json:"report"`
 		Scopes []struct {
+			ID     string  `json:"id"`
+			Close  *string `json:"close"`
 			Events []struct {
-				JSON string          `json:"json"`
-				Seq  string          `json:"seq"`
-				Src  *checker.Source `json:"src"`
+				JSON  string          `json:"json"`
+				Seq   string          `json:"seq"`
+				Src   *checker.Source `json:"src"`
+				Flags int             `json:"flags"`
 			} `json:"events"`
 		} `json:"scopes"`
 	} `json:"files"`
+	Frames []struct {
+		Name      string `json:"name"`
+		Parent    int    `json:"parent"`
+		Synthetic string `json:"synthetic"`
+		Refs      []struct {
+			Scope  int `json:"scope"`
+			Event  int `json:"event"`
+			Caller int `json:"caller"`
+		} `json:"refs"`
+	} `json:"frames"`
 }
 
 func readSVGModel(t *testing.T, path string) svgModel {
@@ -414,6 +516,11 @@ func readSVGModel(t *testing.T, path string) svgModel {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return readSVGModelBytes(t, data)
+}
+
+func readSVGModelBytes(t *testing.T, data []byte) svgModel {
+	t.Helper()
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	for {
 		token, err := decoder.Token()

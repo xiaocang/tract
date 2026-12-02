@@ -84,6 +84,16 @@ than showing a bare unannotated count. Signatures, search hits and the source
 card all follow the active verdict, rule and **Hide PASS** filters, so a
 signature that only occurs in a hidden scope never appears on a visible frame.
 
+**View: Events** and **View: Stack** switch between recorded event lineage
+and recorded caller paths in the same SVG. Use `--view stack` to start in the
+stack view. That view starts with the outermost recorded caller on top and
+folds shared call paths by function and file. Each event with recorded callers
+contributes one sample. Select a call frame to see the events behind it.
+Bars show `function@relative/path:line`. A shared frame shows a line only when
+all visible samples agree. Narrow bars give the function and location separate
+widths and omit the start of each field as needed. Hover a frame or select it
+to see full paths, function names, and observed lines.
+
 A contract may declare a `dialect` for runtime syntax sugar and `anchors` to
 backfill display-only source locations; see [dialects and sugar](docs/spec.md#33-dialects-and-sugar).
 Add `--dialect-dir <dir>` to load or override a dialect from your own project.

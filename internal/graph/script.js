@@ -1,7 +1,6 @@
 (() => {
   const svg = document.documentElement;
   const model = JSON.parse(document.getElementById('graph-data').textContent);
-  const frames = model.frames || [];
   const files = model.files || [];
   const overview = document.getElementById('overview');
   const footer = document.getElementById('footer');
@@ -9,13 +8,41 @@
   const title = document.getElementById('drawer-title');
   const statusSummary = document.getElementById('status-summary');
   const statusSource = document.getElementById('status-source');
+  const viewControl = document.getElementById('controls-view-mode');
   const labelControl = document.getElementById('controls-label-mode');
   const box = document.getElementById('drawer-json');
   const ns = 'http://www.w3.org/2000/svg';
   const html = 'http://www.w3.org/1999/xhtml';
   const originalHeight = Number(svg.getAttribute('viewBox').split(/\s+/)[3]);
-  const elements = [];
-  const base = [];
+  const origFooterTop = Number(footer.dataset.top || 0);
+  const footerHeight = Number(footer.dataset.bottom || 0) - origFooterTop;
+  let currentFooterBottom = Number(footer.dataset.bottom || 0);
+  let currentOverviewHeight = originalHeight;
+  const initialView = model.view === 'stack' ? 'stack' : 'events';
+  const altView = initialView === 'stack' ? 'events' : 'stack';
+  let activeView = initialView;
+  files.forEach(file => { file.roots ||= []; file.altRoots ||= []; file.scopes ||= []; });
+  const viewState = {
+    [initialView]: {
+      frames: model.frames || [],
+      roots: files.map(f => f.roots),
+      elements: [],
+      base: [],
+      built: true,
+      prefix: 'frame',
+    },
+    [altView]: {
+      frames: model.altFrames || [],
+      roots: files.map(f => f.altRoots),
+      elements: [],
+      base: [],
+      built: false,
+      prefix: 'alt-frame',
+    },
+  };
+  let frames = viewState[initialView].frames;
+  let elements = viewState[initialView].elements;
+  let base = viewState[initialView].base;
   for (const el of overview.querySelectorAll('.flame-frame[data-frame]')) {
     const id = Number(el.dataset.frame);
     if (!Number.isInteger(id) || id < 0) continue;
@@ -27,10 +54,8 @@
   let message = 'Click a frame to inspect';
   let labelMode = 'Event';
   let timelineLabels = [];
-  const geometry = [];
-  let filterControl, ruleFilterControl, hideControl, verdict = '', ruleFilter = '', hidePass = false;
-  files.forEach(file => { file.roots ||= []; file.scopes ||= []; });
-
+  let geometry = [];
+  let filterControl, ruleFilterControl, hideControl, proofControl, verdict = '', ruleFilter = '', hidePass = false, proofOnly = false;
   function activate(el, action) {
     el.addEventListener('click', action);
     el.addEventListener('keydown', e => {
@@ -43,14 +68,40 @@
     if (!ruleFilter && verdict && (scope.verdict || 'Unrated') !== verdict) return false;
     return !(hidePass && scope.verdict === 'PASS');
   }
-  function refs(frame) { return (frame.refs || []).filter(ref => visible(files[frame.file], files[frame.file].scopes[ref.scope])); }
-  function weight(frame) { return refs(frame).reduce((sum, ref) => sum + ref.weight, 0); }
+  function refs(frame) {
+    if (proofOnly && frame.synthetic === 'unresolved') {
+      const scopes = new Set();
+      for (const id of frame.children || []) {
+        for (const ref of refs(frames[id])) scopes.add(ref.scope);
+      }
+      return (frame.refs || []).filter(ref => scopes.has(ref.scope));
+    }
+    return (frame.refs || []).filter(ref => {
+      const file = files[frame.file], scope = file.scopes[ref.scope];
+      if (!visible(file, scope)) return false;
+      if (!proofOnly) return true;
+      if (ref.event < 0) return false;
+      return Boolean(scope.events[ref.event].flags & 8);
+    });
+  }
+  function weight(frame) {
+    if (proofOnly && frame.synthetic === 'unresolved') {
+      return (frame.children || []).reduce((sum, id) => sum + weight(frames[id]), 0);
+    }
+    return refs(frame).reduce((sum, ref) => sum + ref.weight, 0);
+  }
   // frameSignatures is the same (func, file) distribution the Go side computes,
   // but restricted to the refs that survive the active Verdict / Rule / Hide
   // PASS filter, so search and Hover never report a signature that only occurs
   // in a hidden scope. The cache is reset whenever a filter can change refs().
   let signatureCache = new WeakMap();
   function invalidateSignatures() { signatureCache = new WeakMap(); }
+  function isCodeFrame(frame) {
+    return frame.synthetic === 'call';
+  }
+  function refEvent(frame, ref) {
+    return files[frame.file].scopes[ref.scope].events[ref.event];
+  }
   function frameSignatures(frame) {
     const cached = signatureCache.get(frame);
     if (cached) return cached;
@@ -58,7 +109,7 @@
     let unannotated = 0;
     for (const ref of refs(frame)) {
       if (ref.event < 0) continue;
-      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      const src = refEvent(frame, ref).src;
       if (!src || !src.func) { unannotated++; continue; }
       const key = `${src.func}\u0000${src.file || ''}`;
       let entry = groups.get(key);
@@ -99,17 +150,18 @@
     const chars = Array.from(text);
     return chars.length <= limit ? text : chars.slice(0, limit - 1).join('') + '…';
   }
-  function fitLabel(text, value, width, suffix = '', atomic = false) {
+  function fitLabel(text, value, width, suffix = '', atomic = false, keepTail = false) {
     const measure = (part, extra) => { text.textContent = part + extra; return text.getComputedTextLength(); };
     if (measure(value, suffix) <= width - 8) return;
     if (atomic) { text.textContent = ''; return; }
     const chars = Array.from(value);
-    let low = 0, high = chars.length;
+    const shorten = count => keepTail ? '…' + chars.slice(chars.length - count).join('') : chars.slice(0, count).join('') + '…';
+    let low = 0, high = chars.length - 1;
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (measure(chars.slice(0, mid).join('') + '…', suffix) <= width - 8) low = mid; else high = mid - 1;
+      if (measure(shorten(mid), suffix) <= width - 8) low = mid; else high = mid - 1;
     }
-    text.textContent = low === 0 ? '' : chars.slice(0, low).join('') + (low < chars.length ? '…' : '') + suffix;
+    if ((!keepTail && low === 0) || measure(shorten(low), suffix) > width - 8) text.textContent = '';
   }
   // Event labels show the event name plus a lightly styled primary signature
   // on wide frames; Signature labels show the primary signature itself. Both
@@ -153,10 +205,50 @@
     }
     setParts(text, shown);
   }
-  function renderFrameLabel(frame, text, width) {
+  function stackLabelParts(frame, line) {
+    const { func, file } = frame.location;
+    if (file) return [func || '', func ? '@' : '', line ? `${file}:${line}` : file];
+    if (line) return [func || '', func ? ' · ' : '', `line ${line}`];
+    return [frame.name, '', ''];
+  }
+  function stackLabel(frame, line) {
+    return stackLabelParts(frame, line).join('');
+  }
+  function fitStackLabel(text, frame, line, width) {
+    const [func, separator, location] = stackLabelParts(frame, line);
+    const measure = value => { text.textContent = value; return text.getComputedTextLength(); };
+    const full = func + separator + location;
+    const limit = width - 8;
+    if (measure(full) <= limit) return;
+    if (!separator) {
+      fitLabel(text, full, width, '', false, true);
+      return;
+    }
+    const available = limit - measure(separator);
+    const fullFunc = measure(func), fullLocation = measure(location), ellipsis = measure('…');
+    const minFunc = Math.min(ellipsis, fullFunc), minLocation = Math.min(ellipsis, fullLocation);
+    if (available < minFunc + minLocation) {
+      text.textContent = '';
+      return;
+    }
+    const functionWidth = Math.min(fullFunc, available - minLocation, Math.max(minFunc, available / 2, available - fullLocation));
+    fitLabel(text, func, functionWidth + 8, '', false, true);
+    const shortFunc = text.textContent;
+    fitLabel(text, location, available - functionWidth + 8, '', false, true);
+    text.textContent = shortFunc + separator + text.textContent;
+  }
+  function commonStackLine(visibleRefs) {
+    const line = visibleRefs[0]?.line;
+    return line && visibleRefs.every(ref => ref.line === line) ? line : '';
+  }
+  function renderFrameLabel(frame, text, width, stackLine = '') {
     if (frame.ordinal > 1) { fitLabel(text, `#${frame.ordinal}`, width, '', true); return; }
     const name = frame.name || '(unnamed event)';
     const ordinal = frame.ordinal ? ' #1' : '';
+    if (isCodeFrame(frame)) {
+      fitStackLabel(text, frame, stackLine, width);
+      return;
+    }
     const list = frameSignatures(frame).signatures, primary = list[0], extra = Math.max(0, list.length - 1);
     if (labelMode === 'Signature') {
       if (!primary) { fitLabel(text, name, width, ordinal); return; }
@@ -168,10 +260,6 @@
       { prefix: '', value: name + ordinal },
       { prefix: ' · ', value: signatureText(primary.func, extra), className: 'frame-sig' },
     ], width);
-  }
-  function descendant(id, ancestor) {
-    for (let parent = frames[id].parent; parent >= 0; parent = frames[parent].parent) if (parent === ancestor) return true;
-    return false;
   }
   function updateFrame(id, x, width, shown, ancestor) {
     const frame = frames[id], el = elements[id], rect = el.querySelector('rect');
@@ -186,21 +274,38 @@
     geometry[id] = { x, width };
     const visibleRefs = refs(frame), scopeIDs = new Set(visibleRefs.map(ref => ref.scope));
     const scopeList = [...scopeIDs].map(index => files[frame.file].scopes[index]);
-    const violation = visibleRefs.some(ref => ref.event >= 0 && (files[frame.file].scopes[ref.scope].events[ref.event].flags & 4));
+    const violation = !isCodeFrame(frame) && visibleRefs.some(ref => ref.event >= 0 && (files[frame.file].scopes[ref.scope].events[ref.event].flags & 4));
     const counts = { FAIL: 0, INSUF: 0, PASS: 0 };
     for (const scope of scopeList) if (scope.verdict) counts[scope.verdict]++;
     const severity = ['FAIL', 'INSUF', 'PASS'].find(key => counts[key]) || '';
     colorFrame(el, severity, severity ? counts[severity] / scopeIDs.size : 0, violation);
     el.classList.toggle('incomplete', scopeList.some(scope => scope.incomplete));
-    el.setAttribute('aria-label', `${name(frame)} ${frame.kind}, ${scopeIDs.size} scopes`);
+    const stackLine = isCodeFrame(frame) ? commonStackLine(visibleRefs) : '';
+    const fullLabel = isCodeFrame(frame) ? stackLabel(frame, stackLine) : name(frame);
+    el.setAttribute('aria-label', `${fullLabel} ${frame.kind}, ${scopeIDs.size} scopes`);
+    if (isCodeFrame(frame)) el.querySelector('title').textContent = fullLabel;
     let text = el.querySelector('text');
     if (!text) {
-      text = svgNode('text', { class: 'frame-label', 'clip-path': `url(#frame-clip-${id})` });
+      text = svgNode('text', { class: 'frame-label', 'clip-path': `url(#${viewState[activeView].prefix}-clip-${id})` });
       el.append(text);
     }
     text.setAttribute('pointer-events', 'none');
     text.setAttribute('x', x + 4); text.setAttribute('y', base[id].y + 14);
-    renderFrameLabel(frame, text, width);
+    renderFrameLabel(frame, text, width, stackLine);
+  }
+  function placeSubtree(rootID, rootX, rootWidth, target) {
+    const stack = [{ id: rootID, x: rootX, width: rootWidth }];
+    while (stack.length) {
+      const { id, x, width } = stack.pop();
+      target.set(id, { x, width });
+      const parentWeight = weight(frames[id]);
+      let childX = x;
+      for (const child of frames[id].children || []) {
+        const childWidth = parentWeight ? width * weight(frames[child]) / parentWeight : 0;
+        stack.push({ id: child, x: childX, width: childWidth });
+        childX += childWidth;
+      }
+    }
   }
   function layout() {
     invalidateSignatures();
@@ -208,46 +313,35 @@
     const boxes = new Map();
     files.forEach(file => {
       const total = file.roots.reduce((sum, id) => sum + weight(frames[id]), 0);
-      function place(id, x, width) {
-        boxes.set(id, { x, width });
-        const parentWeight = weight(frames[id]);
-        let childX = x;
-        for (const child of frames[id].children || []) {
-          const childWidth = parentWeight ? width * weight(frames[child]) / parentWeight : 0;
-          place(child, childX, childWidth); childX += childWidth;
-        }
-      }
       let x = 12;
-      for (const root of file.roots) { const width = total ? 976 * weight(frames[root]) / total : 0; place(root, x, width); x += width; }
+      for (const root of file.roots) {
+        const width = total ? 976 * weight(frames[root]) / total : 0;
+        placeSubtree(root, x, width, boxes);
+        x += width;
+      }
     });
     const ancestors = new Set();
     for (let id = zoom; id !== null && id >= 0; id = frames[id].parent) ancestors.add(id);
-    function zoomBox(id) {
-      const chain = [];
-      for (let current = id; current !== zoom; current = frames[current].parent) chain.unshift(current);
-      let x = 12, width = 976;
-      for (const child of chain) {
-        const parent = frames[frames[child].parent], total = weight(parent) || 1;
-        let offset = 0;
-        for (const sibling of parent.children || []) { if (sibling === child) break; offset += weight(frames[sibling]); }
-        x += width * offset / total; width *= weight(frames[child]) / total;
-      }
-      return { x, width };
-    }
+    const zoomBoxes = new Map();
+    if (zoom !== null) placeSubtree(zoom, 12, 976, zoomBoxes);
     frames.forEach((frame, id) => {
       let geometry = boxes.get(id) || { x: 12, width: 0 };
       let shown = weight(frame) > 0;
       const inZoomFile = zoom !== null && frame.file === frames[zoom].file;
       if (inZoomFile) {
         if (ancestors.has(id)) geometry = { x: 12, width: 976 };
-        else if (descendant(id, zoom)) geometry = zoomBox(id);
+        else if (zoomBoxes.has(id)) geometry = zoomBoxes.get(id);
         else shown = false;
       }
       updateFrame(id, geometry.x, geometry.width, shown, inZoomFile && ancestors.has(id) && id !== zoom);
     });
-    document.querySelectorAll('.file-empty-filter').forEach(el => {
+    overview.querySelectorAll('.file-empty').forEach(el => {
+      el.style.display = files[Number(el.dataset.file)].roots.length ? 'none' : 'inline';
+    });
+    overview.querySelectorAll('.file-empty-filter').forEach(el => {
       const file = files[Number(el.dataset.file)];
-      el.style.display = file && file.scopes.length && !file.scopes.some(scope => visible(file, scope)) ? 'inline' : 'none';
+      el.textContent = activeView === 'stack' ? 'No call stacks match the filter' : 'No scopes match the filter';
+      el.style.display = file.roots.length && !file.roots.some(id => boxes.get(id).width > 0) ? 'inline' : 'none';
     });
   }
   function indexStrings(value, terms) {
@@ -269,7 +363,11 @@
   }
   function sourceText(src) {
     if (!src) return '';
-    return [src.func || '', src.file || '', src.line ? String(src.line) : ''].join(' ').toLowerCase();
+    const parts = [src.func || '', src.file || '', src.line ? String(src.line) : ''];
+    for (const caller of src.stack || []) {
+      parts.push(caller.func || '', caller.file || '');
+    }
+    return parts.join(' ').toLowerCase();
   }
   function matches(frame, ref) {
     const file = files[frame.file], scope = file.scopes[ref.scope];
@@ -374,7 +472,7 @@
     const groups = new Map();
     for (const ref of visibleRefs) {
       if (ref.event < 0) continue;
-      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      const src = refEvent(frame, ref).src;
       if (!src || !src.file || src.func) continue;
       let entry = groups.get(src.file);
       if (!entry) { entry = { file: src.file, line: 0, count: 0, mixed: false }; groups.set(src.file, entry); }
@@ -402,7 +500,7 @@
     const events = visibleRefs.filter(ref => ref.event >= 0);
     const count = flag => events.filter(ref => file.scopes[ref.scope].events[ref.event].flags & flag).length;
     const countVerdict = verdict => scopes.filter(scope => (scope.verdict || 'unrated') === verdict).length;
-    const total = file.scopes.filter(scope => visible(file, scope)).length;
+    const total = isCodeFrame(frame) ? file.roots.reduce((sum, id) => sum + weight(frames[id]), 0) : file.scopes.filter(scope => visible(file, scope)).length;
     const matched = query ? new Set(visibleRefs.filter(ref => matches(frame, ref)).map(ref => ref.scope)).size : 0;
     const share = fmtNum(weight(frame)), self = fmtNum(visibleRefs.reduce((sum, ref) => sum + ref.self, 0));
     return `${name(frame)} ${frame.kind} · weight ${share} · ${total ? (100 * weight(frame) / total).toFixed(2) : '0'}% · self ${self} · ${scopeIDs.size} scopes · ${events.length} events · event errors ${count(2)} · close errors ${scopes.filter(scope => scope.closeError).length} · incomplete ${scopes.filter(scope => scope.incomplete).length} · ${countVerdict('FAIL')} FAIL/${countVerdict('INSUF')} INSUF/${countVerdict('PASS')} PASS/${countVerdict('unrated')} unrated · violations ${count(4)}${elements[id].dataset.unresolved ? ' · unresolved' : ''}${query ? ` · matched ${matched}/${scopeIDs.size} scopes` : ''}`;
@@ -427,11 +525,62 @@
     el.addEventListener('click', action); return el;
   }
   function copy() { if (raw) navigator.clipboard?.writeText(pretty(raw)); }
-  function record(scope, index) { return index >= 0 ? scope.events[index]?.json || '' : scope.close || (scope.root >= 0 ? scope.events[scope.root]?.json : '') || ''; }
-  function showRecord(value) {
-    raw = value || '';
-    if (timeline) { const pre = box.querySelector('#timeline-json'); if (pre) pre.textContent = raw ? pretty(raw) : 'No record to inspect'; return; }
+  function record(scope, index) {
+    if (index >= 0) return scope.events[index] || null;
+    if (scope.close) return { json: scope.close };
+    if (scope.root >= 0) return scope.events[scope.root] || null;
+    return null;
+  }
+  function stackRow(index, frame) {
+    const row = document.createElementNS(html, 'div');
+    row.className = 'call-stack-row';
+    row.append(span('call-stack-index', `#${index}`));
+    const func = frame?.func || '';
+    const file = frame?.file || '';
+    const line = frame?.line > 0 ? frame.line : 0;
+    const loc = file ? (line > 0 ? `${file}:${line}` : file) : (line > 0 ? `line ${line}` : '');
+    if (!func && !loc) {
+      row.append(document.createTextNode(' '), span('call-stack-unknown', 'Unknown location'));
+      return row;
+    }
+    if (func) row.append(document.createTextNode(' '), span('call-stack-func', func));
+    if (loc) row.append(document.createTextNode(' '), span('call-stack-loc', loc));
+    return row;
+  }
+  function stackSection(src) {
+    const callers = src?.stack || [];
+    if (!callers.length && !src?.stack_truncated) return null;
+    const section = document.createElementNS(html, 'div');
+    section.className = 'call-stack';
+    const heading = document.createElementNS(html, 'div');
+    heading.className = 'call-stack-title';
+    heading.textContent = 'Call Stack';
+    section.append(heading);
+    const list = document.createElementNS(html, 'div');
+    list.className = 'call-stack-list';
+    list.append(stackRow(0, src));
+    callers.forEach((caller, i) => list.append(stackRow(i + 1, caller)));
+    section.append(list);
+    if (src.stack_truncated) {
+      const truncated = document.createElementNS(html, 'div');
+      truncated.className = 'call-stack-truncated';
+      truncated.textContent = 'Stack truncated';
+      section.append(truncated);
+    }
+    return section;
+  }
+  function showRecord(entry) {
+    raw = entry?.json || '';
+    const stackEl = stackSection(entry?.src);
+    if (timeline) {
+      const stackHost = box.querySelector('#timeline-stack');
+      if (stackHost) stackHost.replaceChildren(...(stackEl ? [stackEl] : []));
+      const pre = box.querySelector('#timeline-json');
+      if (pre) pre.textContent = raw ? pretty(raw) : 'No record to inspect';
+      return;
+    }
     box.replaceChildren();
+    if (stackEl) box.append(stackEl);
     const pre = document.createElementNS(html, 'pre'); pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; pre.textContent = raw ? pretty(raw) : 'No record to inspect';
     box.append(pre, button('Copy JSON', copy), button('Back to occurrences', () => { raw = ''; showPage(); }));
   }
@@ -444,14 +593,16 @@
     raw = ''; box.replaceChildren();
     if (!rows.length) { box.textContent = 'No scopes match the filter'; return; }
     pagination(rows.length, showPage);
+    const frame = frames[selected], code = isCodeFrame(frame);
     for (const { ref, scope } of rows.slice(page * 25, page * 25 + 25)) {
       const event = ref.event >= 0 ? JSON.parse(scope.events[ref.event].json) : null;
       const root = scope.root >= 0 ? JSON.parse(scope.events[scope.root].json) : null;
       const src = ref.event >= 0 ? scope.events[ref.event].src : null;
       const test = typeof root?.data?.test === 'string' ? ` · ${root.data.test}` : '';
-      const origin = src ? sourceSummary(src) : '';
+      const origin = code ? stackLabel(frame, ref.line) : sourceSummary(src);
       const row = document.createElementNS(html, 'div');
-      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${origin ? ` · ${origin}` : ''}${query && matches(frames[selected], ref) ? ' · match' : ''} `;
+      if (code) row.style.overflowWrap = 'anywhere';
+      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${origin ? ` · ${origin}` : ''}${query && matches(frame, ref) ? ' · match' : ''} `;
       row.append(button('Inspect', () => showRecord(record(scope, ref.event))), button('Open scope', e => openTimeline(scope, ref.event, '', e.currentTarget)));
       box.append(row);
     }
@@ -459,20 +610,36 @@
   function showDrawer() { drawer.setAttribute('visibility', 'visible'); resize(); }
   function closeDrawer() { if (timeline) leaveTimeline(); drawer.setAttribute('visibility', 'hidden'); raw = ''; selected = null; picker = null; layout(); resize(); }
   function resize() {
-    const contentBottom = timeline ? timeline.bottom : Number(footer.dataset.bottom);
+    const contentBottom = timeline ? timeline.bottom : currentFooterBottom;
     const open = drawer.getAttribute('visibility') !== 'hidden';
     const drawerTop = Math.max(Number(svg.dataset.overviewTop || 104), contentBottom + 20);
     if (open) drawer.setAttribute('transform', `translate(0 ${drawerTop})`);
-    const height = open ? drawerTop + Number(drawer.dataset.height) : originalHeight;
+    const height = open ? drawerTop + Number(drawer.dataset.height) : currentOverviewHeight;
     svg.setAttribute('height', height); svg.setAttribute('viewBox', `0 0 1000 ${height}`);
     const background = svg.querySelector('.background'); if (background) background.setAttribute('height', height);
   }
   function showFrameStatus(id) {
-    const frame = frames[id], aggregate = frameSignatures(frame);
+    const frame = frames[id];
+    if (isCodeFrame(frame)) {
+      const visibleRefs = refs(frame);
+      const lines = new Set(), events = new Set();
+      for (const ref of visibleRefs) {
+        lines.add(ref.line || '');
+        if (!ref.caller) events.add(refEvent(frame, ref).name || '(unnamed event)');
+      }
+      const locations = [...lines].map(line => stackLabel(frame, line));
+      const emitters = [...events];
+      const details = locations.join(', ') + (emitters.length ? ' · Emits ' + emitters.join(', ') : '');
+      elements[id].querySelector('title').textContent = details;
+      setStatus(summary(id), span('', details));
+      return;
+    }
+    const aggregate = frameSignatures(frame);
     setStatus(summary(id), sourceCard(aggregate.signatures, aggregate.unannotated, frameFiles(frame)));
   }
   function relabel() {
     frames.forEach((frame, id) => {
+      if (isCodeFrame(frame)) return;
       const el = elements[id];
       if (!el) return;
       const text = el.querySelector('text');
@@ -524,8 +691,9 @@
     svg.insertBefore(group, footer);
     const links = scope.links || [], captions = links.filter(link => link.rule && link.rule === selectedRule && link.caption);
     const rootY = Number(svg.dataset.overviewTop || 104), eventTop = rootY + 22 + (links.some(link => link.rule) ? Math.max(24, captions.length * 16 + 8) : 0);
-    const events = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
-    const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, events.length + ghostSlots), points = new Map();
+    const allNonRoot = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
+    const events = proofOnly ? allNonRoot.filter(item => Boolean(item.event.flags & 8)) : allNonRoot;
+    const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, allNonRoot.length + ghostSlots), points = new Map();
     let bottom = rootY + 20;
     timelineLabels = [];
     function frame(event, index, x, y, width, labelOf) {
@@ -550,7 +718,7 @@
       node.addEventListener('focus', () => { showEventStatus(event, label, record); });
       node.addEventListener('mouseleave', () => { setStatus(message, null); });
       node.addEventListener('blur', () => { setStatus(message, null); });
-      activate(node, () => showRecord(event.json)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
+      activate(node, () => showRecord(event)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
     }
     if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, () => timelineRootLabel(event, data, scope)); }
     events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, () => timelineLabel(event, data)); });
@@ -595,16 +763,17 @@
     function option(label, value) { const el = document.createElementNS(html, 'option'); el.value = value; el.textContent = label; selector.append(el); }
     option('No rule overlay', ''); [...new Set((scope.links || []).filter(link => link.rule).map(link => link.rule))].forEach(id => option(id, id));
     selector.value = rule; selector.addEventListener('change', () => drawTimeline(scope, selector.value)); box.append(selector);
-    if (scope.root >= 0) box.append(button('Scope root', () => showRecord(scope.events[scope.root].json)));
-    if (scope.close) box.append(button('Close record', () => showRecord(scope.close))); else box.append(document.createTextNode(' No close record '));
+    if (scope.root >= 0) box.append(button('Scope root', () => showRecord(scope.events[scope.root])));
+    if (scope.close) box.append(button('Close record', () => showRecord({ json: scope.close }))); else box.append(document.createTextNode(' No close record '));
     if (scope.ghost) { const ghost = document.createElementNS(html, 'div'); ghost.textContent = scope.ghost; box.append(ghost); }
-    const pre = document.createElementNS(html, 'pre'); pre.id = 'timeline-json'; pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; box.append(pre, button('Copy JSON', copy));
+    const stack = document.createElementNS(html, 'div'); stack.id = 'timeline-stack';
+    const pre = document.createElementNS(html, 'pre'); pre.id = 'timeline-json'; pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; box.append(stack, pre, button('Copy JSON', copy));
     showRecord(record(scope, index)); drawTimeline(scope, rule); showDrawer(); setStatus(`Scope ${scope.id} timeline`, null);
     back.focus();
   }
   function reset() {
     const focus = trigger; leaveTimeline(); zoom = null; query = ''; closeDrawer();
-    verdict = ''; ruleFilter = ''; hidePass = false;
+    verdict = ''; ruleFilter = ''; hidePass = false; proofOnly = false;
     if (ruleFilterControl) ruleFilterControl.value = '';
     syncFilterControls();
     layout(); updateMessage(); resize();
@@ -613,19 +782,120 @@
   function control(text, x, action) {
     const el = svgNode('text', { class: 'control', tabindex: '0', role: 'button', x, y: 22 }); el.textContent = text; document.getElementById('controls').append(el); activate(el, action); return el;
   }
-  const zoomOut = control('Zoom out', 620, () => {
+  const zoomOut = control('Zoom out', 694, () => {
     const previous = zoom;
     zoom = null;
     closeDrawer(); updateMessage();
     elements[previous]?.focus();
   });
-  elements.forEach((el, id) => {
+  function bindFrame(el, id) {
     activate(el, () => openFrame(id, el));
     el.addEventListener('mouseenter', () => { showFrameStatus(id); });
     el.addEventListener('focus', () => { showFrameStatus(id); });
     el.addEventListener('mouseleave', () => { setStatus(message, null); });
     el.addEventListener('blur', () => { setStatus(message, null); });
-  });
+  }
+  elements.forEach((el, id) => { if (el) bindFrame(el, id); });
+  function ensureViewDOM(viewName) {
+    const state = viewState[viewName];
+    if (state.built) return;
+    const depths = new Array(state.frames.length).fill(0);
+    files.forEach((_, fi) => {
+      const stack = state.roots[fi].map(id => ({ id, depth: 0 }));
+      while (stack.length) {
+        const { id, depth } = stack.pop();
+        depths[id] = depth;
+        for (const child of state.frames[id].children || []) stack.push({ id: child, depth: depth + 1 });
+      }
+    });
+    const groups = new Map();
+    for (const g of overview.querySelectorAll('.file-group[data-file]')) groups.set(Number(g.dataset.file), g);
+    state.frames.forEach((frame, id) => {
+      const file = files[frame.file];
+      const plain = !file.report && !file.scopes.some(s => s.verdict);
+      let cls = 'flame-frame status-unrated';
+      if (frame.ordinal > 1) cls += ' repeat';
+      if (plain) cls += ' plain';
+      const attrs = {
+        class: cls,
+        'data-frame': id,
+        'data-file': frame.file,
+        style: `--seed:${nameSeed(frame.name || '')};--ratio:0;--depth:${Math.min(depths[id], 6)}`,
+        tabindex: '0',
+        role: 'button',
+      };
+      if (frame.unresolved) attrs['data-unresolved'] = 'true';
+      const el = svgNode('g', attrs);
+      const rect = svgNode('rect', { id: `${state.prefix}-box-${id}`, x: 12, y: 0, width: 0, height: 20, rx: 1, stroke: '#ffffff', 'stroke-width': 1 });
+      const clip = svgNode('clipPath', { id: `${state.prefix}-clip-${id}` });
+      clip.append(svgNode('use', { href: `#${state.prefix}-box-${id}` }));
+      const text = svgNode('text', { class: 'frame-label', 'clip-path': `url(#${state.prefix}-clip-${id})`, 'pointer-events': 'none' });
+      const titleEl = svgNode('title');
+      const totalW = (frame.refs || []).reduce((s, r) => s + r.weight, 0);
+      const totalSelf = (frame.refs || []).reduce((s, r) => s + r.self, 0);
+      const scopeCount = new Set((frame.refs || []).map(r => r.scope)).size;
+      titleEl.textContent = `${name(frame)} · weight ${fmtNum(totalW)} · self ${fmtNum(totalSelf)} · ${scopeCount} scopes · ${(frame.refs || []).length} events`;
+      el.append(rect, clip, text, titleEl);
+      groups.get(frame.file)?.append(el);
+      bindFrame(el, id);
+      state.elements[id] = el;
+      state.base[id] = { y: 0 };
+    });
+    state.built = true;
+  }
+  function repositionFiles() {
+    const top = Number(svg.dataset.overviewTop || 104);
+    let y = top;
+    files.forEach((file, fi) => {
+      const group = overview.querySelector(`.file-group[data-file="${fi}"]`);
+      const fileTop = y;
+      const header = group?.querySelector('.file-header');
+      if (header) header.setAttribute('y', fileTop + 13);
+      if (!file.roots.length) {
+        const empty = group?.querySelector('.file-empty');
+        if (empty) empty.setAttribute('y', fileTop + 35);
+        y = fileTop + 44 + 16;
+        return;
+      }
+      const forestTop = fileTop + 22;
+      const emptyFilter = group?.querySelector('.file-empty-filter');
+      if (emptyFilter) emptyFilter.setAttribute('y', forestTop + 14);
+      let maxDepth = 0;
+      const stack = file.roots.map(id => ({ id, depth: 0 }));
+      while (stack.length) {
+        const { id, depth } = stack.pop();
+        const fy = forestTop + depth * 22;
+        base[id].y = fy;
+        elements[id]?.querySelector('rect')?.setAttribute('y', fy);
+        if (depth > maxDepth) maxDepth = depth;
+        for (const child of frames[id].children || []) stack.push({ id: child, depth: depth + 1 });
+      }
+      y = forestTop + (maxDepth + 1) * 22 + 20;
+    });
+    const newFooterTop = y;
+    footer.setAttribute('transform', newFooterTop === origFooterTop ? '' : `translate(0 ${newFooterTop - origFooterTop})`);
+    currentFooterBottom = newFooterTop + footerHeight;
+    currentOverviewHeight = Math.max(currentFooterBottom + 8, top + 40);
+  }
+  function switchView(nextView) {
+    if (nextView === activeView) return;
+    leaveTimeline(); zoom = null; selected = null; picker = null; raw = ''; closeDrawer();
+    for (const el of viewState[activeView].elements) if (el) el.style.display = 'none';
+    activeView = nextView;
+    const state = viewState[activeView];
+    ensureViewDOM(activeView);
+    frames = state.frames;
+    elements = state.elements;
+    base = state.base;
+    geometry = [];
+    files.forEach((f, fi) => { f.roots = state.roots[fi]; });
+    if (viewControl) {
+      viewControl.textContent = activeView === 'stack' ? 'View: Stack' : 'View: Events';
+      viewControl.setAttribute('aria-pressed', String(activeView === 'stack'));
+    }
+    repositionFiles();
+    layout(); updateMessage(); resize();
+  }
   activate(document.getElementById('search'), () => {
     const value = window.prompt('Search frames and evidence', query); if (value === null) return;
     const next = value.toLowerCase(); if (next !== query) { query = next; leaveTimeline(); zoom = null; closeDrawer(); }
@@ -633,6 +903,7 @@
   });
   activate(document.getElementById('reset'), reset);
   activate(document.getElementById('theme'), () => svg.classList.toggle('dark'));
+  if (viewControl) activate(viewControl, () => switchView(activeView === 'events' ? 'stack' : 'events'));
   if (labelControl) activate(labelControl, cycleLabelMode);
   activate(document.getElementById('drawer-close'), closeDrawer);
   function syncFilterControls() {
@@ -640,6 +911,10 @@
     filterControl.value = verdict;
     hideControl.textContent = hidePass ? 'Show PASS' : 'Hide PASS';
     hideControl.setAttribute('aria-pressed', String(hidePass));
+    if (proofControl) {
+      proofControl.textContent = proofOnly ? 'All events' : 'Proof only';
+      proofControl.setAttribute('aria-pressed', String(proofOnly));
+    }
   }
   if (files.some(file => file.report)) {
     const host = svgNode('foreignObject', { x: 232, y: 3, width: 168, height: 28 });
@@ -667,6 +942,7 @@
     ruleFilterControl.addEventListener('change', () => { ruleFilter = ruleFilterControl.value; if (ruleFilter && !verdict) verdict = 'PASS'; changed(); });
     filterControl.addEventListener('change', () => { verdict = filterControl.value; hidePass = false; changed(); });
     hideControl = control('Hide PASS', 528, () => { hidePass = !hidePass; ruleFilter = ''; verdict = ''; ruleFilterControl.value = ''; changed(); });
+    proofControl = control('Proof only', 612, () => { proofOnly = !proofOnly; changed(); });
     syncFilterControls();
   }
   document.querySelectorAll('.rule-filter').forEach(el => activate(el, () => {

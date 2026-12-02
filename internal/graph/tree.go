@@ -18,6 +18,8 @@ type occurrence struct {
 type frameRef struct {
 	scope  int
 	event  int
+	caller int
+	line   int64
 	weight float64
 	self   float64
 }
@@ -26,6 +28,10 @@ type flameNode struct {
 	name       string
 	kind       string
 	synthetic  string
+	location   signatureKey
+	line       int64
+	mixedLine  bool
+	unresolved bool
 	parent     *flameNode
 	children   []*flameNode
 	refs       []frameRef
@@ -70,8 +76,8 @@ func mergeLine(line *int64, mixed *bool, next *int64) {
 }
 
 type signatureKey struct {
-	Func string
-	File string
+	Func string `json:"func,omitempty"`
+	File string `json:"file,omitempty"`
 }
 
 type signatureCount struct {
@@ -83,9 +89,7 @@ type signatureCount struct {
 
 type normalizedScope struct {
 	scope      *checker.Subtree
-	index      int
 	occurrence occurrence
-	root       *flameNode
 }
 
 func normalizeScope(scope *checker.Subtree) occurrence {
@@ -173,41 +177,84 @@ func normalizeScope(scope *checker.Subtree) occurrence {
 	return occurrence{events: ordered, root: root, parents: parents, unresolved: unresolved, children: children}
 }
 
+const callFrame = "call"
+
 func newFlameNode(name, kind, synthetic string, parent *flameNode) *flameNode {
-	return &flameNode{name: name, kind: kind, synthetic: synthetic, parent: parent, scopes: make(map[int]struct{}), signatures: map[signatureKey]*signatureCount{}, files: map[string]*fileCount{}}
+	node := &flameNode{
+		name:       name,
+		kind:       kind,
+		synthetic:  synthetic,
+		unresolved: synthetic == "unresolved" || (parent != nil && parent.unresolved),
+		parent:     parent,
+		scopes:     make(map[int]struct{}),
+	}
+	if synthetic != callFrame {
+		node.signatures = make(map[signatureKey]*signatureCount)
+		node.files = make(map[string]*fileCount)
+	}
+	return node
 }
 
-func childFrame(parent *flameNode, name, kind, synthetic string) *flameNode {
+func childFrame(parent *flameNode, name, kind, synthetic string, location signatureKey) *flameNode {
 	for _, child := range parent.children {
-		if child.name == name && child.kind == kind && child.synthetic == synthetic {
+		if child.name == name && child.kind == kind && child.synthetic == synthetic && child.location == location {
 			return child
 		}
 	}
 	child := newFlameNode(name, kind, synthetic, parent)
+	child.location = location
 	parent.children = append(parent.children, child)
 	return child
 }
 
-func aggregateScope(root *flameNode, scopeIndex int, occ occurrence, closed bool, src func(int) *checker.Source) {
-	record := func(node *flameNode, event int, weight float64, leaf bool) {
-		ref := frameRef{scope: scopeIndex, event: event, weight: weight}
-		if leaf {
-			ref.self = weight
-			node.self += weight
-		}
-		if _, exists := node.scopes[scopeIndex]; !exists {
-			node.scopes[scopeIndex] = struct{}{}
-			if !closed {
-				node.incomplete++
-			}
-		}
-		if event >= 0 {
-			node.events++
-			node.recordSignature(src(event))
-		}
-		node.weight += weight
-		node.refs = append(node.refs, ref)
+func (node *flameNode) record(ref frameRef, closed bool, source *checker.Source) {
+	if ref.self > 0 {
+		node.self += ref.self
 	}
+	if _, exists := node.scopes[ref.scope]; !exists {
+		node.scopes[ref.scope] = struct{}{}
+		if !closed {
+			node.incomplete++
+		}
+	}
+	if ref.event >= 0 {
+		node.events++
+		if node.synthetic != callFrame {
+			node.recordSignature(source)
+		}
+	}
+	node.weight += ref.weight
+	node.refs = append(node.refs, ref)
+}
+
+func recordCall(parent *flameNode, frame checker.StackFrame, ref frameRef, closed bool) *flameNode {
+	name := frame.Func
+	if name == "" {
+		name = frame.File
+	}
+	if name == "" {
+		name = "(unknown location)"
+	}
+	node := childFrame(parent, name, "call", callFrame, signatureKey{Func: frame.Func, File: frame.File})
+	if frame.Line != nil && *frame.Line > 0 {
+		ref.line = *frame.Line
+	}
+	mergeLine(&node.line, &node.mixedLine, frame.Line)
+	node.record(ref, closed, nil)
+	return node
+}
+
+func appendStackPath(parent *flameNode, src *checker.Source, ref frameRef, closed bool) {
+	for i := len(src.Stack) - 1; i >= 0; i-- {
+		ref.caller = i + 1
+		parent = recordCall(parent, src.Stack[i], ref, closed)
+	}
+	ref.caller = 0
+	ref.self = ref.weight
+	recordCall(parent, checker.StackFrame{File: src.File, Func: src.Func, Line: src.Line}, ref, closed)
+}
+
+func aggregateScope(root *flameNode, scopeIndex int, occ occurrence, closed bool, src func(int) *checker.Source) {
 	var attached, detached []int
 	if occ.root >= 0 {
 		attached = occ.children[occ.root]
@@ -218,16 +265,24 @@ func aggregateScope(root *flameNode, scopeIndex int, occ occurrence, closed bool
 		}
 	}
 	heads := len(attached) + len(detached)
-	record(root, occ.root, 1, heads == 0)
+	rootRef := frameRef{scope: scopeIndex, event: occ.root, weight: 1}
+	if heads == 0 {
+		rootRef.self = 1
+	}
+	root.record(rootRef, closed, src(occ.root))
 	if heads == 0 {
 		return
 	}
 	var visit func(*flameNode, int, float64)
 	visit = func(parent *flameNode, index int, weight float64) {
 		event := occ.events[index]
-		node := childFrame(parent, event.Name, event.Kind, "")
+		node := childFrame(parent, event.Name, event.Kind, "", signatureKey{})
 		children := occ.children[index]
-		record(node, index, weight, len(children) == 0)
+		ref := frameRef{scope: scopeIndex, event: index, weight: weight}
+		if len(children) == 0 {
+			ref.self = weight
+		}
+		node.record(ref, closed, src(index))
 		if len(children) > 0 {
 			share := weight / float64(len(children))
 			for _, child := range children {
@@ -240,49 +295,75 @@ func aggregateScope(root *flameNode, scopeIndex int, occ occurrence, closed bool
 		visit(root, index, share)
 	}
 	if len(detached) > 0 {
-		unresolved := childFrame(root, "(unresolved)", "", "unresolved")
-		record(unresolved, -1, share*float64(len(detached)), false)
+		unresolved := childFrame(root, "(unresolved)", "", "unresolved", signatureKey{})
+		unresolved.record(frameRef{scope: scopeIndex, event: -1, weight: share * float64(len(detached))}, closed, nil)
 		for _, index := range detached {
 			visit(unresolved, index, share)
 		}
 	}
 }
 
-func buildTrees(inputs []Input) ([][]*flameNode, [][]*normalizedScope, error) {
+func buildTrees(inputs []Input, view View) ([][]*flameNode, [][]*normalizedScope, error) {
 	forests := make([][]*flameNode, len(inputs))
 	scopesByFile := make([][]*normalizedScope, len(inputs))
 	for fileIndex, input := range inputs {
 		if input.Evidence == nil || input.Evidence.Meta == nil {
 			return nil, nil, fmt.Errorf("input %d has no evidence", fileIndex)
 		}
-		roots := make(map[[3]string]*flameNode)
 		for _, scope := range input.Evidence.Subtrees {
-			if scope == nil {
-				continue
+			if scope != nil {
+				scopesByFile[fileIndex] = append(scopesByFile[fileIndex], &normalizedScope{scope: scope, occurrence: normalizeScope(scope)})
 			}
-			occ := normalizeScope(scope)
-			name, kind, synthetic := "(no scope event)", "", "rootless"
-			if occ.root >= 0 {
-				name, kind, synthetic = occ.events[occ.root].Name, occ.events[occ.root].Kind, ""
-			}
-			key := [3]string{name, kind, synthetic}
-			r := roots[key]
-			if r == nil {
-				r = newFlameNode(name, kind, synthetic, nil)
-				roots[key] = r
-				forests[fileIndex] = append(forests[fileIndex], r)
-			}
-			idx := len(scopesByFile[fileIndex])
-			scopesByFile[fileIndex] = append(scopesByFile[fileIndex], &normalizedScope{scope: scope, index: idx, occurrence: occ, root: r})
-			aggregateScope(r, idx, occ, scope.Closed(), func(event int) *checker.Source {
-				if event < 0 || event >= len(occ.events) {
-					return nil
-				}
-				return input.source(scope.ScopeID, occ.events[event])
-			})
 		}
+		forests[fileIndex] = buildForest(input, scopesByFile[fileIndex], view)
 	}
 	return forests, scopesByFile, nil
+}
+
+func buildForest(input Input, scopes []*normalizedScope, view View) []*flameNode {
+	if view == ViewStack {
+		// One sample per recorded stack. Fold code locations across scopes in
+		// this file, regardless of the events' recorded parent links.
+		var bucket flameNode
+		for scopeIndex, normalized := range scopes {
+			scope := normalized.scope
+			closed := scope.Closed()
+			for i, event := range normalized.occurrence.events {
+				src := input.source(scope.ScopeID, event)
+				if src != nil && len(src.Stack) > 0 {
+					appendStackPath(&bucket, src, frameRef{scope: scopeIndex, event: i, weight: 1}, closed)
+				}
+			}
+		}
+		for _, root := range bucket.children {
+			root.parent = nil
+		}
+		return bucket.children
+	}
+
+	roots := make(map[[3]string]*flameNode)
+	var forest []*flameNode
+	for scopeIndex, normalized := range scopes {
+		scope, occ := normalized.scope, normalized.occurrence
+		name, kind, synthetic := "(no scope event)", "", "rootless"
+		if occ.root >= 0 {
+			name, kind, synthetic = occ.events[occ.root].Name, occ.events[occ.root].Kind, ""
+		}
+		key := [3]string{name, kind, synthetic}
+		root := roots[key]
+		if root == nil {
+			root = newFlameNode(name, kind, synthetic, nil)
+			roots[key] = root
+			forest = append(forest, root)
+		}
+		aggregateScope(root, scopeIndex, occ, scope.Closed(), func(i int) *checker.Source {
+			if i < 0 {
+				return nil
+			}
+			return input.source(scope.ScopeID, occ.events[i])
+		})
+	}
+	return forest
 }
 
 // recordSignature files one real event reference into the frame's (func, file)

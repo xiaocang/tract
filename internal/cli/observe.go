@@ -159,7 +159,10 @@ var (
 	unlocatedStages = map[string]bool{"tract.args.parse": true, "tract.exit": true}
 )
 
-const modulePrefix = "github.com/xiaocang/tract/"
+const (
+	modulePrefix   = "github.com/xiaocang/tract/"
+	maxStackFrames = 16
+)
 
 var closureSuffix = regexp.MustCompile(`(\.func\d+(\.\d+)*|-fm)+$`)
 
@@ -167,11 +170,14 @@ func callerSource(stage string, skip int) map[string]any {
 	if anchoredStages[stage] || unlocatedStages[stage] {
 		return nil
 	}
-	pc, file, line, ok := runtime.Caller(skip)
-	if !ok {
+	pcs := make([]uintptr, 64)
+	n := runtime.Callers(skip+1, pcs)
+	if n == 0 {
 		return nil
 	}
-	rel := repoRelative(file)
+	frames := runtime.CallersFrames(pcs[:n])
+	first, more := frames.Next()
+	rel := repoRelative(first.File)
 	if rel == "" {
 		return nil
 	}
@@ -179,11 +185,49 @@ func callerSource(stage string, skip int) map[string]any {
 	if fileOnlyStages[stage] {
 		return src
 	}
-	src["line"] = line
-	if fn := runtime.FuncForPC(pc); fn != nil {
-		src["func"] = readableFunc(fn.Name())
+	src["line"] = first.Line
+	if first.Function != "" {
+		src["func"] = readableFunc(first.Function)
+	}
+	if more {
+		stack, truncated := collectCallerStack(frames, n == len(pcs), maxStackFrames)
+		if len(stack) > 0 {
+			src["stack"] = stack
+		}
+		if truncated {
+			src["stack_truncated"] = true
+		}
 	}
 	return src
+}
+
+// collectCallerStack records in-repository caller frames in innermost-first
+// order up to limit, omitting runtime/stdlib frames outside the repo so
+// self-check evidence never leaks machine paths.
+func collectCallerStack(frames *runtime.Frames, bufferFull bool, limit int) ([]map[string]any, bool) {
+	var stack []map[string]any
+	truncated := false
+	for {
+		frame, more := frames.Next()
+		if rel := repoRelative(frame.File); rel != "" {
+			if len(stack) >= limit {
+				truncated = true
+				break
+			}
+			entry := map[string]any{"file": rel, "line": frame.Line}
+			if frame.Function != "" {
+				entry["func"] = readableFunc(frame.Function)
+			}
+			stack = append(stack, entry)
+		}
+		if !more {
+			if bufferFull {
+				truncated = true
+			}
+			break
+		}
+	}
+	return stack, truncated
 }
 
 // repoRelative turns a compile-time absolute path into a repo-relative POSIX

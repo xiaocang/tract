@@ -28,7 +28,13 @@ func sortForest(roots []*flameNode) {
 			if a.kind != b.kind {
 				return a.kind < b.kind
 			}
-			return a.synthetic < b.synthetic
+			if a.synthetic != b.synthetic {
+				return a.synthetic < b.synthetic
+			}
+			if a.location.Func != b.location.Func {
+				return a.location.Func < b.location.Func
+			}
+			return a.location.File < b.location.File
 		})
 		for _, node := range nodes {
 			sortChildren(node.children)

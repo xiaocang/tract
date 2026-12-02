@@ -130,6 +130,7 @@ func (f *fixtures) graphScenarios(out string) []scenario {
 	return []scenario{
 		{"graph one file", []string{"graph", f.ok, "-o", filepath.Join(out, "g1.svg")}, 0},
 		{"graph two files", []string{"graph", f.ok, f.fail, "-o", filepath.Join(out, "g2.svg")}, 0},
+		{"graph scoped stdout", []string{"graph", f.ok, "--scope", "order.flow", "-o", "-"}, 0},
 		{"graph would overwrite its input", []string{"graph", f.ok, "-o", f.ok}, 3},
 		{"graph bad arguments", []string{"graph", f.ok}, 3},
 		{"graph missing evidence", []string{"graph", filepath.Join(out, "missing.jsonl"), "-o", filepath.Join(out, "g3.svg")}, 3},
@@ -523,11 +524,32 @@ func TestSelfCheckSourcesMixNativePartialAndAnchored(t *testing.T) {
 			}
 		}
 	}
-	if src := seen["tract.evidence.load"]; src == nil || src["file"] != "internal/cli/cli.go" || src["func"] != nil {
+	if src := seen["tract.evidence.load"]; src == nil || src["file"] != "internal/cli/cli.go" || src["func"] != nil || src["stack"] != nil {
 		t.Errorf("evidence.load must carry a file-only src: %v", src)
 	}
 	if src := seen["tract.graph.guard"]; src == nil || src["func"] != "writeGraph" || src["line"] == nil {
 		t.Errorf("graph.guard must carry a full src: %v", src)
+	} else {
+		stack, ok := src["stack"].([]any)
+		if !ok || len(stack) == 0 {
+			t.Fatalf("graph.guard must carry a non-empty caller stack: %v", src)
+		}
+		first, _ := stack[0].(map[string]any)
+		if first["func"] != "checkCommand" || first["file"] != "internal/cli/cli.go" || first["line"] == nil {
+			t.Errorf("graph.guard stack[0] must be its immediate caller checkCommand, got %v", first)
+		}
+		for i, rawFrame := range stack {
+			frame, ok := rawFrame.(map[string]any)
+			if !ok {
+				t.Fatalf("stack[%d] is not an object: %v", i, rawFrame)
+			}
+			file, _ := frame["file"].(string)
+			fn, _ := frame["func"].(string)
+			line, lineOK := frame["line"].(float64)
+			if file == "" || filepath.IsAbs(file) || fn == "" || !lineOK || line < 0 {
+				t.Errorf("stack[%d] has invalid frame: %v", i, frame)
+			}
+		}
 	}
 	if src := seen["tract.dialect.load"]; src != nil {
 		t.Errorf("anchored stage must leave src to the anchor: %v", src)
@@ -552,6 +574,57 @@ func TestSelfCheckSourcesMixNativePartialAndAnchored(t *testing.T) {
 	}
 	if _, err := graph.EventRecords(svg); err != nil {
 		t.Fatal(err)
+	}
+
+	// Render the freshly observed check session in stack view for scope_3.
+	var stackBuf bytes.Buffer
+	if code, err := Run([]string{"graph", evidence, "--view", "stack", "--scope", "scope_3", "-o", "-"}, &stackBuf); err != nil || code != 0 {
+		t.Fatalf("graph stack view: code=%d err=%v", code, err)
+	}
+	stackModel := readSVGModelBytes(t, stackBuf.Bytes())
+	if len(stackModel.Files) != 1 || len(stackModel.Files[0].Scopes) != 1 {
+		t.Fatalf("expected 1 scoped session, got %+v", stackModel.Files)
+	}
+	guardCount := 0
+	guardEventIdx := -1
+	for i, ev := range stackModel.Files[0].Scopes[0].Events {
+		var rec struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal([]byte(ev.JSON), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Name == "tract.graph.guard" {
+			guardCount++
+			guardEventIdx = i
+			if ev.Src == nil || len(ev.Src.Stack) == 0 || ev.Src.Stack[0].Func != "checkCommand" {
+				t.Fatalf("tract.graph.guard timeline src = %+v", ev.Src)
+			}
+		}
+	}
+	if guardCount != 1 {
+		t.Fatalf("tract.graph.guard appeared %d times in timeline, want 1", guardCount)
+	}
+	var guardStack []string
+	for _, frame := range stackModel.Frames {
+		for _, ref := range frame.Refs {
+			if ref.Event != guardEventIdx || ref.Caller != 0 {
+				continue
+			}
+			guardStack = append(guardStack, frame.Name)
+			for parent := frame.Parent; parent >= 0; parent = stackModel.Frames[parent].Parent {
+				guardStack = append(guardStack, stackModel.Frames[parent].Name)
+			}
+		}
+	}
+	guardSource := stackModel.Files[0].Scopes[0].Events[guardEventIdx].Src
+	if len(guardStack) != len(guardSource.Stack)+1 || guardStack[0] != "writeGraph" {
+		t.Fatalf("guard should have one emit site and its caller path, got %v", guardStack)
+	}
+	for i, caller := range guardSource.Stack {
+		if guardStack[i+1] != caller.Func {
+			t.Errorf("guard caller %d = %s, want %s", i, guardStack[i+1], caller.Func)
+		}
 	}
 }
 
