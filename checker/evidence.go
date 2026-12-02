@@ -30,15 +30,30 @@ type Meta struct {
 	Degraded []string `json:"degraded"`
 }
 
-// Source is optional call-site metadata for one event, produced by an SDK
-// collector. It is display-only: it never influences verdicts, weights, fold
-// keys or ordering. Line is a pointer so "omitted" and "line 0" stay
-// distinguishable; both count as an unknown line when backfilling.
-type Source struct {
+// StackFrame is one caller frame inside Source.Stack.
+type StackFrame struct {
 	File string `json:"file,omitempty"`
 	Line *int64 `json:"line,omitempty"`
 	Func string `json:"func,omitempty"`
 }
+
+// Source is optional call-site and call-stack metadata for one event, produced
+// by an SDK collector. It is display-only: contract evaluation retains its
+// order and verdicts, and the default event graph retains its event-based fold
+// keys and weights. The opt-in stack graph view groups caller locations for
+// display. Line is a pointer so "omitted" and "line 0" stay distinguishable;
+// both count as an unknown line when backfilling.
+type Source struct {
+	File           string       `json:"file,omitempty"`
+	Line           *int64       `json:"line,omitempty"`
+	Func           string       `json:"func,omitempty"`
+	Stack          []StackFrame `json:"stack,omitempty"`
+	StackTruncated bool         `json:"stack_truncated,omitempty"`
+}
+
+type discardJSON struct{}
+
+func (*discardJSON) UnmarshalJSON([]byte) error { return nil }
 
 // Event is one business fact inside a scope.
 type Event struct {
@@ -190,7 +205,11 @@ func parseEvidence(r io.Reader) (*Evidence, error) {
 				return nil, err
 			}
 			var e Event
-			if err := decodeUseNumber(line, &e); err != nil {
+			wire := struct {
+				*Event
+				Src discardJSON `json:"src"`
+			}{Event: &e}
+			if err := decodeUseNumber(line, &wire); err != nil {
 				return nil, fmt.Errorf("line %d: %w", lineNo, err)
 			}
 			e.Src = src
@@ -335,6 +354,10 @@ func checkType(v json.RawMessage, kind string) error {
 		if b[0] != '{' {
 			return fmt.Errorf("must be a JSON object, got %s", string(b))
 		}
+	case "array":
+		if b[0] != '[' {
+			return fmt.Errorf("must be a JSON array, got %s", string(b))
+		}
 	}
 	return nil
 }
@@ -375,7 +398,61 @@ func parseSource(raw map[string]json.RawMessage, lineNo int, rec string) (*Sourc
 	if err := decodeUseNumber(body, &fields); err != nil {
 		return nil, fmt.Errorf("line %d: %s field %q: %w", lineNo, rec, "src", err)
 	}
-	src := &Source{}
+	frame, err := parseSourceFrame(fields, lineNo, rec, "src")
+	if err != nil {
+		return nil, err
+	}
+	src := &Source{
+		File: frame.File,
+		Line: frame.Line,
+		Func: frame.Func,
+	}
+	if field, ok := fields["stack"]; ok {
+		trimmed := bytes.TrimSpace(field)
+		if !bytes.Equal(trimmed, []byte("null")) {
+			if err := checkType(trimmed, "array"); err != nil {
+				return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, "src.stack", err)
+			}
+			var entries []json.RawMessage
+			if err := decodeUseNumber(trimmed, &entries); err != nil {
+				return nil, fmt.Errorf("line %d: %s field %q: %w", lineNo, rec, "src.stack", err)
+			}
+			if len(entries) > 0 {
+				stack := make([]StackFrame, 0, len(entries))
+				for i, entry := range entries {
+					elemPath := fmt.Sprintf("src.stack[%d]", i)
+					elemBody := bytes.TrimSpace(entry)
+					if err := checkType(elemBody, "object"); err != nil {
+						return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, elemPath, err)
+					}
+					var elemFields map[string]json.RawMessage
+					if err := decodeUseNumber(elemBody, &elemFields); err != nil {
+						return nil, fmt.Errorf("line %d: %s field %q: %w", lineNo, rec, elemPath, err)
+					}
+					caller, err := parseSourceFrame(elemFields, lineNo, rec, elemPath)
+					if err != nil {
+						return nil, err
+					}
+					stack = append(stack, caller)
+				}
+				src.Stack = stack
+			}
+		}
+	}
+	if field, ok := fields["stack_truncated"]; ok {
+		trimmed := bytes.TrimSpace(field)
+		if !bytes.Equal(trimmed, []byte("null")) {
+			if err := checkType(trimmed, "bool"); err != nil {
+				return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, "src.stack_truncated", err)
+			}
+			src.StackTruncated = bytes.Equal(trimmed, []byte("true"))
+		}
+	}
+	return src, nil
+}
+
+func parseSourceFrame(fields map[string]json.RawMessage, lineNo int, rec, path string) (StackFrame, error) {
+	var frame StackFrame
 	for _, key := range []string{"file", "func"} {
 		field, ok := fields[key]
 		if !ok {
@@ -386,16 +463,16 @@ func parseSource(raw map[string]json.RawMessage, lineNo int, rec string) (*Sourc
 			continue
 		}
 		if err := checkType(trimmed, "string"); err != nil {
-			return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, "src."+key, err)
+			return StackFrame{}, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, path+"."+key, err)
 		}
 		var text string
 		if err := json.Unmarshal(trimmed, &text); err != nil {
-			return nil, fmt.Errorf("line %d: %s field %q: %w", lineNo, rec, "src."+key, err)
+			return StackFrame{}, fmt.Errorf("line %d: %s field %q: %w", lineNo, rec, path+"."+key, err)
 		}
 		if key == "file" {
-			src.File = text
+			frame.File = text
 		} else {
-			src.Func = text
+			frame.Func = text
 		}
 	}
 	if field, ok := fields["line"]; ok {
@@ -403,12 +480,12 @@ func parseSource(raw map[string]json.RawMessage, lineNo int, rec string) (*Sourc
 		if !bytes.Equal(trimmed, []byte("null")) {
 			line, err := parseSourceLine(trimmed)
 			if err != nil {
-				return nil, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, "src.line", err)
+				return StackFrame{}, fmt.Errorf("line %d: %s field %q %v", lineNo, rec, path+".line", err)
 			}
-			src.Line = &line
+			frame.Line = &line
 		}
 	}
-	return src, nil
+	return frame, nil
 }
 
 // parseSourceLine accepts only a plain non-negative decimal int64, which rules

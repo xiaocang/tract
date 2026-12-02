@@ -199,7 +199,12 @@ func cloneSource(src *checker.Source) *checker.Source {
 	if src == nil {
 		return nil
 	}
-	out := &checker.Source{File: src.File, Func: src.Func}
+	out := &checker.Source{
+		File:           src.File,
+		Func:           src.Func,
+		Stack:          src.Stack,
+		StackTruncated: src.StackTruncated,
+	}
 	if src.Line != nil {
 		line := *src.Line
 		out.Line = &line

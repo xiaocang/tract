@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/xiaocang/tract/checker"
+	"github.com/xiaocang/tract/internal/dialect"
 	"github.com/xiaocang/tract/internal/graph"
 	"github.com/xiaocang/tract/internal/lint"
 )
@@ -16,7 +18,7 @@ import (
 const usage = `usage:
   tract -version
   tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>]
-  tract graph <evidence.jsonl>... -o <graph.svg>
+  tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
 
 var Version = "dev"
@@ -53,7 +55,7 @@ func runWithObserver(args []string, output io.Writer, obs *stageObserver) (int, 
 		return code, err
 	case "graph":
 		obs.begin("tract.graph.run", map[string]any{"evidence_count": 0})
-		code, err := graphCommand(args[1:], obs)
+		code, err := graphCommand(args[1:], output, obs)
 		obs.end(code)
 		return code, err
 	}
@@ -116,7 +118,7 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	if options.svgPath != "" {
 		// Only real inputs are protected from being overwritten; flags never are.
 		inputs := append([]string{options.contractPath}, options.evidencePath...)
-		if err := writeGraph(options.svgPath, inputs, sources, obs); err != nil {
+		if err := writeGraph(options.svgPath, inputs, sources, graph.ViewEvents, nil, obs); err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
 		}
 	}
@@ -155,30 +157,245 @@ func writeReport(output io.Writer, report *checker.Report, evidence *checker.Evi
 	fmt.Fprintf(output, "missing_closure: %d\n", len(report.ClosureMissing))
 }
 
-func graphCommand(args []string, obs *stageObserver) (int, error) {
-	if len(args) < 3 || args[len(args)-2] != "-o" || args[len(args)-1] == "" {
-		err := fmt.Errorf("graph needs evidence files and -o <graph.svg>\n%s", usage)
-		obs.stage("tract.args.parse", nil, err)
+type graphOptions struct {
+	evidencePaths  []string
+	outputPath     string
+	view           graph.View
+	scopeSelectors map[string]struct{}
+	contractPath   string
+	dialectDir     string
+	proofOnly      bool
+}
+
+func parseGraphArgs(args []string) (*graphOptions, error) {
+	out := &graphOptions{view: graph.ViewEvents}
+	seen := map[string]bool{}
+	positional := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positional = append(positional, arg)
+			continue
+		}
+		name, value, hasValue := strings.Cut(arg, "=")
+		canonical := name
+		switch name {
+		case "-o", "--output":
+			canonical = "--output"
+		case "--view", "--scope", "--contract", "--dialect-dir", "--proof-only":
+		default:
+			return nil, fmt.Errorf("unknown flag %q\n%s", name, usage)
+		}
+		if canonical != "--scope" {
+			if seen[canonical] {
+				return nil, fmt.Errorf("flag %q given more than once\n%s", canonical, usage)
+			}
+			seen[canonical] = true
+		}
+		if canonical == "--proof-only" {
+			if hasValue {
+				return nil, fmt.Errorf("flag %q does not take a value\n%s", name, usage)
+			}
+			out.proofOnly = true
+			continue
+		}
+		if !hasValue {
+			if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-") {
+				return nil, fmt.Errorf("flag %q needs a value\n%s", name, usage)
+			}
+			i++
+			value = args[i]
+		}
+		if strings.TrimSpace(value) == "" {
+			return nil, fmt.Errorf("flag %q needs a non-empty value\n%s", name, usage)
+		}
+		switch canonical {
+		case "--output":
+			out.outputPath = value
+		case "--view":
+			switch graph.View(value) {
+			case graph.ViewEvents, graph.ViewStack:
+				out.view = graph.View(value)
+			default:
+				return nil, fmt.Errorf("invalid graph view %q (want events or stack)\n%s", value, usage)
+			}
+		case "--scope":
+			if out.scopeSelectors == nil {
+				out.scopeSelectors = map[string]struct{}{}
+			}
+			out.scopeSelectors[value] = struct{}{}
+		case "--contract":
+			out.contractPath = value
+		case "--dialect-dir":
+			out.dialectDir = value
+		}
+	}
+	if len(positional) == 0 {
+		return nil, fmt.Errorf("graph needs at least one evidence file\n%s", usage)
+	}
+	if out.outputPath == "" {
+		return nil, fmt.Errorf("graph needs -o or --output\n%s", usage)
+	}
+	if out.dialectDir != "" && out.contractPath == "" {
+		return nil, fmt.Errorf("--dialect-dir requires --contract for graph\n%s", usage)
+	}
+	if out.proofOnly && out.contractPath == "" {
+		return nil, fmt.Errorf("--proof-only requires --contract for graph\n%s", usage)
+	}
+	out.evidencePaths = positional
+	return out, nil
+}
+
+func filterEvidence(ev *checker.Evidence, contractScope string, selectors map[string]struct{}) (*checker.Evidence, bool) {
+	active := contractScope != "" || len(selectors) > 0
+	if !active || ev == nil {
+		return ev, active
+	}
+	selected := make([]*checker.Subtree, 0, len(ev.Subtrees))
+	for _, scope := range ev.Subtrees {
+		if scope == nil {
+			continue
+		}
+		if contractScope != "" && (scope.Root == nil || scope.Root.Name != contractScope) {
+			continue
+		}
+		if len(selectors) > 0 {
+			_, byID := selectors[scope.ScopeID]
+			byName := false
+			if scope.Root != nil {
+				_, byName = selectors[scope.Root.Name]
+			}
+			if !byID && !byName {
+				continue
+			}
+		}
+		selected = append(selected, scope)
+	}
+	copied := *ev
+	copied.Subtrees = selected
+	return &copied, true
+}
+
+func pruneEvidenceToProof(ev *checker.Evidence, refs map[string]bool) *checker.Evidence {
+	if ev == nil || len(refs) == 0 {
+		return ev
+	}
+	pruned := make([]*checker.Subtree, 0, len(ev.Subtrees))
+	for _, scope := range ev.Subtrees {
+		if scope == nil {
+			continue
+		}
+		byID := make(map[string]*checker.Event, len(scope.Events))
+		for _, e := range scope.Events {
+			if e != nil {
+				byID[e.ID] = e
+			}
+		}
+		keep := map[string]bool{}
+		if scope.Root != nil {
+			keep[scope.Root.ID] = true
+		}
+		for _, e := range scope.Events {
+			if e == nil || !refs[e.Name] {
+				continue
+			}
+			for cur := e; cur != nil && !keep[cur.ID]; {
+				keep[cur.ID] = true
+				if cur.ParentID == "" {
+					break
+				}
+				cur = byID[cur.ParentID]
+			}
+		}
+		events := make([]*checker.Event, 0, len(keep))
+		for _, e := range scope.Events {
+			if e != nil && keep[e.ID] {
+				events = append(events, e)
+			}
+		}
+		sub := *scope
+		sub.Events = events
+		pruned = append(pruned, &sub)
+	}
+	copied := *ev
+	copied.Subtrees = pruned
+	return &copied
+}
+
+func graphCommand(args []string, output io.Writer, obs *stageObserver) (int, error) {
+	options, err := parseGraphArgs(args)
+	obs.stage("tract.args.parse", nil, err)
+	if err != nil {
 		return 3, err
 	}
-	obs.stage("tract.args.parse", nil, nil)
-	paths, output := args[:len(args)-2], args[len(args)-1]
-	obs.rootData("evidence_count", len(paths))
-	var inputs []graph.Input
-	loaded := make([][]*checker.Subtree, 0, len(paths))
-	for index, path := range paths {
+	obs.rootData("evidence_count", len(options.evidencePaths))
+	var (
+		spec    *checker.Contract
+		anchors map[string]*checker.Source
+	)
+	if options.contractPath != "" {
+		var loadedDialect *dialect.Dialect
+		spec, loadedDialect, err = loadContract(options.contractPath, options.dialectDir, obs)
+		if err != nil {
+			return 3, fmt.Errorf("contract: %w", err)
+		}
+		anchors = parseAnchors(spec, loadedDialect)
+	}
+	contractScope := ""
+	if spec != nil {
+		contractScope = spec.Scope
+	}
+	inputs := make([]graph.Input, 0, len(options.evidencePaths))
+	loaded := make([][]*checker.Subtree, 0, len(options.evidencePaths))
+	for index, path := range options.evidencePaths {
 		evidence, err := checker.LoadEvidence(path)
 		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
 		if err != nil {
 			return 3, fmt.Errorf("evidence %s: %w", path, err)
 		}
-		loaded = append(loaded, evidence.Subtrees)
-		inputs = append(inputs, graph.Input{Path: path, Evidence: evidence})
+		selected, filtered := filterEvidence(evidence, contractScope, options.scopeSelectors)
+		in := graph.Input{
+			Path:     path,
+			Evidence: selected,
+		}
+		if filtered {
+			in.EmptyMessage = "No scopes match the selection"
+		}
+		if spec != nil {
+			report, err := checker.Check(spec, selected)
+			if err != nil {
+				obs.stage("tract.evidence.check", map[string]any{"index": index}, err)
+				return 3, fmt.Errorf("check %s: %w", path, err)
+			}
+			if options.proofOnly {
+				refs, err := checker.ReferencedEvents(spec, selected.Subtrees)
+				if err != nil {
+					return 3, fmt.Errorf("check %s: %w", path, err)
+				}
+				selected = pruneEvidenceToProof(selected, refs)
+				in.Evidence = selected
+			}
+			in.Report = report
+			in.Contract = spec
+			in.Sources = buildSources(selected, anchors)
+		}
+		loaded = append(loaded, selected.Subtrees)
+		inputs = append(inputs, in)
 	}
 	if obs != nil {
 		obs.stage("tract.evidence.snapshot", inputSnapshot(loaded), nil)
 	}
-	if err := writeGraph(output, paths, inputs, obs); err != nil {
+	guardInputs := append([]string(nil), options.evidencePaths...)
+	if options.contractPath != "" {
+		guardInputs = append(guardInputs, options.contractPath)
+	}
+	destPath := options.outputPath
+	var stdout io.Writer
+	if destPath == "-" {
+		destPath = ""
+		stdout = output
+	}
+	if err := writeGraph(destPath, guardInputs, inputs, options.view, stdout, obs); err != nil {
 		return 3, fmt.Errorf("svg: %w", err)
 	}
 	return 0, nil
@@ -207,13 +424,15 @@ func checkOutputGuard(path string, inputs []string) error {
 	return nil
 }
 
-func writeGraph(path string, inputs []string, sources []graph.Input, obs *stageObserver) error {
-	guardErr := checkOutputGuard(path, inputs)
-	obs.stage("tract.graph.guard", nil, guardErr)
-	if guardErr != nil && !obs.mutate(mutateIgnoreGuard) {
-		return guardErr
+func writeGraph(path string, inputs []string, sources []graph.Input, view graph.View, stdout io.Writer, obs *stageObserver) error {
+	if path != "" {
+		guardErr := checkOutputGuard(path, inputs)
+		obs.stage("tract.graph.guard", nil, guardErr)
+		if guardErr != nil && !obs.mutate(mutateIgnoreGuard) {
+			return guardErr
+		}
 	}
-	data, err := graph.Render(sources)
+	data, err := graph.Render(sources, view)
 	obs.stage("tract.graph.render", nil, err)
 	if err != nil {
 		return err
@@ -231,7 +450,19 @@ func writeGraph(path string, inputs []string, sources []graph.Input, obs *stageO
 	if obs.mutate(mutateSkipWrite) {
 		return nil
 	}
-	err = os.WriteFile(path, data, 0644)
+	if path == "" {
+		if stdout == nil {
+			err = errors.New("stdout writer is required")
+		} else {
+			var n int
+			n, err = stdout.Write(data)
+			if err == nil && n != len(data) {
+				err = io.ErrShortWrite
+			}
+		}
+	} else {
+		err = os.WriteFile(path, data, 0644)
+	}
 	obs.stage("tract.graph.write", nil, err)
 	return err
 }

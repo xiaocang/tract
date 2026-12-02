@@ -32,11 +32,11 @@ func TestRenderMergesSharedPrefixSeparatelyPerFile(t *testing.T) {
 		return &checker.Subtree{ScopeID: id, Root: root, Events: events, Close: &checker.Close{Complete: true}}
 	}
 	input := Input{Path: "fixture", Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{makeScope("one", true), makeScope("two", true), makeScope("three", false)}}}
-	first, err := Render([]Input{input, input})
+	first, err := Render([]Input{input, input}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := Render([]Input{input, input})
+	second, err := Render([]Input{input, input}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestRenderPreservesEventJSONAndEscapesScriptContent(t *testing.T) {
 	other := *root
 	other.ID = "other"
 	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{{Root: root}, {Root: &other}}}
-	svg, err := Render([]Input{{Evidence: evidence}})
+	svg, err := Render([]Input{{Evidence: evidence}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestRenderPreservesEventJSONAndEscapesScriptContent(t *testing.T) {
 
 func TestRenderCloseOnlyScopeAndEmptyEvidence(t *testing.T) {
 	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{nil, {ScopeID: "close-only", Close: &checker.Close{Complete: true}}}}
-	svg, err := Render([]Input{{Path: "fixture", Evidence: evidence}})
+	svg, err := Render([]Input{{Path: "fixture", Evidence: evidence}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestRenderContractScopeReportsAndTimelineLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := buildGraph([]Input{{Evidence: evidence, Report: report, Contract: contract}})
+	model, err := buildGraph([]Input{{Evidence: evidence, Report: report, Contract: contract}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ func TestTimelineUsesNormalizedEdgesAndPreservesEvidenceJSON(t *testing.T) {
 	occ := normalizeScope(scope)
 	contract := &checker.Contract{Scope: "run", Invariants: []checker.Invariant{{ID: "order", Precedes: []string{"spawn", "finish"}}}}
 	report := &checker.Report{Scope: "run", Rules: []checker.Verdict{{ID: "order", Kind: "invariant", Status: checker.Pass}}}
-	details, err := buildTimeline(Input{Contract: contract}, scope, occ.events, occ.root, occ.parents, occ.unresolved, report)
+	details, err := buildTimeline(Input{Contract: contract}, scope, occ.events, occ.root, occ.parents, occ.unresolved, report, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestTimelineDoesNotLinkDetachedParentEdges(t *testing.T) {
 	child := &checker.Event{ID: "child", Seq: 2, Name: "finish", Kind: "emit", ParentID: "spawn"}
 	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, spawn, child}, Close: &checker.Close{Complete: true}}
 	occ := normalizeScope(scope)
-	details, err := buildTimeline(Input{}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil)
+	details, err := buildTimeline(Input{}, scope, occ.events, occ.root, occ.parents, occ.unresolved, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestTimelineRuleEligibilityAndExactValues(t *testing.T) {
 			t.Fatal(err)
 		}
 		occ := normalizeScope(scope)
-		details, err := buildTimeline(Input{Contract: contract}, scope, occ.events, occ.root, occ.parents, occ.unresolved, report)
+		details, err := buildTimeline(Input{Contract: contract}, scope, occ.events, occ.root, occ.parents, occ.unresolved, report, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +99,7 @@ func TestTimelineForbiddenFlagsAndIncompleteClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	occ := normalizeScope(scope)
-	details, err := buildTimeline(Input{Contract: contract}, scope, occ.events, occ.root, occ.parents, occ.unresolved, report)
+	details, err := buildTimeline(Input{Contract: contract}, scope, occ.events, occ.root, occ.parents, occ.unresolved, report, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestTimelineForbiddenFlagsAndIncompleteClosure(t *testing.T) {
 
 func TestTimelineFramesBindStatusToHoverAndFocus(t *testing.T) {
 	events := []*checker.Event{sourceEvent("a", "step", "root", "svc/a.go", "Do", 3)}
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}

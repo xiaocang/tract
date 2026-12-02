@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/xiaocang/tract/checker"
 )
@@ -21,10 +22,12 @@ const (
 )
 
 type graphModel struct {
-	Files   []graphFile        `json:"files"`
-	Frames  []graphFrame       `json:"frames"`
-	Forests [][]*flameNode     `json:"-"`
-	NodeIDs map[*flameNode]int `json:"-"`
+	View      View               `json:"view,omitempty"`
+	Files     []graphFile        `json:"files"`
+	Frames    []graphFrame       `json:"frames"`
+	AltFrames []graphFrame       `json:"altFrames,omitempty"`
+	Forests   [][]*flameNode     `json:"-"`
+	NodeIDs   map[*flameNode]int `json:"-"`
 }
 
 type graphFile struct {
@@ -33,6 +36,7 @@ type graphFile struct {
 	SDK         string          `json:"sdk"`
 	Report      *checker.Report `json:"report,omitempty"`
 	Roots       []int           `json:"roots"`
+	AltRoots    []int           `json:"altRoots,omitempty"`
 	Scopes      []graphScope    `json:"scopes"`
 	Incomplete  int             `json:"incomplete"`
 	CloseErrors int             `json:"closeErrors"`
@@ -58,6 +62,8 @@ type graphFrame struct {
 	Name            string          `json:"name"`
 	Kind            string          `json:"kind"`
 	Synthetic       string          `json:"synthetic"`
+	Unresolved      bool            `json:"unresolved,omitempty"`
+	Location        *signatureKey   `json:"location,omitempty"`
 	Ordinal         int             `json:"ordinal,omitempty"`
 	Children        []int           `json:"children"`
 	Refs            []frameRefJSON  `json:"refs"`
@@ -87,6 +93,8 @@ type signatureJSON struct {
 type frameRefJSON struct {
 	Scope  int     `json:"scope"`
 	Event  int     `json:"event"`
+	Caller int     `json:"caller,omitempty"`
+	Line   int64   `json:"line,string,omitempty"`
 	Weight float64 `json:"weight"`
 	Self   float64 `json:"self"`
 }
@@ -98,26 +106,40 @@ func reportRules(report *checker.Report) []checker.Verdict {
 	return report.Rules
 }
 
-func buildGraph(inputs []Input) (*graphModel, error) {
-	forests, scopesByFile, err := buildTrees(inputs)
+func buildGraph(inputs []Input, view View) (*graphModel, error) {
+	switch view {
+	case ViewEvents, ViewStack:
+	default:
+		return nil, fmt.Errorf("unknown graph view %q", view)
+	}
+	forests, scopesByFile, err := buildTrees(inputs, view)
 	if err != nil {
 		return nil, err
 	}
+	altView := ViewStack
+	if view == ViewStack {
+		altView = ViewEvents
+	}
 	model := &graphModel{
-		Files:   make([]graphFile, len(inputs)),
-		Frames:  make([]graphFrame, 0),
-		Forests: forests,
-		NodeIDs: make(map[*flameNode]int),
+		View:      view,
+		Files:     make([]graphFile, len(inputs)),
+		Frames:    make([]graphFrame, 0),
+		AltFrames: make([]graphFrame, 0),
+		Forests:   forests,
+		NodeIDs:   make(map[*flameNode]int),
 	}
 	for fileIndex, input := range inputs {
 		sortForest(forests[fileIndex])
+		altForest := buildForest(input, scopesByFile[fileIndex], altView)
+		sortForest(altForest)
 		file := graphFile{
-			Path:   input.Path,
-			Run:    input.Evidence.Meta.RunID,
-			SDK:    input.Evidence.Meta.SDK,
-			Report: input.Report,
-			Roots:  make([]int, 0, len(forests[fileIndex])),
-			Scopes: make([]graphScope, 0, len(scopesByFile[fileIndex])),
+			Path:     input.Path,
+			Run:      input.Evidence.Meta.RunID,
+			SDK:      input.Evidence.Meta.SDK,
+			Report:   input.Report,
+			Roots:    make([]int, 0, len(forests[fileIndex])),
+			AltRoots: make([]int, 0, len(altForest)),
+			Scopes:   make([]graphScope, 0, len(scopesByFile[fileIndex])),
 		}
 		matches := 0
 		if input.Report != nil {
@@ -125,6 +147,13 @@ func buildGraph(inputs []Input) (*graphModel, error) {
 				if scope != nil && scope.Root != nil && scope.Root.Name == input.Report.Scope {
 					matches++
 				}
+			}
+		}
+		var contractRefs map[string]bool
+		if input.Contract != nil {
+			contractRefs, err = checker.ReferencedEvents(input.Contract, input.Evidence.Subtrees)
+			if err != nil {
+				return nil, fmt.Errorf("contract refs: %w", err)
 			}
 		}
 		for _, normalized := range scopesByFile[fileIndex] {
@@ -136,7 +165,7 @@ func buildGraph(inputs []Input) (*graphModel, error) {
 				}
 			}
 			occ := normalized.occurrence
-			timeline, err := buildTimeline(input, normalized.scope, occ.events, occ.root, occ.parents, occ.unresolved, report)
+			timeline, err := buildTimeline(input, normalized.scope, occ.events, occ.root, occ.parents, occ.unresolved, report, contractRefs)
 			if err != nil {
 				return nil, fmt.Errorf("scope %s: %w", normalized.scope.ScopeID, err)
 			}
@@ -170,32 +199,39 @@ func buildGraph(inputs []Input) (*graphModel, error) {
 		}
 		model.Files[fileIndex] = file
 		for _, root := range forests[fileIndex] {
-			model.Files[fileIndex].Roots = append(model.Files[fileIndex].Roots, assignFrame(model, fileIndex, -1, root))
+			model.Files[fileIndex].Roots = append(model.Files[fileIndex].Roots, assignFrameTo(&model.Frames, model.NodeIDs, fileIndex, -1, root))
+		}
+		for _, root := range altForest {
+			model.Files[fileIndex].AltRoots = append(model.Files[fileIndex].AltRoots, assignFrameTo(&model.AltFrames, nil, fileIndex, -1, root))
 		}
 	}
 	return model, nil
 }
 
-func assignFrame(model *graphModel, file, parent int, node *flameNode) int {
-	id := len(model.Frames)
+func assignFrameTo(dst *[]graphFrame, nodeIDs map[*flameNode]int, file, parent int, node *flameNode) int {
+	id := len(*dst)
 	frame := graphFrame{
-		File:      file,
-		Parent:    parent,
-		Name:      node.name,
-		Kind:      node.kind,
-		Synthetic: node.synthetic,
-		Children:  make([]int, 0, len(node.children)),
-		Refs:      make([]frameRefJSON, 0, len(node.refs)),
+		File:       file,
+		Parent:     parent,
+		Name:       node.name,
+		Kind:       node.kind,
+		Synthetic:  node.synthetic,
+		Unresolved: node.unresolved,
+		Children:   make([]int, 0, len(node.children)),
+		Refs:       make([]frameRefJSON, 0, len(node.refs)),
 	}
 	if parent >= 0 && node.synthetic == "" {
-		p := &model.Frames[parent]
+		p := &(*dst)[parent]
 		if p.Synthetic == "" && p.Name == node.name && p.Kind == node.kind {
 			p.Ordinal = max(1, p.Ordinal)
 			frame.Ordinal = p.Ordinal + 1
 		}
 	}
+	if node.synthetic == callFrame {
+		frame.Location = &node.location
+	}
 	for _, ref := range node.refs {
-		frame.Refs = append(frame.Refs, frameRefJSON{Scope: ref.scope, Event: ref.event, Weight: ref.weight, Self: ref.self})
+		frame.Refs = append(frame.Refs, frameRefJSON{Scope: ref.scope, Event: ref.event, Caller: ref.caller, Line: ref.line, Weight: ref.weight, Self: ref.self})
 	}
 	for _, entry := range node.signatureList() {
 		frame.Signatures = append(frame.Signatures, signatureJSON{Func: entry.Key.Func, File: entry.Key.File, Line: entry.Line, Count: entry.Count})
@@ -207,11 +243,13 @@ func assignFrame(model *graphModel, file, parent int, node *flameNode) int {
 		frame.ExtraSignatures = extra
 	}
 	frame.Unannotated = node.unannotated
-	model.Frames = append(model.Frames, frame)
-	model.NodeIDs[node] = id
+	*dst = append(*dst, frame)
+	if nodeIDs != nil {
+		nodeIDs[node] = id
+	}
 	for _, child := range node.children {
-		childID := assignFrame(model, file, id, child)
-		model.Frames[id].Children = append(model.Frames[id].Children, childID)
+		childID := assignFrameTo(dst, nodeIDs, file, id, child)
+		(*dst)[id].Children = append((*dst)[id].Children, childID)
 	}
 	return id
 }
@@ -222,8 +260,8 @@ var graphScript string
 //go:embed style.css
 var graphStyle string
 
-func Render(inputs []Input) ([]byte, error) {
-	model, err := buildGraph(inputs)
+func Render(inputs []Input, view View) ([]byte, error) {
+	model, err := buildGraph(inputs, view)
 	if err != nil {
 		return nil, err
 	}
@@ -245,13 +283,23 @@ func Render(inputs []Input) ([]byte, error) {
 		var fileBody bytes.Buffer
 		fmt.Fprintf(&fileBody, `<text class="file-header" x="12" y="%d" fill="#1f2328">%s</text>`, fileTop+13, escape(label(header, 138)))
 		var fileBottom int
+		emptyText := input.EmptyMessage
+		if len(model.Files[fi].Scopes) > 0 {
+			emptyText = "No call stacks recorded"
+		} else if emptyText == "" {
+			emptyText = "No scopes recorded"
+		}
+		showEmpty := "none"
 		if len(roots) == 0 {
-			fmt.Fprintf(&fileBody, `<text class="file-empty" data-file="%d" x="12" y="%d" fill="#57606a">No scopes recorded</text>`, fi, fileTop+35)
+			showEmpty = "inline"
+		}
+		fmt.Fprintf(&fileBody, `<text class="file-empty" data-file="%d" x="12" y="%d" fill="#57606a" display="%s">%s</text>`, fi, fileTop+35, showEmpty, escape(emptyText))
+		fmt.Fprintf(&fileBody, `<text class="file-empty-filter" data-file="%d" data-filter-empty="%d" x="12" y="%d" fill="#57606a" display="none">No scopes match the filter</text>`, fi, fi, fileTop+36)
+		if len(roots) == 0 {
 			fileBottom = fileTop + 44
 			y = fileBottom + 16
 		} else {
 			forestTop := fileTop + 22
-			fmt.Fprintf(&fileBody, `<text class="file-empty-filter" data-file="%d" data-filter-empty="%d" x="12" y="%d" fill="#57606a" display="none">No scopes match the filter</text>`, fi, fi, forestTop+14)
 			total := 0.0
 			for _, root := range roots {
 				total += root.weight
@@ -264,6 +312,9 @@ func Render(inputs []Input) ([]byte, error) {
 				frameClass := "flame-frame " + style.statusClass
 				ordinal := model.Frames[id].Ordinal
 				fullName := displayFrameName(g.node)
+				if g.node.synthetic == callFrame {
+					fullName = stackLabel(fullName, g.node.location, g.node.line)
+				}
 				if ordinal > 0 {
 					fullName += " #" + strconv.Itoa(ordinal)
 				}
@@ -283,7 +334,7 @@ func Render(inputs []Input) ([]byte, error) {
 				}
 				aria := fmt.Sprintf("%s %s, %d scopes", fullName, g.node.kind, len(g.node.scopes))
 				unresolvedAttr := ""
-				if isUnresolvedNode(g.node) {
+				if g.node.unresolved {
 					unresolvedAttr = ` data-unresolved="true"`
 				}
 				styleAttr := fmt.Sprintf("--seed:%.4f;--ratio:%.4f;--depth:%d", style.seed, style.ratio, style.depth)
@@ -297,7 +348,7 @@ func Render(inputs []Input) ([]byte, error) {
 					// scripts, so the wide-frame signature is emitted here, not by script.js.
 					fmt.Fprintf(&fileBody, `<text class="frame-label" clip-path="url(#frame-clip-%d)" x="%s" y="%d" fill="%s"><tspan>%s</tspan><tspan class="frame-sig"> · %s</tspan></text>`,
 						id, fmtCoord(g.x+4), g.y+14, style.textFill, escape(head), escape(sig))
-				} else if text := labelFrame(displayFrameName(g.node), ordinal, limit); text != "" {
+				} else if text := overviewLabel(g.node, ordinal, limit); text != "" {
 					fmt.Fprintf(&fileBody, `<text class="frame-label" clip-path="url(#frame-clip-%d)" x="%s" y="%d" fill="%s">%s</text>`,
 						id, fmtCoord(g.x+4), g.y+14, style.textFill, escape(text))
 				}
@@ -357,7 +408,12 @@ func Render(inputs []Input) ([]byte, error) {
 	body.WriteString(`<text id="search" class="control" tabindex="0" role="button" x="12" y="22">Search /</text>`)
 	body.WriteString(`<text id="reset" class="control" tabindex="0" role="button" x="96" y="22">Reset</text>`)
 	body.WriteString(`<text id="theme" class="control" tabindex="0" role="button" x="160" y="22">Light/Dark</text>`)
-	body.WriteString(`<text id="controls-label-mode" class="control" tabindex="0" role="button" x="840" y="22" aria-label="Toggle frame label mode">Label: Event</text>`)
+	viewLabel := "Events"
+	if view == ViewStack {
+		viewLabel = "Stack"
+	}
+	fmt.Fprintf(&body, `<text id="controls-view-mode" class="control" tabindex="0" role="button" x="772" y="22" aria-label="Toggle graph view mode">View: %s</text>`, viewLabel)
+	body.WriteString(`<text id="controls-label-mode" class="control" tabindex="0" role="button" x="878" y="22" aria-label="Toggle frame label mode">Label: Event</text>`)
 	fmt.Fprintf(&body, `<foreignObject id="status-box" x="12" y="%d" width="976" height="%d"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to inspect</div><div class="status-line source-line" id="status-source"></div></div></foreignObject>`, statusTop, statusHeight)
 	fmt.Fprintf(&body, `<line class="toolbar-divider" x1="12" y1="%d" x2="988" y2="%d"/>`, overviewTop-6, overviewTop-6)
 	body.WriteString(`</g>`)
@@ -394,6 +450,62 @@ func displayFrameName(node *flameNode) string {
 	return node.name
 }
 
+func stackLabelParts(name string, loc signatureKey, line int64) (function, separator, location string) {
+	location = loc.File
+	separator = "@"
+	if line > 0 {
+		if location == "" {
+			location = "line " + strconv.FormatInt(line, 10)
+			separator = " · "
+		} else {
+			location += ":" + strconv.FormatInt(line, 10)
+		}
+	}
+	if location == "" {
+		return name, "", ""
+	}
+	if loc.Func == "" {
+		return "", "", location
+	}
+	return loc.Func, separator, location
+}
+
+func stackLabel(name string, loc signatureKey, line int64) string {
+	function, separator, location := stackLabelParts(name, loc, line)
+	return function + separator + location
+}
+
+func overviewLabel(node *flameNode, ordinal, limit int) string {
+	if node.synthetic != callFrame {
+		return labelFrame(displayFrameName(node), ordinal, limit)
+	}
+	function, separator, location := stackLabelParts(node.name, node.location, node.line)
+	if separator == "" {
+		return labelTail(function+location, limit)
+	}
+	available := limit - utf8.RuneCountInString(separator)
+	if available < 2 {
+		return ""
+	}
+	functionLimit := min(utf8.RuneCountInString(function), max(available/2, available-utf8.RuneCountInString(location)))
+	return labelTail(function, functionLimit) + separator + labelTail(location, available-functionLimit)
+}
+
+func labelTail(value string, limit int) string {
+	if limit < 1 {
+		return ""
+	}
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	start := len(value)
+	for range limit - 1 {
+		_, size := utf8.DecodeLastRuneInString(value[:start])
+		start -= size
+	}
+	return "…" + value[start:]
+}
+
 // wideFrameWidth is the frame width from which Event mode appends the primary
 // signature. script.js uses the same threshold.
 const wideFrameWidth = 220
@@ -403,7 +515,7 @@ const wideFrameWidth = 220
 // mode. sig is empty when the frame is narrow, has no signature, is a repeated
 // ordinal marker, or has no room for at least two signature characters.
 func labelFrameWithSignature(node *flameNode, ordinal int, width float64, limit int) (head, sig string) {
-	if ordinal > 1 || width < wideFrameWidth {
+	if ordinal > 1 || width < wideFrameWidth || node.synthetic == callFrame {
 		return "", ""
 	}
 	list := node.signatureList()
@@ -453,15 +565,6 @@ func maxDepth(items []frameGeometry) int {
 	return depth
 }
 
-func isUnresolvedNode(node *flameNode) bool {
-	for current := node; current != nil; current = current.parent {
-		if current.synthetic == "unresolved" {
-			return true
-		}
-	}
-	return false
-}
-
 type frameStyle struct {
 	statusClass string
 	plain       bool
@@ -496,7 +599,7 @@ func frameAppearance(node *flameNode, file graphFile, plain bool, depth int) fra
 			seen[ref.scope] = true
 			total++
 		}
-		if ref.event >= 0 && ref.event < len(file.Scopes[ref.scope].Events) && file.Scopes[ref.scope].Events[ref.event].Flags&4 != 0 {
+		if node.synthetic != callFrame && ref.event >= 0 && ref.event < len(file.Scopes[ref.scope].Events) && file.Scopes[ref.scope].Events[ref.event].Flags&4 != 0 {
 			violated = true
 		}
 	}

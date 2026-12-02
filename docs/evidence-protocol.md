@@ -43,21 +43,33 @@ One record per observed event, including each scope root and recorded spawn.
 | `parent_id` | No | Non-null string containing the event ID of the recorded parent. Omit it when no parent is known. |
 | `data` | No | JSON object or `null`. Contains event-specific facts. |
 | `err` | No | JSON object or `null`. Contains event-specific error details. An empty object is still an error object. |
-| `src` | No | JSON object or `null` describing the call site that emitted the event. See below. |
+| `src` | No | JSON object or `null` describing the call site (and optional call stack) that emitted the event. See below. |
 
 The reader enforces non-empty `run_id` and event `id`. A scope containing events necessarily has a non-empty `scope_id`, because it equals the root event's `id`. The reader accepts an empty `sdk`, `trace_id`, or event `name`, and an empty `scope_id` on a close-only record. Producers should use non-empty values for these fields. An empty `parent_id` is read as a missing link during lineage evaluation.
 
 ### `event.src`
 
-Optional call-site metadata produced by an SDK collector. It is display-only: it never affects a verdict, ordering, weighting or graph fold key, and a reader may ignore it entirely.
+Optional call-site and call-stack metadata produced by an SDK collector. Contract evaluation retains its order and verdicts, and the default event graph retains its event-based fold keys and weights. In the stack view, each event with recorded callers contributes one sample to an icicle of source locations. Bars are grouped by function and file, with the outermost caller on top. Bar labels use the repository-relative `file` as recorded, along with the function and any positive line shared by all visible samples.
 
 | Field | Required | Type and meaning |
 | --- | --- | --- |
 | `file` | No | String, a repository-relative path using `/` separators. |
 | `line` | No | Non-negative decimal JSON integer. `0` and omission both mean "unknown line" when backfilling. |
 | `func` | No | String, the original function signature such as `(*RateLimiter).Allow(ctx, req)`. |
+| `stack` | No | Array of caller stack frame objects ordered innermost-first (the immediate caller of the emit site first, moving outward toward the entry point). |
+| `stack_truncated` | No | Boolean declaring whether `stack` was cut short (for example, by a depth limit). |
 
-`src` may be omitted or `null`. When present it must be a JSON object; unknown additional fields are ignored. `file` and `func` must be strings, and `line` must be a plain non-negative decimal integer within `int64` range. A string `"84"`, a float `84.5`, an exponent `1e2`, a negative number and an out-of-range value are all input errors. Historical evidence without `src` stays valid and renders exactly as before.
+Each element of `stack` is a JSON object using the same optional fields as a single call site:
+
+| Field | Required | Type and meaning |
+| --- | --- | --- |
+| `file` | No | String, a repository-relative path using `/` separators. |
+| `line` | No | Non-negative decimal JSON integer. `0` and omission both mean "unknown line". |
+| `func` | No | String, the original function signature. |
+
+The top-level `file`, `line`, and `func` fields on `src` identify the emit site itself; `stack` lists its callers so producers should not repeat the emit site as `stack[0]`. Producers may capture `stack` selectively (for example, on key or error events), omit SDK or runtime wrapper frames, and cap frame depth; when outer frames are dropped by a cap, set `stack_truncated` to `true` so reviewers can distinguish a complete call chain from a truncated one. Contract anchor backfill only fills missing top-level `file`, `line`, and `func` fields and never modifies `stack`.
+
+`src` may be omitted or `null`. When present it must be a JSON object; unknown additional fields are ignored by exact key. `file` and `func` (on `src` and on each `stack` frame) must be strings when present and non-null, and `line` must be a plain non-negative decimal integer within `int64` range; explicit `null` location members (including `line`) are treated as absent. A string `"84"`, a float `84.5`, an exponent `1e2`, a negative number and an out-of-range value are all input errors. `stack` may be omitted or `null`; when present it must be a JSON array of non-null JSON objects (unknown additional fields on a frame are ignored), and omission, `null`, and `[]` all mean no caller frames. `stack_truncated` may be omitted or `null`; when present it must be a JSON boolean. The Go reader validates `src`, `stack`, and `stack_truncated` according to these rules while preserving the original JSON line. Historical evidence without `src` or `stack` stays valid and renders as before.
 
 Producers can choose the keys in `data` and `err` with the contract author. Preserve explicit null values for known null fields. Leave a field absent when its value was unavailable. The expression evaluator distinguishes these cases and compares JSON numbers exactly. To reference names in expressions, use dot-separated identifiers such as `payment.attempt` and field paths such as `provider.status`.
 

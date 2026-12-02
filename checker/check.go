@@ -1151,19 +1151,35 @@ func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool) (fails
 // applyDegraded downgrades verdicts that depend on an event whose
 // instrumentation was reported as degraded. An already-decided FAIL is kept:
 // a violation that was actually observed stays a violation.
-func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Report) {
-	if ev.Meta == nil || len(ev.Meta.Degraded) == 0 {
-		return
+// ReferencedEvents returns the set of event names referenced by the contract
+// (including its scope root name, rules, invariants, facts, predicates, and
+// legacy dotted paths resolved against the provided subtrees).
+func ReferencedEvents(c *Contract, subs []*Subtree) (map[string]bool, error) {
+	pc, err := prepareContract(c)
+	if err != nil {
+		return nil, err
 	}
-	degraded := map[string]bool{}
-	for _, name := range ev.Meta.Degraded {
-		degraded[name] = true
+	byRule := contractRuleRefs(pc, subs)
+	out := map[string]bool{pc.scope: true}
+	for _, names := range byRule {
+		for _, name := range names {
+			out[name] = true
+		}
 	}
+	return out, nil
+}
+
+func contractRuleRefs(pc *preparedContract, subs []*Subtree) map[string][]string {
 	subKnowns := make([]map[string]bool, len(subs))
 	for i, sub := range subs {
+		if sub == nil {
+			continue
+		}
 		m := make(map[string]bool, len(sub.Events))
 		for _, e := range sub.Events {
-			m[e.Name] = true
+			if e != nil {
+				m[e.Name] = true
+			}
 		}
 		subKnowns[i] = m
 	}
@@ -1231,6 +1247,18 @@ func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Rep
 		}
 		refs[inv.id] = resolveRefs(base, inv.refs)
 	}
+	return refs
+}
+
+func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Report) {
+	if ev.Meta == nil || len(ev.Meta.Degraded) == 0 {
+		return
+	}
+	degraded := map[string]bool{}
+	for _, name := range ev.Meta.Degraded {
+		degraded[name] = true
+	}
+	refs := contractRuleRefs(pc, subs)
 
 	for i := range rep.Rules {
 		v := &rep.Rules[i]
