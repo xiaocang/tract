@@ -23,6 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generate tract's own evidence from the real pipeline
+        run: go test ./internal/cli -run TestSelfCheckSamples -count=1
       - uses: ./
         with:
           contract: examples/self-check.tract.yaml

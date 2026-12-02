@@ -62,16 +62,16 @@ Keep it out of CI; only the deterministic lint gates a merge.
 own `check`, `graph` and `lint` commands. It uses the external `tract-self`
 dialect, so CI passes `dialect-dir: examples/self-check/dialects`. The three
 contracts run in the `action` job against the evidence in
-`examples/self-check/evidence`, and the `schema` job validates every
+`examples/self-check/evidence`, which is generated and not committed, and the `schema` job validates every
 `examples/**/*.tract.yaml` against `schema/tract-0.1.schema.json`.
 
 The evidence comes from the real call sites in `internal/cli` (an unexported
 stage observer that production leaves nil), not from a log written after the
-process ends. After changing the pipeline, regenerate it with:
+process ends. The `action` job generates it first; to produce it locally, run:
 
 ```text
-go test ./internal/cli -run TestSelfCheckSamples -update
+go test ./internal/cli -run TestSelfCheckSamples
 ```
 
-The default test run only requires the committed samples to keep passing, so a
-moved source line does not break CI.
+The test run generates fresh evidence and verifies every contract against that
+observed session.

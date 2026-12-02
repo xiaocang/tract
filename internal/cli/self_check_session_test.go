@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,10 +13,6 @@ import (
 	"github.com/xiaocang/tract/checker"
 	"github.com/xiaocang/tract/internal/graph"
 )
-
-// -update rewrites examples/self-check/evidence/*.jsonl from a fresh observed
-// session:  go test ./internal/cli -run TestSelfCheckSamples -update
-var updateSamples = flag.Bool("update", false, "rewrite the static self-check evidence samples")
 
 const lintClean = `spec: tract-behavior/0.1
 kind: behavior
@@ -559,25 +554,24 @@ func TestSelfCheckSourcesMixNativePartialAndAnchored(t *testing.T) {
 	}
 }
 
-// TestSelfCheckSamples keeps examples/self-check/evidence in step with the real
-// pipeline. By default it only requires the committed samples to still pass the
-// contracts, so a moved source line never breaks CI; -update rewrites them.
+// TestSelfCheckSamples writes examples/self-check/evidence/*.jsonl from a fresh
+// observed session of the real pipeline and requires each to pass its contract.
+// The files are git-ignored build output; the CI action job runs this test first
+// so the composite action has evidence to check.
 func TestSelfCheckSamples(t *testing.T) {
 	f := newFixtures(t)
 	for _, kind := range []string{"check", "graph", "lint"} {
 		s := baseline(t, f, kind)
 		path := filepath.Join(f.root, "examples", "self-check", "evidence", kind+".jsonl")
-		if *updateSamples {
-			data, err := s.obs.Evidence()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, data, 0o644); err != nil {
-				t.Fatal(err)
-			}
+		data, err := s.obs.Evidence()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
 		}
 		code, statuses, output := f.verdicts(t, s.contract, path)
 		if code != 0 {
