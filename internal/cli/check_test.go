@@ -508,3 +508,63 @@ func TestSourceExampleRunsAndRenders(t *testing.T) {
 		t.Fatalf("checked %d events, want %d: %v", len(seen), len(want), seen)
 	}
 }
+
+func TestDialectContractExitCodesFailAndInsuf(t *testing.T) {
+	dir := t.TempDir()
+	dd := sugarDialectDir(t)
+	contract := writeFile(t, dir, "c.yaml", sugarContract)
+	header := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"flow","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"order.flow","kind":"scope"}
+`
+	closing := `{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`
+	// pay.submit happens before cart.open, so the sugar's precedes fails.
+	fail := writeFile(t, dir, "fail.jsonl", header+
+		`{"type":"event","id":"pay","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"pay.submit","kind":"emit"}
+{"type":"event","id":"open","parent_id":"s","trace_id":"t","scope_id":"s","seq":3,"name":"cart.open","kind":"emit"}
+`+closing)
+	// pay.submit never occurs, so the invariant's when never applies.
+	insuf := writeFile(t, dir, "insuf.jsonl", header+
+		`{"type":"event","id":"open","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"cart.open","kind":"emit"}
+`+closing)
+	for _, tc := range []struct {
+		name     string
+		evidence string
+		code     int
+		want     string
+	}{
+		{"fail", fail, 1, "FAIL open_before_pay"},
+		{"insuf", insuf, 2, "INSUF open_before_pay"},
+	} {
+		var output bytes.Buffer
+		code, err := Run([]string{"check", contract, tc.evidence, "--dialect-dir", dd}, &output)
+		if err != nil || code != tc.code {
+			t.Fatalf("%s: code=%d err=%v out=%s", tc.name, code, err, output.String())
+		}
+		if !strings.Contains(output.String(), tc.want) {
+			t.Fatalf("%s: output %q lacks %q", tc.name, output.String(), tc.want)
+		}
+	}
+}
+
+func TestLineZeroIsBackfilledFromTheAnchor(t *testing.T) {
+	zero := int64(0)
+	evidence := &checker.Evidence{Subtrees: []*checker.Subtree{{
+		ScopeID: "s",
+		Events: []*checker.Event{
+			{ID: "open", Name: "cart.open", Src: &checker.Source{File: "native/cart.ts", Func: "Native.Open", Line: &zero}},
+		},
+	}}}
+	line := int64(22)
+	anchors := map[string]*checker.Source{"cart.open": {File: "anchor/cart.ts", Func: "Anchor.Open", Line: &line}}
+	merged := buildSources(evidence, anchors)[graph.SourceKey{ScopeID: "s", EventID: "open"}]
+	if merged == nil || merged.Line == nil || *merged.Line != 22 {
+		t.Fatalf("line 0 was not treated as unknown: %+v", merged)
+	}
+	if merged.File != "native/cart.ts" || merged.Func != "Native.Open" {
+		t.Fatalf("anchor overwrote native fields: %+v", merged)
+	}
+	if *evidence.Subtrees[0].Events[0].Src.Line != 0 {
+		t.Fatal("backfill mutated the original event")
+	}
+}

@@ -236,6 +236,19 @@ sugar_primitives:
     template:
       async_from: service.worker.request
       target: service.worker.response
+  stage_error_blocks_output:
+    desugar_to: on_error
+    params:
+      stage: string
+    template:
+      on_error: "$stage"
+      forbids: [tract.verdict.summary, tract.graph.write]
+  exit_matches_verdict:
+    desugar_to: assert
+    params:
+      expr: string
+    template:
+      assert: "$expr"
 `
 
 func loadFixture(t *testing.T) *Set {
@@ -323,6 +336,46 @@ func TestDesugarExpandsSugarToKernelPrimitives(t *testing.T) {
 			header: e2eHeader,
 			body:   "  - id: clean\n    no_failure_when_successful:\n      failure_event: step.error\n",
 			want:   []string{"forbids:", "step.error"},
+		},
+	})
+}
+
+func TestDesugarExpandsOnErrorAndAssertSugar(t *testing.T) {
+	runSugarCases(t, []sugarCase{
+		{
+			name:   "on_error with literal forbids",
+			header: serviceHeader,
+			body:   "  - id: blocked\n    stage_error_blocks_output:\n      stage: tract.dialect.desugar\n",
+			want:   []string{"on_error: tract.dialect.desugar", "forbids:", "tract.verdict.summary", "tract.graph.write"},
+		},
+		{
+			name:   "assert takes the whole expression",
+			header: serviceHeader,
+			body:   "  - id: exit_ok\n    when: \"exists(tract.exit)\"\n    exit_matches_verdict:\n      expr: \"field(tract.exit, code) == 0\"\n",
+			want:   []string{"assert: field(tract.exit, code) == 0"},
+		},
+	})
+}
+
+func TestDesugarRejectsMergeAndDuplicateKeysOnSugarInvariants(t *testing.T) {
+	runSugarCases(t, []sugarCase{
+		{
+			name:     "merge key",
+			header:   e2eHeader,
+			body:     "  - id: a\n    <<: {whem: x}\n    scenario_order:\n      first_step: a\n      next_step: b\n",
+			rejected: true,
+		},
+		{
+			name:     "duplicate id",
+			header:   e2eHeader,
+			body:     "  - id: a\n    id: b\n    scenario_order:\n      first_step: a\n      next_step: b\n",
+			rejected: true,
+		},
+		{
+			name:     "duplicate sugar key",
+			header:   e2eHeader,
+			body:     "  - id: a\n    scenario_order:\n      first_step: a\n      next_step: b\n    scenario_order:\n      first_step: c\n      next_step: d\n",
+			rejected: true,
 		},
 	})
 }

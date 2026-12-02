@@ -376,3 +376,32 @@ func narrowSigNode() *flameNode {
 	node.recordSignature(&checker.Source{File: "a.go", Func: "AVeryLongReceiver.IncrementCounterSignature"})
 	return node
 }
+
+func TestRootlessSyntheticNodeIsNotUnannotated(t *testing.T) {
+	child := sourceEvent("c", "step", "head", "svc/a.go", "Do", 3)
+	child.Seq = 2
+	head := &checker.Event{ID: "head", Name: "head", Kind: "emit", Seq: 1}
+	scope := &checker.Subtree{ScopeID: "rootless", Events: []*checker.Event{head, child}, Close: &checker.Close{Complete: true}}
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rootless, real *graphFrame
+	for i := range model.Frames {
+		switch {
+		case model.Frames[i].Synthetic == "rootless":
+			rootless = &model.Frames[i]
+		case model.Frames[i].Name == "step":
+			real = &model.Frames[i]
+		}
+	}
+	if rootless == nil || real == nil {
+		t.Fatalf("frames missing: rootless=%v real=%v", rootless, real)
+	}
+	if rootless.Unannotated != 0 {
+		t.Fatalf("rootless container counted as unannotated: %d", rootless.Unannotated)
+	}
+	if real.Unannotated != 0 || len(real.Signatures) != 1 {
+		t.Fatalf("real child must be counted normally: %+v", real)
+	}
+}
