@@ -1,31 +1,8 @@
 name: e2e
 # End-to-end scenario runtimes: scenario names plus a few domain conventions.
+# No sugar: every candidate was a one-to-one rename of a kernel primitive.
 default_timing:
   scenario_start: before
   scenario_end: after
   screenshot: after
   error: before
-sugar_primitives:
-  scenario_order:
-    desugar_to: precedes
-    params:
-      first_step: string
-      next_step: string
-    template:
-      precedes: ["$first_step", "$next_step"]
-  unchanged_between_steps:
-    desugar_to: preserve
-    params:
-      fields: string_list
-      first_step: string
-      next_step: string
-    template:
-      preserve: "$fields"
-      from: "$first_step"
-      to: "$next_step"
-  no_failure_when_successful:
-    desugar_to: forbids
-    params:
-      failure_event: string
-    template:
-      forbids: ["$failure_event"]

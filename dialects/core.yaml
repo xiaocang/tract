@@ -2,15 +2,10 @@ name: core
 # anchor_pattern is omitted on purpose: core inherits the language-agnostic
 # default "<file>::<func>[:<line>]", which already fits Go, C#, C++, TypeScript,
 # Python and plain scenario names.
+#
+# core ships no sugar: write the kernel primitives directly. Built-in sugar
+# must fix a domain constant or a combination, never rename one primitive.
 default_timing:
   entry: before
   exit: after
   error: before
-sugar_primitives:
-  ordered_phases:
-    desugar_to: precedes
-    params:
-      before_phase: string
-      after_phase: string
-    template:
-      precedes: ["$before_phase", "$after_phase"]

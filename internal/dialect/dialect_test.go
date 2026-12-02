@@ -1,12 +1,16 @@
 package dialect
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/xiaocang/tract/checker"
+	"github.com/xiaocang/tract/dialects"
 )
 
 func mustLoad(t *testing.T, dir string) *Set {
@@ -43,6 +47,58 @@ func TestBuiltinDialectsLoadWithDefaultAnchorPattern(t *testing.T) {
 	}
 }
 
+// TestBuiltinSugarsAreNotRenames keeps the built-in dialects honest: a sugar
+// whose template is only placeholders is a one-to-one rename of a kernel
+// primitive, which teaches users and agents the wrong thing.
+func TestBuiltinSugarsAreNotRenames(t *testing.T) {
+	entries, err := fs.ReadDir(dialects.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		data, err := fs.ReadFile(dialects.FS, entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Sugar map[string]struct {
+				Template map[string]any `yaml:"template"`
+			} `yaml:"sugar_primitives"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("%s: %v", entry.Name(), err)
+		}
+		for name, sugar := range doc.Sugar {
+			if !hasLiteral(sugar.Template) {
+				t.Errorf("%s: sugar %q only renames a kernel primitive; give it a literal domain constant or remove it", entry.Name(), name)
+			}
+		}
+	}
+}
+
+func hasLiteral(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return !strings.HasPrefix(v, "$")
+	case []any:
+		for _, item := range v {
+			if hasLiteral(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range v {
+			if hasLiteral(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestDefaultAnchorPatternHandlesManyLanguages(t *testing.T) {
 	set := mustLoad(t, "")
 	d, _ := set.Get("core")
@@ -76,7 +132,7 @@ func TestExternalDialectOverridesBuiltinAndAddsNew(t *testing.T) {
 	if _, ok := service.Primitives["custom"]; !ok {
 		t.Fatal("external dialect did not replace the built-in one")
 	}
-	if _, ok := service.Primitives["bounded_calls"]; ok {
+	if _, ok := service.Primitives["rpc_lineage"]; ok {
 		t.Fatal("replacement kept a built-in sugar instead of overriding wholesale")
 	}
 	mine, ok := set.Get("my-runtime")
@@ -138,6 +194,57 @@ func TestLoaderRejectsDuplicateExternalNamesAndMissingDir(t *testing.T) {
 	}
 }
 
+// fixtureDialect declares one test-only sugar per kernel target shape. The
+// built-in dialects carry no one-to-one renames, so the template DSL is
+// exercised through an external dialect directory instead.
+const fixtureDialect = `name: fixture
+sugar_primitives:
+  scenario_order:
+    desugar_to: precedes
+    params:
+      first_step: string
+      next_step: string
+    template:
+      precedes: ["$first_step", "$next_step"]
+  unchanged_between_steps:
+    desugar_to: preserve
+    params:
+      fields: string_list
+      first_step: string
+      next_step: string
+    template:
+      preserve: "$fields"
+      from: "$first_step"
+      to: "$next_step"
+  no_failure_when_successful:
+    desugar_to: forbids
+    params:
+      failure_event: string
+    template:
+      forbids: ["$failure_event"]
+  bounded_calls:
+    desugar_to: count
+    params:
+      event: string
+      limit: string
+    template:
+      count: "$event"
+      bound: "$limit"
+  rpc_lineage:
+    desugar_to: async_from
+    params: {}
+    template:
+      async_from: service.worker.request
+      target: service.worker.response
+`
+
+func loadFixture(t *testing.T) *Set {
+	t.Helper()
+	dir := t.TempDir()
+	writeDialect(t, dir, "fixture.yaml", fixtureDialect)
+	return mustLoad(t, dir)
+}
+
 // sugarCase is one desugar expectation: either the expanded fields that must
 // appear, or a rejection.
 type sugarCase struct {
@@ -150,7 +257,7 @@ type sugarCase struct {
 
 func runSugarCases(t *testing.T, cases []sugarCase) {
 	t.Helper()
-	set := mustLoad(t, "")
+	set := loadFixture(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			source := tc.header + tc.body
@@ -181,8 +288,8 @@ func runSugarCases(t *testing.T, cases []sugarCase) {
 }
 
 const (
-	serviceHeader = "spec: tract/0.1\nscope: service.request\ndialect: service\ninvariants:\n"
-	e2eHeader     = "spec: tract/0.1\nscope: e2e.scenario\ndialect: e2e\ninvariants:\n"
+	serviceHeader = "spec: tract/0.1\nscope: service.request\ndialect: fixture\ninvariants:\n"
+	e2eHeader     = "spec: tract/0.1\nscope: e2e.scenario\ndialect: fixture\ninvariants:\n"
 )
 
 func TestDesugarExpandsSugarToKernelPrimitives(t *testing.T) {
@@ -255,7 +362,7 @@ func TestDesugarAcceptsEmptyMappingForZeroParamSugar(t *testing.T) {
 }
 
 func TestDesugarMatchesHandwrittenKernelContract(t *testing.T) {
-	set := mustLoad(t, "")
+	set := loadFixture(t)
 	sugar := e2eHeader + "  - id: order\n    scenario_order:\n      first_step: a\n      next_step: b\n"
 	plain := "spec: tract/0.1\nscope: e2e.scenario\ninvariants:\n  - id: order\n    precedes:\n      - a\n      - b\n"
 	result, err := Desugar([]byte(sugar), set)

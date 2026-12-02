@@ -107,7 +107,7 @@ A dialect describes a runtime or execution model, not a programming language or 
 
 A dialect can never change the verdict rules. It cannot add a primitive, and `desugar_to` must name one of the eight kernel primitives in §3.2. A contract that declares `dialect` has its sugar invariants expanded into those primitives, and the expanded document must still pass every rule in §3.2.
 
-The built-in dialects are `core` (generic ordered phases), `service` (request lifecycles and async handoff) and `e2e` (scenario order, unchanged state between steps, no failure on a successful run). A directory passed with `--dialect-dir` adds to or overrides those names; it never replaces the built-ins, so an existing contract keeps running when the flag is dropped.
+The built-in dialects are `core`, `service` and `e2e`. They mainly carry `default_timing` and the default anchor pattern; `service` adds `rpc_lineage`, which fixes the worker request and response event names. Built-in sugar must fix a domain constant or a combination and never rename one kernel primitive, so write `precedes`, `count` and the other primitives directly. A directory passed with `--dialect-dir` adds to or overrides those names; it never replaces the built-ins, so an existing contract keeps running when the flag is dropped.
 
 A sugar invariant may carry only `id`, an optional `when` and exactly one sugar key. Any other key - a typo, a kernel operand or a second sugar - is a contract error, so desugaring can never quietly drop a key. A sugar with declared parameters takes a mapping of exactly those parameters; a sugar with no parameters takes an empty mapping `{}`. Placeholders are whole values (`from: "$phase"`), never string interpolations, and parameters are typed `string` or `string_list`. A `string` parameter fills a scalar field or one list element; a `string_list` parameter fills a whole list field.
 
@@ -116,14 +116,12 @@ spec: tract/0.1
 scope: order.flow
 dialect: service
 invariants:
-  - id: rate_cap
-    when: "exists(pay.submit)"
-    bounded_calls:
-      event: pay.submit
-      limit: "<= 2"
+  - id: worker_lineage
+    when: "exists(service.worker.request)"
+    rpc_lineage: {}
 ```
 
-That invariant is exactly equivalent to `count: pay.submit` with `bound: "<= 2"`. Sugar is an authoring convenience inside one runtime; the kernel remains the only thing that decides a verdict. A sugar name may not reuse a kernel key (`id`, `when`, `requires`, `forbids`, `precedes`, `preserve`, `from`, `to`, `count`, `bound`, `on_error`, `async_from`, `target`, `assert`), and a sugar may not expand into another sugar.
+That invariant is exactly equivalent to `async_from: service.worker.request` with `target: service.worker.response`. Sugar is an authoring convenience inside one runtime; the kernel remains the only thing that decides a verdict. A sugar name may not reuse a kernel key (`id`, `when`, `requires`, `forbids`, `precedes`, `preserve`, `from`, `to`, `count`, `bound`, `on_error`, `async_from`, `target`, `assert`), and a sugar may not expand into another sugar.
 
 `anchors` maps an event name to a source signature parsed with the dialect's `anchor_pattern`, for example `src/edge/rate_limit.go::(*RateLimiter).Allow:84`. Anchors and `event.src` are display overlays: they never reach `checker.Check`, never change a verdict, a weight or a fold key. A native `event.src` always wins; an anchor only fills the fields the evidence left empty, and an anchor that does not match the pattern is ignored rather than failed.
 

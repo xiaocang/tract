@@ -257,7 +257,7 @@
     },
     "sugar": {
       "type": "object",
-      "description": "Dialect sugar block such as bounded_calls. tract check validates the key and parameters against the dialect declaration.",
+      "description": "Dialect sugar block such as rpc_lineage. tract check validates the key and parameters against the dialect declaration.",
       "required": [
         "id"
       ],

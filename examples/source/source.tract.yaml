@@ -15,6 +15,5 @@ anchors:
 invariants:
   - id: rate_cap
     when: "exists(pay.submit)"
-    bounded_calls:
-      event: pay.submit
-      limit: "<= 1"
+    count: pay.submit
+    bound: "<= 1"

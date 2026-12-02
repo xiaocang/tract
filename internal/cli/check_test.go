@@ -15,9 +15,32 @@ import (
 	"github.com/xiaocang/tract/internal/graph"
 )
 
+// sugarDialect is a test-only external dialect: the built-in dialects carry no
+// one-to-one renames, so sugar is exercised through --dialect-dir.
+const sugarDialect = `name: flow
+sugar_primitives:
+  scenario_order:
+    desugar_to: precedes
+    params:
+      first_step: string
+      next_step: string
+    template:
+      precedes: ["$first_step", "$next_step"]
+`
+
+func sugarDialectDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "dialects")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "flow.yaml", sugarDialect)
+	return dir
+}
+
 const sugarContract = `spec: tract/0.1
 scope: order.flow
-dialect: e2e
+dialect: flow
 invariants:
   - id: open_before_pay
     when: "exists(pay.submit)"
@@ -84,10 +107,11 @@ func TestParseCheckArgsRejectsBadFlags(t *testing.T) {
 
 func TestCheckValidatesDialectWithoutSVG(t *testing.T) {
 	dir := t.TempDir()
+	dd := sugarDialectDir(t)
 	contract := writeFile(t, dir, "c.yaml", sugarContract)
 	evidence := writeFile(t, dir, "e.jsonl", serviceEvidence)
 	var output bytes.Buffer
-	code, err := Run([]string{"check", contract, evidence}, &output)
+	code, err := Run([]string{"check", contract, evidence, "--dialect-dir", dd}, &output)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v out=%s", code, err, output.String())
 	}
@@ -97,13 +121,13 @@ func TestCheckValidatesDialectWithoutSVG(t *testing.T) {
 
 	// A typo inside the sugar block must fail even without --svg.
 	bad := writeFile(t, dir, "bad.yaml", strings.Replace(sugarContract, "next_step: pay.submit", "next_step: pay.submit\n      typo: 1", 1))
-	if code, err := Run([]string{"check", bad, evidence}, io.Discard); err == nil || code != 3 {
+	if code, err := Run([]string{"check", bad, evidence, "--dialect-dir", dd}, io.Discard); err == nil || code != 3 {
 		t.Fatalf("bad sugar: code=%d err=%v", code, err)
 	}
 
 	// An unknown dialect is a contract error.
-	unknown := writeFile(t, dir, "unknown.yaml", strings.Replace(sugarContract, "dialect: e2e", "dialect: nope", 1))
-	if code, err := Run([]string{"check", unknown, evidence}, io.Discard); err == nil || code != 3 {
+	unknown := writeFile(t, dir, "unknown.yaml", strings.Replace(sugarContract, "dialect: flow", "dialect: nope", 1))
+	if code, err := Run([]string{"check", unknown, evidence, "--dialect-dir", dd}, io.Discard); err == nil || code != 3 {
 		t.Fatalf("unknown dialect: code=%d err=%v", code, err)
 	}
 
@@ -123,7 +147,7 @@ func TestCheckValidatesDialectWithoutSVG(t *testing.T) {
 	// A multi-document contract must fail even when a dialect triggers the
 	// desugar re-encode, which would otherwise drop the second document.
 	extra := writeFile(t, dir, "extra.yaml", sugarContract+"---\nscope: other\n")
-	if code, err := Run([]string{"check", extra, evidence}, io.Discard); err == nil || code != 3 {
+	if code, err := Run([]string{"check", extra, evidence, "--dialect-dir", dd}, io.Discard); err == nil || code != 3 {
 		t.Fatalf("extra document: code=%d err=%v", code, err)
 	}
 }
@@ -163,6 +187,7 @@ func TestCheckDoesNotTreatDialectDirAsAnInputFile(t *testing.T) {
 	if err := os.MkdirAll(dialects, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, dialects, "flow.yaml", sugarDialect)
 	contract := writeFile(t, dir, "c.yaml", sugarContract)
 	evidence := writeFile(t, dir, "e.jsonl", serviceEvidence)
 	svg := filepath.Join(dir, "out.svg")
@@ -177,12 +202,13 @@ func TestCheckDoesNotTreatDialectDirAsAnInputFile(t *testing.T) {
 
 func TestCheckRejectsOutputOverwritingAnInput(t *testing.T) {
 	dir := t.TempDir()
+	dd := sugarDialectDir(t)
 	contract := writeFile(t, dir, "c.yaml", sugarContract)
 	evidence := writeFile(t, dir, "e.jsonl", serviceEvidence)
-	if code, err := Run([]string{"check", contract, evidence, "--svg", evidence}, io.Discard); err == nil || code != 3 {
+	if code, err := Run([]string{"check", contract, evidence, "--svg", evidence, "--dialect-dir", dd}, io.Discard); err == nil || code != 3 {
 		t.Fatalf("evidence overwritten: code=%d err=%v", code, err)
 	}
-	if code, err := Run([]string{"check", contract, evidence, "--svg", contract}, io.Discard); err == nil || code != 3 {
+	if code, err := Run([]string{"check", contract, evidence, "--svg", contract, "--dialect-dir", dd}, io.Discard); err == nil || code != 3 {
 		t.Fatalf("contract overwritten: code=%d err=%v", code, err)
 	}
 }

@@ -8,22 +8,7 @@ default_timing:
   error: before
   cancellation: before
 sugar_primitives:
-  bounded_calls:
-    desugar_to: count
-    params:
-      event: string
-      limit: string
-    template:
-      count: "$event"
-      bound: "$limit"
-  handoff_lineage:
-    desugar_to: async_from
-    params:
-      request: string
-      response: string
-    template:
-      async_from: "$request"
-      target: "$response"
+  # Fixes the worker event names, so one word replaces a two-name convention.
   rpc_lineage:
     desugar_to: async_from
     params: {}
