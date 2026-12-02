@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/xiaocang/tract/checker"
 	"github.com/xiaocang/tract/internal/dialect"
 	"github.com/xiaocang/tract/internal/graph"
@@ -72,31 +74,79 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 // declares a dialect, and then hands the result to the strict parser. A
 // contract that declares neither dialect nor anchors keeps the historical parse
 // path exactly.
-func loadContract(path, dialectDir string) (*checker.Contract, *dialect.Dialect, error) {
+func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contract, *dialect.Dialect, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		obs.stage("tract.contract.parse", nil, err)
 		return nil, nil, err
 	}
+	hasDialect, hasAnchors := declaredKeys(data)
+	obs.rootData("has_dialect", hasDialect)
+	obs.rootData("has_anchors", hasAnchors)
 	needs, err := dialect.HasDialectMeta(data)
 	if err != nil {
+		obs.stage("tract.contract.parse", nil, err)
 		return nil, nil, err
 	}
+
+	// Mutation: strict parse runs on the raw sugar and errors before desugaring.
+	if obs.mutate(mutateParseBeforeDesugar) {
+		_, parseErr := checker.ParseContract(data)
+		obs.stage("tract.contract.parse", nil, parseErr)
+		return nil, nil, fmt.Errorf("strict parse ran before desugar: %v", parseErr)
+	}
+	// Mutation: both stages run, in the wrong order. Only meaningful for a
+	// sugar-free dialect contract, where the early strict parse succeeds.
+	var early *checker.Contract
+	if obs.mutate(mutateParseThenDesugar) {
+		early, err = checker.ParseContract(data)
+		obs.stage("tract.contract.parse", nil, err)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
 	var set *dialect.Set
 	if needs || dialectDir != "" {
 		set, err = dialect.Load(dialectDir)
+		obs.stage("tract.dialect.load", nil, err)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	result, err := dialect.Desugar(data, set)
+	if needs {
+		count := 0
+		if result != nil {
+			count = len(result.Desugared)
+		}
+		obs.stage("tract.dialect.desugar", map[string]any{"desugared_count": count}, err)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
+	if early != nil {
+		return early, result.Dialect, nil
+	}
 	contract, err := checker.ParseContract(result.Data)
+	obs.stage("tract.contract.parse", nil, err)
 	if err != nil {
 		return nil, result.Dialect, err
 	}
 	return contract, result.Dialect, nil
+}
+
+// declaredKeys reports whether the contract's top level names dialect and
+// anchors. It only feeds the observer's root event; a malformed document is
+// left for the strict parser to reject.
+func declaredKeys(data []byte) (hasDialect, hasAnchors bool) {
+	var top map[string]yaml.Node
+	if err := yaml.Unmarshal(data, &top); err != nil {
+		return false, false
+	}
+	_, hasDialect = top["dialect"]
+	_, hasAnchors = top["anchors"]
+	return hasDialect, hasAnchors
 }
 
 // buildSources merges native event.src with contract anchor backfill into one

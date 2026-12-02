@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: tract.check.run
+description: The real `tract check` pipeline, observed from its own call sites.
+dialect: tract-self
+# Anchors carry no line so ordinary refactors do not drift them. They only fill
+# what an event's native src left empty.
+anchors:
+  tract.dialect.load: "internal/dialect/loader.go::Load"
+  tract.dialect.desugar: "internal/dialect/desugar.go::Desugar"
+  tract.contract.parse: "checker/load.go::ParseContract"
+  tract.verdict.summary: "internal/cli/cli.go::checkCommand"
+  tract.graph.write: "internal/cli/cli.go::writeGraph"
+invariants:
+  - id: plain_contract_skips_dialect_pipeline
+    when: "field(tract.check.run, has_dialect) == false && field(tract.check.run, has_anchors) == false && field(tract.check.run, has_dialect_dir) == false"
+    forbids: [tract.dialect.load, tract.dialect.desugar]
+
+  # Stops a dialect contract from calling the strict parser first, erroring on
+  # an unknown sugar key and never desugaring, which would dodge the order
+  # check below.
+  - id: strict_parse_requires_desugar
+    when: "field(tract.check.run, has_dialect) == true && exists(tract.contract.parse)"
+    requires: [tract.dialect.desugar]
+
+  - id: desugar_runs_before_strict_parse
+    when: "exists(tract.dialect.desugar) && exists(tract.contract.parse)"
+    desugar_before_strict_parse: {}
+
+  - id: verdict_status_code_consistent
+    when: "exists(tract.verdict.summary)"
+    assert: "(field(tract.verdict.summary, status) == 'PASS' && field(tract.verdict.summary, code) == 0) || (field(tract.verdict.summary, status) == 'FAIL' && field(tract.verdict.summary, code) == 1) || (field(tract.verdict.summary, status) == 'INSUF' && field(tract.verdict.summary, code) == 2)"
+
+  # Only without a command-level error. After a verdict, a guard, render or
+  # write failure exits 3 instead of the verdict code.
+  - id: verdict_code_matches_exit
+    when: "exists(tract.verdict.summary) && !any(tract.graph.guard, it.err != null) && !any(tract.graph.render, it.err != null) && !any(tract.graph.write, it.err != null)"
+    verdict_code_preserved_to_exit: {}
+
+  - id: desugar_error_blocks_output
+    stage_error_blocks_output:
+      stage: tract.dialect.desugar
+
+  - id: desugar_error_exits_three
+    when: "any(tract.dialect.desugar, it.err != null)"
+    assert: "field(tract.exit, code) == 3"
+
+  # The verdict is printed before tract.graph.guard (seq order), which is
+  # normal. on_error only forbids work after a guard error.
+  - id: overwrite_guard_blocks_write
+    stage_error_blocks_output:
+      stage: tract.graph.guard
+
+  - id: post_verdict_svg_error_exits_three
+    when: "any(tract.graph.guard, it.err != null) || any(tract.graph.render, it.err != null) || any(tract.graph.write, it.err != null)"
+    assert: "field(tract.exit, code) == 3"
+
+  # Single and multi evidence alike: the first snapshot comes from the input
+  # records, the second from the graph-data decoded out of the rendered SVG.
+  - id: svg_overlay_keeps_raw_record
+    when: "exists(tract.graph.snapshot)"
+    overlay_preserves_raw_record:
+      fields: [raw_records_sha256, top_seq_digest, record_count]

@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: tract.lint.run
+description: The real `tract lint` exit codes.
+dialect: tract-self
+invariants:
+  - id: lint_parse_error_exits_three
+    when: "any(tract.lint.parse, it.err != null)"
+    assert: "field(tract.exit, code) == 3"
+
+  - id: lint_error_exits_one
+    when: "exists(tract.lint.report) && field(tract.lint.report, errors) > 0"
+    assert: "field(tract.exit, code) == 1"
+
+  - id: strict_warning_exits_one
+    when: "exists(tract.lint.report) && field(tract.lint.run, strict) == true && field(tract.lint.report, errors) == 0 && field(tract.lint.report, warnings) > 0"
+    assert: "field(tract.exit, code) == 1"
+
+  - id: nonstrict_warning_exits_zero
+    when: "exists(tract.lint.report) && field(tract.lint.run, strict) == false && field(tract.lint.report, errors) == 0 && field(tract.lint.report, warnings) > 0"
+    assert: "field(tract.exit, code) == 0"
+
+  - id: lint_clean_exits_zero
+    when: "exists(tract.lint.report) && field(tract.lint.report, errors) == 0 && field(tract.lint.report, warnings) == 0"
+    assert: "field(tract.exit, code) == 0"

@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: tract.graph.run
+description: "The real `tract graph` pipeline: evidence only, no dialect or contract."
+dialect: tract-self
+invariants:
+  - id: pure_graph_ignores_dialect
+    forbids: [tract.dialect.load, tract.dialect.desugar, tract.contract.parse]
+
+  # A clean run must render, write and exit 0. Skipping os.WriteFile must not
+  # look like a pass.
+  - id: graph_success_completes_pipeline
+    when: "!any(tract.args.parse, it.err != null) && !any(tract.evidence.load, it.err != null) && !any(tract.graph.guard, it.err != null) && !any(tract.graph.render, it.err != null) && !any(tract.graph.write, it.err != null)"
+    requires: [tract.graph.render, tract.graph.write, tract.exit]
+
+  - id: graph_render_before_write
+    when: "!any(tract.args.parse, it.err != null) && !any(tract.evidence.load, it.err != null) && !any(tract.graph.guard, it.err != null) && !any(tract.graph.render, it.err != null) && !any(tract.graph.write, it.err != null)"
+    precedes: [tract.graph.render, tract.graph.write]
+
+  - id: graph_success_exits_zero
+    when: "!any(tract.args.parse, it.err != null) && !any(tract.evidence.load, it.err != null) && !any(tract.graph.guard, it.err != null) && !any(tract.graph.render, it.err != null) && !any(tract.graph.write, it.err != null)"
+    assert: "field(tract.exit, code) == 0"
+
+  - id: graph_overwrite_guard_blocks_write
+    stage_error_blocks_output:
+      stage: tract.graph.guard
+
+  - id: graph_error_exits_three
+    when: "any(tract.graph.guard, it.err != null) || any(tract.graph.render, it.err != null) || any(tract.graph.write, it.err != null)"
+    assert: "field(tract.exit, code) == 3"
+
+  - id: graph_preserves_raw_record
+    when: "exists(tract.graph.snapshot)"
+    overlay_preserves_raw_record:
+      fields: [raw_records_sha256, top_seq_digest, record_count]
