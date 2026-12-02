@@ -337,3 +337,42 @@ func TestFileDistributionTieIsDeterministic(t *testing.T) {
 		t.Fatalf("tie must sort by file: %+v", list)
 	}
 }
+
+func TestStaticSVGEmitsWideFrameSignatureTspan(t *testing.T) {
+	events := []*checker.Event{
+		sourceEvent("a", "store.incr", "root", "redis.go", "RedisStore.Incr", 10),
+		sourceEvent("b", "store.incr", "root", "local.go", "LocalStore.Incr", 7),
+		sourceEvent("c", "store.incr", "root", "redis.go", "RedisStore.Incr", 10),
+	}
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(svg)
+	if !strings.Contains(text, `<tspan>store.incr</tspan><tspan class="frame-sig"> · RedisStore.Incr (+1)</tspan>`) {
+		t.Fatalf("wide polymorphic frame lost its static signature tspan:\n%s", text)
+	}
+}
+
+func TestStaticSVGKeepsNarrowFramesNameOnly(t *testing.T) {
+	head, sig := labelFrameWithSignature(narrowSigNode(), 0, 100, 12)
+	if head != "" || sig != "" {
+		t.Fatalf("narrow frame got a signature: %q %q", head, sig)
+	}
+	node := narrowSigNode()
+	if _, sig := labelFrameWithSignature(node, 2, 400, 50); sig != "" {
+		t.Fatal("ordinal marker frames must stay marker-only")
+	}
+	if _, sig := labelFrameWithSignature(node, 0, 400, 12); sig != "" {
+		t.Fatal("a signature with less than two characters of room must be dropped")
+	}
+	if _, sig := labelFrameWithSignature(node, 0, 400, 30); !strings.HasSuffix(sig, "…") {
+		t.Fatalf("a long signature must be trimmed, not dropped: %q", sig)
+	}
+}
+
+func narrowSigNode() *flameNode {
+	node := newFlameNode("store.incr", "emit", "", nil)
+	node.recordSignature(&checker.Source{File: "a.go", Func: "AVeryLongReceiver.IncrementCounterSignature"})
+	return node
+}

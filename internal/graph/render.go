@@ -291,7 +291,13 @@ func Render(inputs []Input) ([]byte, error) {
 					frameClass, id, fi, unresolvedAttr, styleAttr, escape(aria), id,
 					fmtCoord(g.x), g.y, fmtCoord(g.width), frameHeight, style.fill, stroke, strokeWidth, dash)
 				fmt.Fprintf(&fileBody, `<clipPath id="frame-clip-%d"><use href="#frame-box-%d"/></clipPath>`, id, id)
-				if text := labelFrame(displayFrameName(g.node), ordinal, int((g.width-8)/7.2)); text != "" {
+				limit := int((g.width - 8) / 7.2)
+				if head, sig := labelFrameWithSignature(g.node, ordinal, g.width, limit); sig != "" {
+					// Static SVG must be self-sufficient: GitHub renders <img> SVG without
+					// scripts, so the wide-frame signature is emitted here, not by script.js.
+					fmt.Fprintf(&fileBody, `<text class="frame-label" clip-path="url(#frame-clip-%d)" x="%s" y="%d" fill="%s"><tspan>%s</tspan><tspan class="frame-sig"> · %s</tspan></text>`,
+						id, fmtCoord(g.x+4), g.y+14, style.textFill, escape(head), escape(sig))
+				} else if text := labelFrame(displayFrameName(g.node), ordinal, limit); text != "" {
 					fmt.Fprintf(&fileBody, `<text class="frame-label" clip-path="url(#frame-clip-%d)" x="%s" y="%d" fill="%s">%s</text>`,
 						id, fmtCoord(g.x+4), g.y+14, style.textFill, escape(text))
 				}
@@ -386,6 +392,37 @@ func displayFrameName(node *flameNode) string {
 		return "(unnamed event)"
 	}
 	return node.name
+}
+
+// wideFrameWidth is the frame width from which Event mode appends the primary
+// signature. script.js uses the same threshold.
+const wideFrameWidth = 220
+
+// labelFrameWithSignature returns the event-name head and the trimmed primary
+// signature for a wide frame, mirroring script.js renderFrameLabel in Event
+// mode. sig is empty when the frame is narrow, has no signature, is a repeated
+// ordinal marker, or has no room for at least two signature characters.
+func labelFrameWithSignature(node *flameNode, ordinal int, width float64, limit int) (head, sig string) {
+	if ordinal > 1 || width < wideFrameWidth {
+		return "", ""
+	}
+	list := node.signatureList()
+	if len(list) == 0 {
+		return "", ""
+	}
+	head = displayFrameName(node)
+	if ordinal == 1 {
+		head += " #1"
+	}
+	room := limit - len([]rune(head)) - 3 // " · "
+	if room < 2 {
+		return "", ""
+	}
+	text := list[0].Key.Func
+	if extra := len(list) - 1; extra > 0 {
+		text += " (+" + strconv.Itoa(extra) + ")"
+	}
+	return head, label(text, room)
 }
 
 func labelFrame(name string, ordinal, limit int) string {
