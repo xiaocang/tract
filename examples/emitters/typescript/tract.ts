@@ -27,18 +27,18 @@ function src(depth = 2) {
   const f = path.relative(process.cwd(), m[1]).split(path.sep).join("/");
   return { file:f, line:Number(m[2]), func };
 }
-// Reject values JSON would silently rewrite, such as NaN becoming null.
-function assertJson(value: unknown): void {
+// Copy the payload once, refusing values JSON would rewrite (NaN, holes, toJSON),
+// so the recorded value is exactly the value that was checked.
+function snapshot(value: unknown): unknown {
   const kind = typeof value;
-  if (kind === "number" && !Number.isFinite(value)) throw new TypeError("non-finite number in event data");
-  if (kind === "undefined" || kind === "function" || kind === "symbol") throw new TypeError(`unsupported ${kind} in event data`);
-  const hook = (value as { toJSON?: unknown } | null)?.toJSON;
-  if (typeof hook === "function") throw new TypeError("toJSON in event data would replace the recorded value");
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) assertJson(value[i]); // holes included
-  } else if (value && kind === "object") {
-    for (const inner of Object.values(value as Record<string, unknown>)) assertJson(inner);
-  }
+  if (kind === "number") { if (!Number.isFinite(value)) throw new TypeError("non-finite number in event data"); return value; }
+  if (kind === "undefined" || kind === "function" || kind === "symbol" || kind === "bigint") throw new TypeError(`unsupported ${kind} in event data`);
+  if (value === null || kind !== "object") return value;
+  if (typeof (value as { toJSON?: unknown }).toJSON === "function") throw new TypeError("toJSON in event data would replace the recorded value");
+  if (Array.isArray(value)) return value.map((_, i) => snapshot(value[i])); // holes included
+  const copy: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value as Record<string, unknown>)) copy[key] = snapshot(inner);
+  return copy;
 }
 
 // Records are newline-delimited JSON objects, one per write.
@@ -62,8 +62,8 @@ export function scope<T>(name: string, fn: (emit: (name: string, data?: Record<s
   const emit = (event: string, data?: Record<string, unknown> | null) => {
     try {
       if (data != null && (typeof data !== "object" || Array.isArray(data))) throw new TypeError("event data must be an object or null");
-      if (data != null) assertJson(data);
-      write({ type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data, src:src(2) });
+      const copy = data == null ? data : snapshot(data);
+      write({ type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data:copy, src:src(2) });
     } catch (e) { broken = true; throw e; }
   };
   try {

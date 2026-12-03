@@ -52,8 +52,9 @@ public static class Tract
             {
                 try
                 {
-                    if (data != null && !JsonSerializer.Serialize(data).StartsWith('{')) throw new ArgumentException("event data must be an object or null", nameof(data));
-                    lock (gate) Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data, src=Src(2) });
+                    var payload = data == null ? (object?)null : JsonSerializer.SerializeToElement(data);
+                    if (payload is JsonElement element && element.ValueKind != JsonValueKind.Object) throw new ArgumentException("event data must be an object or null", nameof(data));
+                    lock (gate) Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data = payload, src=Src(2) });
                 }
                 catch { broken = true; throw; }
             });
