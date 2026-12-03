@@ -36,7 +36,7 @@ function snapshot(value: unknown): unknown {
   if (value === null || kind !== "object") return value;
   if (typeof (value as { toJSON?: unknown }).toJSON === "function") throw new TypeError("toJSON in event data would replace the recorded value");
   if (Array.isArray(value)) return value.map((_, i) => snapshot(value[i])); // holes included
-  const copy: Record<string, unknown> = {};
+  const copy: Record<string, unknown> = Object.create(null); // own __proto__ stays data
   for (const [key, inner] of Object.entries(value as Record<string, unknown>)) copy[key] = snapshot(inner);
   return copy;
 }
