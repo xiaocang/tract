@@ -70,7 +70,9 @@ gets stronger as the fraction of scopes with that verdict grows. A deep red
 frame with white text marks an observed forbidden event. Unrated branches
 use stable blue-gray shades derived from the event name.
 
-Open an SVG in a browser for interactive event and stack views. Search with `/`, reset with `Esc`, and select a frame to inspect its evidence. See [dialects and sugar](docs/spec.md#33-dialects-and-sugar) for contract helpers.
+Open an SVG in a browser for interactive event and stack views. Search with
+`/`, reset with `Esc`, and select a frame to inspect its evidence. See
+[dialects and sugar](docs/spec.md#33-dialects-and-sugar) for contract helpers.
 
 ```text
 $ ./tract check examples/hello/hello.tract.yaml examples/hello/pass.jsonl
@@ -121,58 +123,10 @@ syntax and semantics when it reads the contract.
 
 - [Contract specification and verdicts](docs/spec.md)
 - [Evidence JSONL protocol](docs/evidence-protocol.md)
+- [Recording evidence from a test](examples/emitters/README.md) (Go, Python, TypeScript, C#, Lua)
 - [CI actions and contract linting](docs/ci.md)
 - [Contributing](CONTRIBUTING.md) and [MIT license](LICENSE)
 
-The checker groups events by exact `scope_id`; parent scopes do not see nested scope events. The self-check is not a complete protocol conformance suite.
-
-## Record evidence from a test
-
-Set `TRACT_EVIDENCE` before the test process starts, then copy the single-file collector for your language from [examples/emitters](examples/emitters/README.md). Each example below records one scope and closes it automatically.
-
-**Go**
-```go
-func TestOrder(t *testing.T) {
-  tract.Scope("order.process", func(emit tract.Emit) {
-    emit("order.saved", map[string]any{"id": 42})
-  })
-}
-```
-
-**Python**
-```python
-def test_order():
-    with tract.scope("order.process") as emit:
-        order_id = save_order()
-        emit("order.saved", {"id": order_id})
-    assert order_id
-```
-
-**TypeScript**
-```ts
-async function testOrder() {
-  await tract.scope("order.process", emit => {
-    emit("order.saved", { id: 42 });
-  });
-}
-```
-
-**C#**
-```csharp
-void TestOrder() {
-  Tract.Scope("order.process", emit => {
-    emit("order.saved", new { id = 42 });
-  });
-}
-```
-
-**Lua**
-```lua
-local function test_order()
-  tract.scope("order.process", function(emit)
-    emit("order.saved", { id = 42 })
-  end)
-end
-```
-
-Then run `tract check contract.tract.yaml "$TRACT_EVIDENCE"`.
+The checker groups events by exact `scope_id`; parent scopes do not see nested
+scope events. The `examples/emitters` files are starting points, not a supported
+SDK, and the self-check is not a complete protocol conformance suite.

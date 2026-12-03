@@ -10,6 +10,57 @@ Each collector is a single-file, standard-library-only starting point. Copy the 
 | C# | [`csharp/Tract.cs`](csharp/Tract.cs) | .NET 6+ |
 | Lua | [`lua/tract.lua`](lua/tract.lua) | Lua 5.3+ |
 
+## Use it from a test
+
+Set `TRACT_EVIDENCE` before the test process starts. Each snippet below records one scope and closes it automatically.
+
+**Go**
+```go
+func TestOrder(t *testing.T) {
+  tract.Scope("order.process", func(emit tract.Emit) {
+    emit("order.saved", map[string]any{"id": 42})
+  })
+}
+```
+
+**Python**
+```python
+def test_order():
+    with tract.scope("order.process") as emit:
+        order_id = save_order()
+        emit("order.saved", {"id": order_id})
+    assert order_id
+```
+
+**TypeScript**
+```ts
+async function testOrder() {
+  await tract.scope("order.process", emit => {
+    emit("order.saved", { id: 42 });
+  });
+}
+```
+
+**C#**
+```csharp
+void TestOrder() {
+  Tract.Scope("order.process", emit => {
+    emit("order.saved", new { id = 42 });
+  });
+}
+```
+
+**Lua**
+```lua
+local function test_order()
+  tract.scope("order.process", function(emit)
+    emit("order.saved", { id = 42 })
+  end)
+end
+```
+
+Then run `tract check contract.tract.yaml "$TRACT_EVIDENCE"`.
+
 The examples intentionally keep event data caller supplied. Avoid placing secrets or personal data in evidence. Source file paths are made relative to the process working directory and use POSIX separators; source lines may be zero where runtime symbols are unavailable. Each collector models synchronous scopes; async work must finish before the scope exits for `pending_async: 0` to be accurate.
 
 The CI smoke workflow runs these collectors from Go's test package, [pytest](https://github.com/pytest-dev/pytest), [Vitest](https://github.com/vitest-dev/vitest), [xUnit](https://github.com/xunit/xunit) and [Busted](https://github.com/lunarmodules/busted), then checks the generated evidence with tract. Third-party test-runner versions are pinned in the workflow and smoke project. This covers common test-runner call stacks without cloning full application repositories in every PR build.
