@@ -32,6 +32,8 @@ function assertJson(value: unknown): void {
   const kind = typeof value;
   if (kind === "number" && !Number.isFinite(value)) throw new TypeError("non-finite number in event data");
   if (kind === "undefined" || kind === "function" || kind === "symbol") throw new TypeError(`unsupported ${kind} in event data`);
+  const hook = (value as { toJSON?: unknown } | null)?.toJSON;
+  if (typeof hook === "function") throw new TypeError("toJSON in event data would replace the recorded value");
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) assertJson(value[i]); // holes included
   } else if (value && kind === "object") {

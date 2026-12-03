@@ -13,10 +13,10 @@ local function json(v)
   local t = type(v)
   if t == "string" then return quote(v) end
   if t == "number" then
-    if v ~= v or v == math.huge or v == -math.huge then
-      error("non-finite number in evidence data", 0)
-    end
-    return tostring(v)
+    if v ~= v or v == math.huge or v == -math.huge then error("non-finite number in evidence data", 0) end
+    local text = string.format("%.14g", v)
+    if tonumber(text) ~= v then text = string.format("%.17g", v) end
+    return text
   end
   if t == "boolean" then return tostring(v) end
   if t ~= "table" then error("unsupported value in event data: " .. t, 0) end
@@ -62,13 +62,9 @@ function M.scope(name, body)
   write({ type="event", id=root, trace_id=trace, scope_id=root, seq=n, name=name, kind="scope", src=source(2) })
   local broken = false
   local function emit(event, data)
-    if data ~= nil and type(data) ~= "table" then
+    if data ~= nil and (type(data) ~= "table" or #data > 0) then
       broken = true
-      error("event data must be a table or nil", 0)
-    end
-    if data ~= nil and #data > 0 then
-      broken = true
-      error("event data must be a map or nil, not a sequence", 0)
+      error("event data must be a map or nil", 0)
     end
     n = n + 1
     local ok, err = pcall(write, { type="event", id=id(), trace_id=trace, scope_id=root, seq=n, name=event, kind="emit", data=data, src=source(2) })
