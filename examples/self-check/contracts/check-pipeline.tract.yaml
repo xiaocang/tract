@@ -3,14 +3,6 @@ spec: tract/0.1
 scope: tract.check.run
 description: The real `tract check` pipeline, observed from its own call sites.
 dialect: tract-self
-# Anchors carry no line so ordinary refactors do not drift them. They only fill
-# what an event's native src left empty.
-anchors:
-  tract.dialect.load: "internal/dialect/loader.go::Load"
-  tract.dialect.desugar: "internal/dialect/desugar.go::Desugar"
-  tract.contract.parse: "checker/load.go::ParseContract"
-  tract.verdict.summary: "internal/cli/cli.go::checkCommand"
-  tract.graph.write: "internal/cli/cli.go::writeGraph"
 facts:
   has_dialect: { from: tract.check.run, path: has_dialect }
   has_anchors: { from: tract.check.run, path: has_anchors }
