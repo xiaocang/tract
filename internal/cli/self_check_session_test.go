@@ -502,60 +502,76 @@ func TestSelfCheckEvidenceCarriesNoMachinePaths(t *testing.T) {
 	}
 }
 
-// Real call-site src: some stages carry a full src, some only a file, some none
-// at all, so anchors have both gaps to fill and native values to respect.
-func TestSelfCheckSourcesMixNativePartialAndAnchored(t *testing.T) {
+// Every observed stage records its native call site and its in-repository
+// caller chain, so the stack view can draw the path that produced the evidence.
+func TestSelfCheckSourcesCarryNativeCallStacks(t *testing.T) {
 	f := newFixtures(t)
 	data, err := baseline(t, f, "check").obs.Evidence()
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]map[string]any{}
+	byName := map[string]map[string]any{}
+	events := 0
 	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
 		var record map[string]any
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatal(err)
 		}
-		if name, _ := record["name"].(string); name != "" {
-			if src, ok := record["src"].(map[string]any); ok {
-				seen[name] = src
-			} else if _, had := seen[name]; !had {
-				seen[name] = nil
-			}
+		if record["type"] != "event" {
+			continue
 		}
-	}
-	if src := seen["tract.evidence.load"]; src == nil || src["file"] != "internal/cli/cli.go" || src["func"] != nil || src["stack"] != nil {
-		t.Errorf("evidence.load must carry a file-only src: %v", src)
-	}
-	if src := seen["tract.graph.guard"]; src == nil || src["func"] != "writeGraph" || src["line"] == nil {
-		t.Errorf("graph.guard must carry a full src: %v", src)
-	} else {
+		events++
+		name, _ := record["name"].(string)
+		src, _ := record["src"].(map[string]any)
+		if src == nil {
+			t.Fatalf("%s has no native src", name)
+		}
+		byName[name] = src
+		file, _ := src["file"].(string)
+		fn, _ := src["func"].(string)
+		line, lineOK := src["line"].(float64)
+		if file == "" || filepath.IsAbs(file) || fn == "" || !lineOK || line <= 0 {
+			t.Errorf("%s has an incomplete native src: %v", name, src)
+		}
 		stack, ok := src["stack"].([]any)
 		if !ok || len(stack) == 0 {
-			t.Fatalf("graph.guard must carry a non-empty caller stack: %v", src)
-		}
-		first, _ := stack[0].(map[string]any)
-		if first["func"] != "checkCommand" || first["file"] != "internal/cli/cli.go" || first["line"] == nil {
-			t.Errorf("graph.guard stack[0] must be its immediate caller checkCommand, got %v", first)
+			t.Fatalf("%s has no caller stack: %v", name, src)
 		}
 		for i, rawFrame := range stack {
 			frame, ok := rawFrame.(map[string]any)
 			if !ok {
 				t.Fatalf("stack[%d] is not an object: %v", i, rawFrame)
 			}
-			file, _ := frame["file"].(string)
-			fn, _ := frame["func"].(string)
-			line, lineOK := frame["line"].(float64)
-			if file == "" || filepath.IsAbs(file) || fn == "" || !lineOK || line < 0 {
+			frameFile, _ := frame["file"].(string)
+			frameFunc, _ := frame["func"].(string)
+			frameLine, frameLineOK := frame["line"].(float64)
+			if frameFile == "" || filepath.IsAbs(frameFile) || frameFunc == "" || !frameLineOK || frameLine < 0 {
 				t.Errorf("stack[%d] has invalid frame: %v", i, frame)
 			}
 		}
 	}
-	if src := seen["tract.dialect.load"]; src != nil {
-		t.Errorf("anchored stage must leave src to the anchor: %v", src)
+	if events == 0 {
+		t.Fatal("no events recorded")
+	}
+	for _, name := range []string{"tract.check.run", "tract.exit"} {
+		if src := byName[name]; src == nil || src["func"] != "runWithObserver" {
+			t.Errorf("%s must point at the dispatch site: %v", name, src)
+		}
+	}
+	guard := byName["tract.graph.guard"]
+	if guard == nil {
+		t.Fatal("graph.guard missing")
+	}
+	guardFrames, _ := guard["stack"].([]any)
+	if len(guardFrames) == 0 {
+		t.Fatalf("graph.guard has no caller stack: %v", guard)
+	}
+	first, _ := guardFrames[0].(map[string]any)
+	if first["func"] != "checkCommand" || first["file"] != "internal/cli/cli.go" || first["line"] == nil {
+		t.Errorf("graph.guard stack[0] must be its immediate caller checkCommand, got %v", first)
 	}
 
-	// Run the self-check with --svg and confirm the anchors filled the gaps.
+	// The rendered self-check graph shows the native call sites.
 	evidence := writeFile(t, t.TempDir(), "check.jsonl", string(data))
 	svgPath := filepath.Join(t.TempDir(), "self.svg")
 	code, _, output := f.verdicts(t, "check-pipeline", evidence, "--svg", svgPath)
@@ -567,7 +583,7 @@ func TestSelfCheckSourcesMixNativePartialAndAnchored(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(svg)
-	for _, want := range []string{"internal/dialect/desugar.go", "Desugar", "internal/cli/cli.go", "writeGraph"} {
+	for _, want := range []string{"internal/cli/check.go", "loadContract", "internal/cli/cli.go", "writeGraph"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("self-check SVG lacks %q", want)
 		}

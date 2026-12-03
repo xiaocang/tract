@@ -80,6 +80,9 @@ func (o *stageObserver) begin(name string, data map[string]any) {
 		data = map[string]any{}
 	}
 	o.scope.root["data"] = data
+	if src := callerSource(2); src != nil {
+		o.scope.root["src"] = src
+	}
 }
 
 // rootData adds one field to the open scope's root event.
@@ -113,7 +116,7 @@ func (o *stageObserver) emit(name string, data map[string]any, err error, skip i
 	if err != nil {
 		event["err"] = map[string]any{"message": redact(err.Error())}
 	}
-	if src := callerSource(name, skip+1); src != nil {
+	if src := callerSource(skip + 1); src != nil {
 		event["src"] = src
 	}
 	o.scope.events = append(o.scope.events, event)
@@ -124,7 +127,7 @@ func (o *stageObserver) end(code int) {
 	if o == nil || o.scope == nil {
 		return
 	}
-	o.emit("tract.exit", map[string]any{"code": code}, nil, 1)
+	o.emit("tract.exit", map[string]any{"code": code}, nil, 2)
 	o.records = append(o.records, o.scope.root)
 	o.records = append(o.records, o.scope.events...)
 	o.records = append(o.records, map[string]any{
@@ -151,14 +154,6 @@ func (o *stageObserver) Evidence() ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Stages whose source is left to contract anchors or left out entirely, so a
-// session mixes a full native src, a partial file-only src and no src at all.
-var (
-	anchoredStages  = map[string]bool{"tract.dialect.load": true, "tract.dialect.desugar": true, "tract.contract.parse": true, "tract.verdict.summary": true, "tract.graph.write": true}
-	fileOnlyStages  = map[string]bool{"tract.evidence.load": true, "tract.evidence.snapshot": true}
-	unlocatedStages = map[string]bool{"tract.args.parse": true, "tract.exit": true}
-)
-
 const (
 	modulePrefix   = "github.com/xiaocang/tract/"
 	maxStackFrames = 16
@@ -166,10 +161,10 @@ const (
 
 var closureSuffix = regexp.MustCompile(`(\.func\d+(\.\d+)*|-fm)+$`)
 
-func callerSource(stage string, skip int) map[string]any {
-	if anchoredStages[stage] || unlocatedStages[stage] {
-		return nil
-	}
+// callerSource records the call site of the frame skip levels above its caller,
+// plus that frame's in-repository caller chain. Every stage keeps a native src
+// so the stack view can draw the real call path that produced the evidence.
+func callerSource(skip int) map[string]any {
 	pcs := make([]uintptr, 64)
 	n := runtime.Callers(skip+1, pcs)
 	if n == 0 {
@@ -182,9 +177,6 @@ func callerSource(stage string, skip int) map[string]any {
 		return nil
 	}
 	src := map[string]any{"file": rel}
-	if fileOnlyStages[stage] {
-		return src
-	}
 	src["line"] = first.Line
 	if first.Function != "" {
 		src["func"] = readableFunc(first.Function)

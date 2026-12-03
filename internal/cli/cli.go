@@ -377,8 +377,8 @@ func graphCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 			}
 			in.Report = report
 			in.Contract = spec
-			in.Sources = buildSources(selected, anchors)
 		}
+		in.Sources = buildSources(selected, anchors)
 		loaded = append(loaded, selected.Subtrees)
 		inputs = append(inputs, in)
 	}
