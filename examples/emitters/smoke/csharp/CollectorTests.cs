@@ -12,4 +12,15 @@ public class CollectorTests
         });
         Assert.True(true);
     }
+
+    [Fact]
+    public void SwallowedPayloadFailureStaysIncomplete()
+    {
+        Tract.Scope("emitter.swallowed", emit =>
+        {
+            try { emit("emitter.bad", new[] { "saved" }); }
+            catch (System.ArgumentException) { }
+        });
+        Assert.True(true);
+    }
 }

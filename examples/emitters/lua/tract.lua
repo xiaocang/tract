@@ -53,12 +53,18 @@ function M.scope(name, body)
   if path == "" then return body(function() end) end
   local root, trace, n = id(), run, 1
   write({ type="event", id=root, trace_id=trace, scope_id=root, seq=n, name=name, kind="scope", src=source(2) })
+  local broken = false
   local function emit(event, data)
+    if data ~= nil and type(data) ~= "table" then
+      broken = true
+      error("event data must be a table or nil", 0)
+    end
     n = n + 1
-    write({ type="event", id=id(), trace_id=trace, scope_id=root, seq=n, name=event, kind="emit", data=data, src=source(2) })
+    local ok, err = pcall(write, { type="event", id=id(), trace_id=trace, scope_id=root, seq=n, name=event, kind="emit", data=data, src=source(2) })
+    if not ok then broken = true; error(err, 0) end
   end
   local result = table.pack(xpcall(function() return body(emit) end, debug.traceback))
-  write({ type="close", trace_id=trace, scope_id=root, complete=result[1], pending_async=0 })
+  write({ type="close", trace_id=trace, scope_id=root, complete=(result[1] and not broken) or false, pending_async=0 })
   if not result[1] then error(result[2], 0) end
   return table.unpack(result, 2, result.n)
 end

@@ -8,3 +8,14 @@ it("records evidence from a Vitest test", () => {
   });
   expect(true).toBe(true);
 });
+
+it("keeps a swallowed payload failure incomplete", () => {
+  scope("emitter.swallowed", emit => {
+    try {
+      (emit as any)("emitter.bad", ["saved"]);
+    } catch {
+      // swallowed on purpose
+    }
+  });
+  expect(true).toBe(true);
+});

@@ -9,3 +9,11 @@ def test_records_evidence():
     with tract.scope("emitter.smoke") as emit:
         emit("emitter.done", {"ok": True})
         emit("emitter.empty", {})
+
+
+def test_swallowed_bad_payload_stays_incomplete():
+    with tract.scope("emitter.swallowed") as emit:
+        try:
+            emit("emitter.bad", {"value": float("nan")})
+        except ValueError:
+            pass

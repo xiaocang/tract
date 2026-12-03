@@ -12,3 +12,10 @@ func TestRecordsEvidence(t *testing.T) {
 		emit("emitter.empty", map[string]any{})
 	})
 }
+
+func TestSwallowedBadPayloadStaysIncomplete(t *testing.T) {
+	tract.Scope("emitter.swallowed", func(emit tract.Emit) {
+		defer func() { _ = recover() }()
+		emit("emitter.bad", map[string]any{"value": make(chan int)})
+	})
+}

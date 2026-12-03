@@ -45,13 +45,21 @@ def scope(name):
         return
     root = _id(); trace = _run; seq = 1
     _write({"type":"event", "id":root, "trace_id":trace, "scope_id":root, "seq":seq, "name":name, "kind":"scope", "src":_src()})
+    broken = False
     def emit(event, data=None):
-        nonlocal seq
+        nonlocal seq, broken
+        if data is not None and not isinstance(data, dict):
+            broken = True
+            raise TypeError("event data must be a dict or None")
         seq += 1
-        _write({"type":"event", "id":_id(), "trace_id":trace, "scope_id":root, "seq":seq, "name":event, "kind":"emit", "data":data, "src":_src()})
+        try:
+            _write({"type":"event", "id":_id(), "trace_id":trace, "scope_id":root, "seq":seq, "name":event, "kind":"emit", "data":data, "src":_src()})
+        except BaseException:
+            broken = True
+            raise
     complete = False
     try:
         yield emit
         complete = True
     finally:
-        _write({"type":"close", "trace_id":trace, "scope_id":root, "complete":complete, "pending_async":0})
+        _write({"type":"close", "trace_id":trace, "scope_id":root, "complete":complete and not broken, "pending_async":0})

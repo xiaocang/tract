@@ -45,11 +45,17 @@ public static class Tract
         var root = Id(); var seq = 1; var trace = Run; var gate = new object();
         Write(new { type="event", id=root, trace_id=trace, scope_id=root, seq, name, kind="scope", src=Src(2) });
         var complete = false;
+        var broken = false;
         try
         {
-            body((eventName, data) => { lock (gate) Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data, src=Src(2) }); });
+            body((eventName, data) =>
+            {
+                if (data is System.Collections.IEnumerable) { broken = true; throw new ArgumentException("event data must be an object or null", nameof(data)); }
+                try { lock (gate) Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data, src=Src(2) }); }
+                catch { broken = true; throw; }
+            });
             complete = true;
         }
-        finally { Write(new { type="close", trace_id=trace, scope_id=root, complete, pending_async=0 }); }
+        finally { Write(new { type="close", trace_id=trace, scope_id=root, complete = complete && !broken, pending_async=0 }); }
     }
 }

@@ -38,25 +38,31 @@ function id() {
 }
 
 /** Record a synchronous or promise-returning scope; close it on every exit. */
-export function scope<T>(name: string, fn: (emit: (name: string, data?: unknown) => void) => T): T {
+export function scope<T>(name: string, fn: (emit: (name: string, data?: Record<string, unknown> | null) => void) => T): T {
   if (!file) {
     return fn(() => {});
   }
   const root = id(), trace = run;
-  let n = 1;
+  let n = 1, broken = false;
   write({ type:"event", id:root, trace_id:trace, scope_id:root, seq:n, name, kind:"scope", src:src(2) });
-  const emit = (event: string, data?: unknown) => {
-    write({ type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data, src:src(2) });
+  const emit = (event: string, data?: Record<string, unknown> | null) => {
+    if (data != null && (typeof data !== "object" || Array.isArray(data))) {
+      broken = true;
+      throw new TypeError("event data must be an object or null");
+    }
+    try {
+      write({ type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data, src:src(2) });
+    } catch (e) { broken = true; throw e; }
   };
   try {
     const result = fn(emit);
     if (result && typeof (result as any).then === "function") {
       return Promise.resolve(result).then(
-        value => { write({ type:"close", trace_id:trace, scope_id:root, complete:true, pending_async:0 }); return value; },
+        value => { write({ type:"close", trace_id:trace, scope_id:root, complete:!broken, pending_async:0 }); return value; },
         error => { write({ type:"close", trace_id:trace, scope_id:root, complete:false, pending_async:0 }); throw error; }
       ) as T;
     }
-    write({ type:"close", trace_id:trace, scope_id:root, complete:true, pending_async:0 });
+    write({ type:"close", trace_id:trace, scope_id:root, complete:!broken, pending_async:0 });
     return result;
   } catch (e) { write({ type:"close", trace_id:trace, scope_id:root, complete:false, pending_async:0 }); throw e; }
 }
