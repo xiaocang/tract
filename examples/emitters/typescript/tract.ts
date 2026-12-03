@@ -1,9 +1,13 @@
 // Minimal Node.js stdlib-only tract-evidence/0.1 collector; copy into your project.
-declare function require(name: string): any;
-declare const process: { env: Record<string, string | undefined>; cwd(): string };
-const fs = require("fs");
-const path = require("path");
-const randomUUID: () => string = require("crypto").randomUUID;
+// process.getBuiltinModule keeps this file working under both CommonJS and ESM.
+declare const process: {
+  env: Record<string, string | undefined>;
+  cwd(): string;
+  getBuiltinModule(id: string): any;
+};
+const fs = process.getBuiltinModule("fs");
+const path = process.getBuiltinModule("path");
+const randomUUID: () => string = process.getBuiltinModule("crypto").randomUUID;
 
 const file = process.env.TRACT_EVIDENCE || "";
 const run = file ? randomUUID() : "";
@@ -17,7 +21,7 @@ function src(depth = 2) {
   const stack = new Error().stack?.split("\n")[depth + 1]?.trim() || "";
   const open = stack.lastIndexOf(" (");
   const func = open >= 0 ? stack.slice(0, open).replace(/^at /, "") : "";
-  const loc = open >= 0 ? stack.slice(open + 2, -1) : stack.replace(/^at /, "");
+  const loc = (open >= 0 ? stack.slice(open + 2, -1) : stack.replace(/^at /, "")).replace(/^file:\/\//, "");
   const m = loc.match(/^(.*):(\d+):(\d+)$/);
   if (!m) return {};
   const f = path.relative(process.cwd(), m[1]).split(path.sep).join("/");

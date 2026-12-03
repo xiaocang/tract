@@ -6,7 +6,7 @@ Each collector is a single-file, standard-library-only starting point. Copy the 
 | --- | --- | --- |
 | Go | [`go/tract.go`](go/tract.go) | Go 1.23+ |
 | Python | [`python/tract.py`](python/tract.py) | Python 3.9+ |
-| TypeScript | [`typescript/tract.ts`](typescript/tract.ts) | Node.js (built-in modules) |
+| TypeScript | [`typescript/tract.ts`](typescript/tract.ts) | Node.js 22+ (`process.getBuiltinModule`) |
 | C# | [`csharp/Tract.cs`](csharp/Tract.cs) | .NET 6+ |
 | Lua | [`lua/tract.lua`](lua/tract.lua) | Lua 5.3+ |
 

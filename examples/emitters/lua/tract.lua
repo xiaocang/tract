@@ -12,7 +12,13 @@ end
 local function json(v)
   local t = type(v)
   if t == "string" then return quote(v) end
-  if t == "number" or t == "boolean" then return tostring(v) end
+  if t == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then
+      error("non-finite number in evidence data", 0)
+    end
+    return tostring(v)
+  end
+  if t == "boolean" then return tostring(v) end
   if t ~= "table" then return "null" end
   local a, n, max, array = {}, 0, 0, true
   for k in pairs(v) do
