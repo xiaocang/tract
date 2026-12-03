@@ -29,10 +29,10 @@ function src(depth = 2) {
 }
 // Reject values JSON would silently rewrite, such as NaN becoming null.
 function assertJson(value: unknown): void {
-  if (typeof value === "number" && !Number.isFinite(value)) {
-    throw new TypeError("non-finite number in event data");
-  }
-  if (value && typeof value === "object") {
+  const kind = typeof value;
+  if (kind === "number" && !Number.isFinite(value)) throw new TypeError("non-finite number in event data");
+  if (kind === "undefined" || kind === "function" || kind === "symbol") throw new TypeError(`unsupported ${kind} in event data`);
+  if (value && kind === "object") {
     for (const inner of Object.values(value as Record<string, unknown>)) assertJson(inner);
   }
 }
@@ -58,7 +58,7 @@ export function scope<T>(name: string, fn: (emit: (name: string, data?: Record<s
   const emit = (event: string, data?: Record<string, unknown> | null) => {
     try {
       if (data != null && (typeof data !== "object" || Array.isArray(data))) throw new TypeError("event data must be an object or null");
-      assertJson(data);
+      if (data != null) assertJson(data);
       write({ type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data, src:src(2) });
     } catch (e) { broken = true; throw e; }
   };

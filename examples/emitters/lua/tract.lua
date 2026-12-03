@@ -35,7 +35,11 @@ local function json(v)
 end
 local function write(v)
   if path == "" then return end
-  local f = io.open(path, "a"); if f then f:write(json(v), "\n"); f:close() end
+  local f, open_err = io.open(path, "a")
+  if not f then error(open_err, 0) end
+  local ok, write_err = f:write(json(v), "\n")
+  f:close()
+  if not ok then error(write_err, 0) end
 end
 local function id() seq = seq + 1; return run .. "-" .. seq end
 local function source(level)
@@ -47,7 +51,7 @@ local function source(level)
 end
 if path ~= "" then
   local f = io.open(path, "w"); if f then f:close() end
-  write({ type="meta", spec="tract-evidence/0.1", run_id=run, sdk="tract-lua/0.1", ts=os.time() })
+  pcall(write, { type="meta", spec="tract-evidence/0.1", run_id=run, sdk="tract-lua/0.1", ts=os.time() })
 end
 function M.scope(name, body)
   if path == "" then return body(function() end) end
