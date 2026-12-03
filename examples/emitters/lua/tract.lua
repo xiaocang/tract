@@ -35,11 +35,11 @@ local function json(v)
 end
 local function write(v)
   if path == "" then return end
-  local f, open_err = io.open(path, "a")
-  if not f then error(open_err, 0) end
-  local ok, write_err = f:write(json(v), "\n")
-  f:close()
-  if not ok then error(write_err, 0) end
+  local line = json(v)
+  local f = assert(io.open(path, "a"))
+  local ok, write_err = f:write(line, "\n")
+  local closed, close_err = f:close()
+  assert(ok and closed, write_err or close_err)
 end
 local function id() seq = seq + 1; return run .. "-" .. seq end
 local function source(level)
