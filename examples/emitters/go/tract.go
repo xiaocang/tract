@@ -32,17 +32,17 @@ func Scope(name string, fn func(Emit)) {
 	trace := id
 	n := 1
 	write(map[string]any{"type": "event", "id": id, "trace_id": trace, "scope_id": id, "seq": n, "name": name, "kind": "scope", "src": source(1)})
-	returned := false
+	returned, ok := false, true
 	defer func() {
 		panicValue := recover()
-		write(map[string]any{"type": "close", "trace_id": trace, "scope_id": id, "complete": returned && panicValue == nil, "pending_async": 0})
+		write(map[string]any{"type": "close", "trace_id": trace, "scope_id": id, "complete": returned && ok && panicValue == nil, "pending_async": 0})
 		if panicValue != nil {
 			panic(panicValue)
 		}
 	}()
 	fn(func(event string, data map[string]any) {
 		n++
-		write(map[string]any{"type": "event", "id": nextID(), "trace_id": trace, "scope_id": id, "seq": n, "name": event, "kind": "emit", "data": data, "src": source(1)})
+		ok = write(map[string]any{"type": "event", "id": nextID(), "trace_id": trace, "scope_id": id, "seq": n, "name": event, "kind": "emit", "data": data, "src": source(1)}) && ok
 	})
 	returned = true
 }
@@ -67,13 +67,13 @@ func nextID() string {
 	seq++
 	return time.Now().Format("150405.000000000") + "-" + strconv.FormatUint(seq, 10)
 }
-func write(v any) {
+func write(v any) bool {
 	mu.Lock()
 	defer mu.Unlock()
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
-	_ = json.NewEncoder(f).Encode(v)
+	return json.NewEncoder(f).Encode(v) == nil
 }
