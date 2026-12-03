@@ -28,21 +28,22 @@ func Scope(name string, fn func(Emit)) {
 		fn(func(string, map[string]any) {})
 		return
 	}
-	id := nextID()
-	trace := id
-	n := 1
-	write(map[string]any{"type": "event", "id": id, "trace_id": trace, "scope_id": id, "seq": n, "name": name, "kind": "scope", "src": source(1)})
-	returned, ok := false, true
+	id, n, lock, returned, ok := nextID(), 1, sync.Mutex{}, false, true
+	write(map[string]any{"type": "event", "id": id, "trace_id": id, "scope_id": id, "seq": n, "name": name, "kind": "scope", "src": source(1)})
 	defer func() {
 		panicValue := recover()
-		write(map[string]any{"type": "close", "trace_id": trace, "scope_id": id, "complete": returned && ok && panicValue == nil, "pending_async": 0})
+		lock.Lock()
+		defer lock.Unlock()
+		write(map[string]any{"type": "close", "trace_id": id, "scope_id": id, "complete": returned && ok && panicValue == nil, "pending_async": 0})
 		if panicValue != nil {
 			panic(panicValue)
 		}
 	}()
 	fn(func(event string, data map[string]any) {
+		lock.Lock()
+		defer lock.Unlock()
 		n++
-		ok = write(map[string]any{"type": "event", "id": nextID(), "trace_id": trace, "scope_id": id, "seq": n, "name": event, "kind": "emit", "data": data, "src": source(1)}) && ok
+		ok = write(map[string]any{"type": "event", "id": nextID(), "trace_id": id, "scope_id": id, "seq": n, "name": event, "kind": "emit", "data": data, "src": source(1)}) && ok
 	})
 	returned = true
 }

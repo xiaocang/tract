@@ -18,7 +18,7 @@ def _write(record):
         return
     # Reopen per record so a short-lived test process leaves complete lines.
     with _lock, open(_path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, separators=(",", ":"), ensure_ascii=False) + "\n")
+        f.write(json.dumps(record, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n")
 
 def _src():
     here = os.path.abspath(__file__)
