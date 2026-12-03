@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="512" viewBox="0 0 1000 512" data-overview-top="104" data-overview-height="512" role="img" aria-label="tract evidence icicle graph"><style><![CDATA[.background {
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="370" viewBox="0 0 1000 370" data-overview-top="104" data-overview-height="370" role="img" aria-label="tract evidence icicle graph"><style><![CDATA[.background {
   fill: #ffffff;
 }
 .control {
@@ -118,7 +118,7 @@
   user-select: none;
 }
 .frame-sig {
-  fill: #6e7781;
+  fill: var(--source-muted);
 }
 .timeline-ghost {
   fill: hsl(44 82% 88%);
@@ -192,6 +192,43 @@
   border-radius: 4px;
   padding: 6px 8px;
   margin: 6px 0;
+}
+.call-stack {
+  background: #f6f8fa;
+  color: inherit;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin: 6px 0;
+}
+.call-stack-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.call-stack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.call-stack-row {
+  overflow-wrap: anywhere;
+}
+.call-stack-index {
+  opacity: 0.7;
+}
+.call-stack-func {
+  font-weight: 600;
+}
+.call-stack-loc {
+  opacity: 0.85;
+}
+.call-stack-unknown,
+.call-stack-truncated {
+  opacity: 0.7;
+  font-style: italic;
+}
+.call-stack-truncated {
+  margin-top: 4px;
 }
 .control-select {
   background: #f6f8fa;
@@ -269,9 +306,6 @@
 }
 .dark .flame-frame .frame-label {
   fill: #e6edf3;
-}
-.dark .frame-sig {
-  fill: #8b949e;
 }
 .flame-frame.violation rect {
   fill: #cf222e;
@@ -357,6 +391,10 @@
   color: #e6edf3;
   border-color: #30363d;
 }
+.dark .call-stack {
+  background: #0d1117;
+  border-color: #30363d;
+}
 .dark .control-select {
   background: #21262d;
   color: #e6edf3;
@@ -376,10 +414,9 @@
 .dark .control-select:focus-visible {
   outline-color: #58a6ff;
 }
-]]></style><defs><marker id="rule-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs><rect class="background" x="0" y="0" width="1000" height="512" fill="#ffffff"/><g id="controls" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><text id="search" class="control" tabindex="0" role="button" x="12" y="22">Search /</text><text id="reset" class="control" tabindex="0" role="button" x="96" y="22">Reset</text><text id="theme" class="control" tabindex="0" role="button" x="160" y="22">Light/Dark</text><text id="controls-label-mode" class="control" tabindex="0" role="button" x="840" y="22" aria-label="Toggle frame label mode">Label: Event</text><foreignObject id="status-box" x="12" y="34" width="976" height="58"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to inspect</div><div class="status-line source-line" id="status-source"></div></div></foreignObject><line class="toolbar-divider" x1="12" y1="98" x2="988" y2="98"/></g><g id="overview" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><g class="file-group" data-file="0" data-top="104" data-bottom="170"><text class="file-header" x="12" y="117" fill="#1f2328">File 1 · pass.jsonl · run hello_pass · example/0.1 · overall PASS</text><text class="file-empty-filter" data-file="0" data-filter-empty="0" x="12" y="140" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-pass" data-frame="0" data-file="0" style="--seed:0.9202;--ratio:1.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-0" x="12" y="126" width="976" height="20" rx="1" fill="#DAFBE1" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-0"><use href="#frame-box-0"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-0)" x="16" y="140" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-pass" data-frame="1" data-file="0" style="--seed:0.3327;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="exit.zero emit, 1 scopes"><rect id="frame-box-1" x="12" y="148" width="488" height="20" rx="1" fill="#DAFBE1" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-1"><use href="#frame-box-1"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-1)" x="16" y="162" fill="#1f2328">exit.zero</text><title>exit.zero · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g><g class="flame-frame status-pass" data-frame="2" data-file="0" style="--seed:0.9766;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-2" x="500" y="148" width="488" height="20" rx="1" fill="#DAFBE1" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-2"><use href="#frame-box-2"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-2)" x="504" y="162" fill="#1f2328">verdict</text><title>verdict · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g></g><g class="file-group" data-file="1" data-top="190" data-bottom="256"><text class="file-header" x="12" y="203" fill="#1f2328">File 2 · fail.jsonl · run hello_fail · example/0.1 · overall FAIL</text><text class="file-empty-filter" data-file="1" data-filter-empty="1" x="12" y="226" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-fail" data-frame="3" data-file="1" style="--seed:0.9202;--ratio:1.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-3" x="12" y="212" width="976" height="20" rx="1" fill="#FFDCE0" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-3"><use href="#frame-box-3"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-3)" x="16" y="226" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-fail" data-frame="4" data-file="1" style="--seed:0.3643;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="exit.one emit, 1 scopes"><rect id="frame-box-4" x="12" y="234" width="488" height="20" rx="1" fill="#FFDCE0" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-4"><use href="#frame-box-4"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-4)" x="16" y="248" fill="#1f2328">exit.one</text><title>exit.one · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g><g class="flame-frame status-fail" data-frame="5" data-file="1" style="--seed:0.9766;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-5" x="500" y="234" width="488" height="20" rx="1" fill="#FFDCE0" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-5"><use href="#frame-box-5"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-5)" x="504" y="248" fill="#1f2328">verdict</text><title>verdict · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g></g><g class="file-group" data-file="2" data-top="276" data-bottom="342"><text class="file-header" x="12" y="289" fill="#1f2328">File 3 · insuf.jsonl · run hello_insuf · example/0.1 · overall INSUF</text><text class="file-empty-filter" data-file="2" data-filter-empty="2" x="12" y="312" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-insuf incomplete" data-frame="6" data-file="2" style="--seed:0.9202;--ratio:1.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-6" x="12" y="298" width="976" height="20" rx="1" fill="#FFF1C2" stroke="#bf8700" stroke-width="2" stroke-dasharray="5 2.5"/><clipPath id="frame-clip-6"><use href="#frame-box-6"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-6)" x="16" y="312" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-insuf incomplete" data-frame="7" data-file="2" style="--seed:0.9766;--ratio:1.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-7" x="12" y="320" width="976" height="20" rx="1" fill="#FFF1C2" stroke="#bf8700" stroke-width="2" stroke-dasharray="5 2.5"/><clipPath id="frame-clip-7"><use href="#frame-box-7"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-7)" x="16" y="334" fill="#1f2328">verdict</text><title>verdict · weight 1 · self 1 · 1 scopes · 1 events</title></g></g></g><g id="footer" data-top="362" data-bottom="504" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><line class="toolbar-divider" x1="12" y1="362" x2="988" y2="362"/><text class="footer-file-label" x="12" y="389" fill="#57606a">File 1 · pass.jsonl</text><text class="rule-filter" tabindex="0" role="button" data-file="0" data-rule="pass_exits_zero" x="12" y="407" fill="#57606a">PASS pass_exits_zero: 1 matching subtree(s) satisfied the branch</text><text class="footer-file-label" x="12" y="431" fill="#57606a">File 2 · fail.jsonl</text><text class="rule-filter" tabindex="0" role="button" data-file="1" data-rule="pass_exits_zero" x="12" y="449" fill="#57606a">FAIL pass_exits_zero: scope hello_run: required event &#34;exit.zero&#34; never appeared</text><text class="footer-file-label" x="12" y="473" fill="#57606a">File 3 · insuf.jsonl</text><text class="rule-filter" tabindex="0" role="button" data-file="2" data-rule="pass_exits_zero" x="12" y="491" fill="#57606a">INSUF pass_exits_zero: scope hello_run: required event &#34;exit.zero&#34; never appeared; scope hello_run emitted 2 events but has no close reco…</text></g><g id="drawer" visibility="hidden" transform="translate(0, 512)" data-height="260"><rect class="drawer-bg" x="12" y="0" width="976" height="260" rx="4" fill="#ffffff" stroke="#d0d7de"/><text id="drawer-title" class="drawer-title" x="24" y="22"></text><text id="drawer-close" class="control drawer-close" tabindex="0" role="button" x="940" y="22">Close</text><line class="drawer-divider" x1="12" y1="32" x2="988" y2="32" stroke="#d0d7de"/><foreignObject id="drawer-body" x="20" y="38" width="960" height="212"><div xmlns="http://www.w3.org/1999/xhtml" id="drawer-json" class="drawer-content"></div></foreignObject></g><script type="application/json" id="graph-data"><![CDATA[{"files":[{"path":"pass.jsonl","run":"hello_pass","sdk":"example/0.1","report":{"scope":"tract.run","rules":[{"id":"pass_exits_zero","kind":"rule","status":"PASS","reason":"1 matching subtree(s) satisfied the branch","trace_id":"hello_trace","scope_id":"hello_run"}],"code":0,"events":3,"scopes":1},"roots":[0],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"PASS","incomplete":false,"closeError":false,"root":0,"close":"{\"type\":\"close\",\"complete\":true,\"pending_async\":0,\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"2","flags":0,"slot":[0,0,0]},{"json":"{\"type\":\"event\",\"id\":\"exit\",\"parent_id\":\"hello_run\",\"seq\":3,\"name\":\"exit.zero\",\"kind\":\"emit\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"3","flags":0,"slot":[1,1,0]}],"ghost":"","links":[],"rules":{"pass_exits_zero":"PASS"}}],"incomplete":0,"closeErrors":0},{"path":"fail.jsonl","run":"hello_fail","sdk":"example/0.1","report":{"scope":"tract.run","rules":[{"id":"pass_exits_zero","kind":"rule","status":"FAIL","reason":"scope hello_run: required event \"exit.zero\" never appeared","trace_id":"hello_trace","scope_id":"hello_run"}],"code":1,"events":3,"scopes":1},"roots":[3],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"FAIL","incomplete":false,"closeError":false,"root":0,"close":"{\"type\":\"close\",\"complete\":true,\"pending_async\":0,\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"2","flags":0,"slot":[0,0,0]},{"json":"{\"type\":\"event\",\"id\":\"exit\",\"parent_id\":\"hello_run\",\"seq\":3,\"name\":\"exit.one\",\"kind\":\"emit\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"3","flags":0,"slot":[1,1,0]}],"ghost":"","links":[],"rules":{"pass_exits_zero":"FAIL"}}],"incomplete":0,"closeErrors":0},{"path":"insuf.jsonl","run":"hello_insuf","sdk":"example/0.1","report":{"scope":"tract.run","rules":[{"id":"pass_exits_zero","kind":"rule","status":"INSUF","reason":"scope hello_run: required event \"exit.zero\" never appeared; scope hello_run emitted 2 events but has no close record","trace_id":"hello_trace","scope_id":"hello_run"}],"code":2,"events":2,"scopes":1,"closure_missing":["hello_run"]},"roots":[6],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"INSUF","incomplete":true,"closeError":false,"root":0,"close":null,"events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","seq":"2","flags":0,"slot":[0,0,0]}],"ghost":"no close record","links":[],"rules":{"pass_exits_zero":"INSUF"}}],"incomplete":1,"closeErrors":0}],"frames":[{"file":0,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[1,2],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":0,"parent":0,"name":"exit.zero","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":2,"weight":0.5,"self":0.5}],"unannotated":1},{"file":0,"parent":0,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":0.5,"self":0.5}],"unannotated":1},{"file":1,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[4,5],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":1,"parent":3,"name":"exit.one","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":2,"weight":0.5,"self":0.5}],"unannotated":1},{"file":1,"parent":3,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":0.5,"self":0.5}],"unannotated":1},{"file":2,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[7],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":2,"parent":6,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":1,"self":1}],"unannotated":1}]}]]></script><script><![CDATA[(() => {
+]]></style><defs><marker id="rule-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs><rect class="background" x="0" y="0" width="1000" height="370" fill="#ffffff"/><g id="controls" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><text id="search" class="control" tabindex="0" role="button" x="12" y="22">Search /</text><text id="reset" class="control" tabindex="0" role="button" x="96" y="22">Reset</text><text id="theme" class="control" tabindex="0" role="button" x="160" y="22">Light/Dark</text><text id="controls-view-mode" class="control" tabindex="0" role="button" x="772" y="22" aria-label="Toggle graph view mode">View: Events</text><text id="controls-label-mode" class="control" tabindex="0" role="button" x="878" y="22" aria-label="Toggle frame label mode">Label: Event</text><foreignObject id="status-box" x="12" y="34" width="976" height="58"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to inspect</div><div class="status-line source-line" id="status-source"></div></div></foreignObject><line class="toolbar-divider" x1="12" y1="98" x2="988" y2="98"/></g><g id="overview" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"><g class="file-group" data-file="0" data-top="104" data-bottom="170"><text class="file-header" x="12" y="117" fill="#1f2328">File 1 · examples/hello/pass.jsonl · run hello_pass · example/0.1</text><text class="file-empty" data-file="0" x="12" y="139" fill="#57606a" display="none">No call stacks recorded</text><text class="file-empty-filter" data-file="0" data-filter-empty="0" x="12" y="140" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-unrated plain" data-frame="0" data-file="0" style="--seed:0.9202;--ratio:0.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-0" x="12" y="126" width="976" height="20" rx="1" fill="#EAEFF3" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-0"><use href="#frame-box-0"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-0)" x="16" y="140" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-unrated plain" data-frame="1" data-file="0" style="--seed:0.3327;--ratio:0.0000;--depth:1" tabindex="0" role="button" aria-label="exit.zero emit, 1 scopes"><rect id="frame-box-1" x="12" y="148" width="488" height="20" rx="1" fill="#EAEFF3" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-1"><use href="#frame-box-1"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-1)" x="16" y="162" fill="#1f2328">exit.zero</text><title>exit.zero · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g><g class="flame-frame status-unrated plain" data-frame="2" data-file="0" style="--seed:0.9766;--ratio:0.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-2" x="500" y="148" width="488" height="20" rx="1" fill="#EAEFF3" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-2"><use href="#frame-box-2"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-2)" x="504" y="162" fill="#1f2328">verdict</text><title>verdict · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g></g><g class="file-group" data-file="1" data-top="190" data-bottom="256"><text class="file-header" x="12" y="203" fill="#1f2328">File 2 · examples/hello/fail.jsonl · run hello_fail · example/0.1</text><text class="file-empty" data-file="1" x="12" y="225" fill="#57606a" display="none">No call stacks recorded</text><text class="file-empty-filter" data-file="1" data-filter-empty="1" x="12" y="226" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-unrated plain" data-frame="3" data-file="1" style="--seed:0.9202;--ratio:0.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-3" x="12" y="212" width="976" height="20" rx="1" fill="#EAEFF3" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-3"><use href="#frame-box-3"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-3)" x="16" y="226" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-unrated plain" data-frame="4" data-file="1" style="--seed:0.3643;--ratio:0.0000;--depth:1" tabindex="0" role="button" aria-label="exit.one emit, 1 scopes"><rect id="frame-box-4" x="12" y="234" width="488" height="20" rx="1" fill="#EAEFF3" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-4"><use href="#frame-box-4"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-4)" x="16" y="248" fill="#1f2328">exit.one</text><title>exit.one · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g><g class="flame-frame status-unrated plain" data-frame="5" data-file="1" style="--seed:0.9766;--ratio:0.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-5" x="500" y="234" width="488" height="20" rx="1" fill="#EAEFF3" stroke="#ffffff" stroke-width="1"/><clipPath id="frame-clip-5"><use href="#frame-box-5"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-5)" x="504" y="248" fill="#1f2328">verdict</text><title>verdict · weight 0.5 · self 0.5 · 1 scopes · 1 events</title></g></g><g class="file-group" data-file="2" data-top="276" data-bottom="342"><text class="file-header" x="12" y="289" fill="#1f2328">File 3 · examples/hello/insuf.jsonl · run hello_insuf · example/0.1</text><text class="file-empty" data-file="2" x="12" y="311" fill="#57606a" display="none">No call stacks recorded</text><text class="file-empty-filter" data-file="2" data-filter-empty="2" x="12" y="312" fill="#57606a" display="none">No scopes match the filter</text><g class="flame-frame status-unrated plain incomplete" data-frame="6" data-file="2" style="--seed:0.9202;--ratio:0.0000;--depth:0" tabindex="0" role="button" aria-label="tract.run scope, 1 scopes"><rect id="frame-box-6" x="12" y="298" width="976" height="20" rx="1" fill="#EAEFF3" stroke="#bf8700" stroke-width="2" stroke-dasharray="5 2.5"/><clipPath id="frame-clip-6"><use href="#frame-box-6"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-6)" x="16" y="312" fill="#1f2328">tract.run</text><title>tract.run · weight 1 · self 0 · 1 scopes · 1 events</title></g><g class="flame-frame status-unrated plain incomplete" data-frame="7" data-file="2" style="--seed:0.9766;--ratio:0.0000;--depth:1" tabindex="0" role="button" aria-label="verdict emit, 1 scopes"><rect id="frame-box-7" x="12" y="320" width="976" height="20" rx="1" fill="#EAEFF3" stroke="#bf8700" stroke-width="2" stroke-dasharray="5 2.5"/><clipPath id="frame-clip-7"><use href="#frame-box-7"/></clipPath><text class="frame-label" clip-path="url(#frame-clip-7)" x="16" y="334" fill="#1f2328">verdict</text><title>verdict · weight 1 · self 1 · 1 scopes · 1 events</title></g></g></g><g id="footer" data-top="362" data-bottom="362" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11"></g><g id="drawer" visibility="hidden" transform="translate(0, 370)" data-height="260"><rect class="drawer-bg" x="12" y="0" width="976" height="260" rx="4" fill="#ffffff" stroke="#d0d7de"/><text id="drawer-title" class="drawer-title" x="24" y="22"></text><text id="drawer-close" class="control drawer-close" tabindex="0" role="button" x="940" y="22">Close</text><line class="drawer-divider" x1="12" y1="32" x2="988" y2="32" stroke="#d0d7de"/><foreignObject id="drawer-body" x="20" y="38" width="960" height="212"><div xmlns="http://www.w3.org/1999/xhtml" id="drawer-json" class="drawer-content"></div></foreignObject></g><script type="application/json" id="graph-data"><![CDATA[{"view":"events","files":[{"path":"examples/hello/pass.jsonl","run":"hello_pass","sdk":"example/0.1","roots":[0],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"","incomplete":false,"closeError":false,"root":0,"close":"{\"type\":\"close\",\"complete\":true,\"pending_async\":0,\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"tract.run","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"verdict","seq":"2","flags":0,"slot":[0,0,0]},{"json":"{\"type\":\"event\",\"id\":\"exit\",\"parent_id\":\"hello_run\",\"seq\":3,\"name\":\"exit.zero\",\"kind\":\"emit\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"exit.zero","seq":"3","flags":0,"slot":[1,1,0]}],"ghost":"","links":[]}],"incomplete":0,"closeErrors":0},{"path":"examples/hello/fail.jsonl","run":"hello_fail","sdk":"example/0.1","roots":[3],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"","incomplete":false,"closeError":false,"root":0,"close":"{\"type\":\"close\",\"complete\":true,\"pending_async\":0,\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"tract.run","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"verdict","seq":"2","flags":0,"slot":[0,0,0]},{"json":"{\"type\":\"event\",\"id\":\"exit\",\"parent_id\":\"hello_run\",\"seq\":3,\"name\":\"exit.one\",\"kind\":\"emit\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"exit.one","seq":"3","flags":0,"slot":[1,1,0]}],"ghost":"","links":[]}],"incomplete":0,"closeErrors":0},{"path":"examples/hello/insuf.jsonl","run":"hello_insuf","sdk":"example/0.1","roots":[6],"scopes":[{"id":"hello_run","trace":"hello_trace","verdict":"","incomplete":true,"closeError":false,"root":0,"close":null,"events":[{"json":"{\"type\":\"event\",\"id\":\"hello_run\",\"seq\":1,\"name\":\"tract.run\",\"kind\":\"scope\",\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"tract.run","seq":"1","flags":0},{"json":"{\"type\":\"event\",\"id\":\"verdict\",\"parent_id\":\"hello_run\",\"seq\":2,\"name\":\"verdict\",\"kind\":\"emit\",\"data\":{\"status\":\"PASS\"},\"trace_id\":\"hello_trace\",\"scope_id\":\"hello_run\"}","name":"verdict","seq":"2","flags":0,"slot":[0,0,0]}],"ghost":"no close record","links":[]}],"incomplete":1,"closeErrors":0}],"frames":[{"file":0,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[1,2],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":0,"parent":0,"name":"exit.zero","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":2,"weight":0.5,"self":0.5}],"unannotated":1},{"file":0,"parent":0,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":0.5,"self":0.5}],"unannotated":1},{"file":1,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[4,5],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":1,"parent":3,"name":"exit.one","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":2,"weight":0.5,"self":0.5}],"unannotated":1},{"file":1,"parent":3,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":0.5,"self":0.5}],"unannotated":1},{"file":2,"parent":-1,"name":"tract.run","kind":"scope","synthetic":"","children":[7],"refs":[{"scope":0,"event":0,"weight":1,"self":0}],"unannotated":1},{"file":2,"parent":6,"name":"verdict","kind":"emit","synthetic":"","children":[],"refs":[{"scope":0,"event":1,"weight":1,"self":1}],"unannotated":1}]}]]></script><script><![CDATA[(() => {
   const svg = document.documentElement;
   const model = JSON.parse(document.getElementById('graph-data').textContent);
-  const frames = model.frames || [];
   const files = model.files || [];
   const overview = document.getElementById('overview');
   const footer = document.getElementById('footer');
@@ -387,13 +424,41 @@
   const title = document.getElementById('drawer-title');
   const statusSummary = document.getElementById('status-summary');
   const statusSource = document.getElementById('status-source');
+  const viewControl = document.getElementById('controls-view-mode');
   const labelControl = document.getElementById('controls-label-mode');
   const box = document.getElementById('drawer-json');
   const ns = 'http://www.w3.org/2000/svg';
   const html = 'http://www.w3.org/1999/xhtml';
   const originalHeight = Number(svg.getAttribute('viewBox').split(/\s+/)[3]);
-  const elements = [];
-  const base = [];
+  const origFooterTop = Number(footer.dataset.top || 0);
+  const footerHeight = Number(footer.dataset.bottom || 0) - origFooterTop;
+  let currentFooterBottom = Number(footer.dataset.bottom || 0);
+  let currentOverviewHeight = originalHeight;
+  const initialView = model.view === 'stack' ? 'stack' : 'events';
+  const altView = initialView === 'stack' ? 'events' : 'stack';
+  let activeView = initialView;
+  files.forEach(file => { file.roots ||= []; file.altRoots ||= []; file.scopes ||= []; });
+  const viewState = {
+    [initialView]: {
+      frames: model.frames || [],
+      roots: files.map(f => f.roots),
+      elements: [],
+      base: [],
+      built: true,
+      prefix: 'frame',
+    },
+    [altView]: {
+      frames: model.altFrames || [],
+      roots: files.map(f => f.altRoots),
+      elements: [],
+      base: [],
+      built: false,
+      prefix: 'alt-frame',
+    },
+  };
+  let frames = viewState[initialView].frames;
+  let elements = viewState[initialView].elements;
+  let base = viewState[initialView].base;
   for (const el of overview.querySelectorAll('.flame-frame[data-frame]')) {
     const id = Number(el.dataset.frame);
     if (!Number.isInteger(id) || id < 0) continue;
@@ -404,10 +469,9 @@
   let query = '', raw = '', page = 0, rows = [], picker = null, trigger = null;
   let message = 'Click a frame to inspect';
   let labelMode = 'Event';
-  const geometry = [];
-  let filterControl, ruleFilterControl, hideControl, verdict = '', ruleFilter = '', hidePass = false;
-  files.forEach(file => { file.roots ||= []; file.scopes ||= []; });
-
+  let timelineLabels = [];
+  let geometry = [];
+  let filterControl, ruleFilterControl, hideControl, proofControl, verdict = '', ruleFilter = '', hidePass = false, proofOnly = false;
   function activate(el, action) {
     el.addEventListener('click', action);
     el.addEventListener('keydown', e => {
@@ -420,14 +484,40 @@
     if (!ruleFilter && verdict && (scope.verdict || 'Unrated') !== verdict) return false;
     return !(hidePass && scope.verdict === 'PASS');
   }
-  function refs(frame) { return (frame.refs || []).filter(ref => visible(files[frame.file], files[frame.file].scopes[ref.scope])); }
-  function weight(frame) { return refs(frame).reduce((sum, ref) => sum + ref.weight, 0); }
+  function refs(frame) {
+    if (proofOnly && frame.synthetic === 'unresolved') {
+      const scopes = new Set();
+      for (const id of frame.children || []) {
+        for (const ref of refs(frames[id])) scopes.add(ref.scope);
+      }
+      return (frame.refs || []).filter(ref => scopes.has(ref.scope));
+    }
+    return (frame.refs || []).filter(ref => {
+      const file = files[frame.file], scope = file.scopes[ref.scope];
+      if (!visible(file, scope)) return false;
+      if (!proofOnly) return true;
+      if (ref.event < 0) return false;
+      return Boolean(scope.events[ref.event].flags & 8);
+    });
+  }
+  function weight(frame) {
+    if (proofOnly && frame.synthetic === 'unresolved') {
+      return (frame.children || []).reduce((sum, id) => sum + weight(frames[id]), 0);
+    }
+    return refs(frame).reduce((sum, ref) => sum + ref.weight, 0);
+  }
   // frameSignatures is the same (func, file) distribution the Go side computes,
   // but restricted to the refs that survive the active Verdict / Rule / Hide
   // PASS filter, so search and Hover never report a signature that only occurs
   // in a hidden scope. The cache is reset whenever a filter can change refs().
   let signatureCache = new WeakMap();
   function invalidateSignatures() { signatureCache = new WeakMap(); }
+  function isCodeFrame(frame) {
+    return frame.synthetic === 'call';
+  }
+  function refEvent(frame, ref) {
+    return files[frame.file].scopes[ref.scope].events[ref.event];
+  }
   function frameSignatures(frame) {
     const cached = signatureCache.get(frame);
     if (cached) return cached;
@@ -435,7 +525,7 @@
     let unannotated = 0;
     for (const ref of refs(frame)) {
       if (ref.event < 0) continue;
-      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
+      const src = refEvent(frame, ref).src;
       if (!src || !src.func) { unannotated++; continue; }
       const key = `${src.func}\u0000${src.file || ''}`;
       let entry = groups.get(key);
@@ -476,17 +566,18 @@
     const chars = Array.from(text);
     return chars.length <= limit ? text : chars.slice(0, limit - 1).join('') + '…';
   }
-  function fitLabel(text, value, width, suffix = '', atomic = false) {
+  function fitLabel(text, value, width, suffix = '', atomic = false, keepTail = false) {
     const measure = (part, extra) => { text.textContent = part + extra; return text.getComputedTextLength(); };
     if (measure(value, suffix) <= width - 8) return;
     if (atomic) { text.textContent = ''; return; }
     const chars = Array.from(value);
-    let low = 0, high = chars.length;
+    const shorten = count => keepTail ? '…' + chars.slice(chars.length - count).join('') : chars.slice(0, count).join('') + '…';
+    let low = 0, high = chars.length - 1;
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (measure(chars.slice(0, mid).join('') + '…', suffix) <= width - 8) low = mid; else high = mid - 1;
+      if (measure(shorten(mid), suffix) <= width - 8) low = mid; else high = mid - 1;
     }
-    text.textContent = low === 0 ? '' : chars.slice(0, low).join('') + (low < chars.length ? '…' : '') + suffix;
+    if ((!keepTail && low === 0) || measure(shorten(low), suffix) > width - 8) text.textContent = '';
   }
   // Event labels show the event name plus a lightly styled primary signature
   // on wide frames; Signature labels show the primary signature itself. Both
@@ -530,10 +621,50 @@
     }
     setParts(text, shown);
   }
-  function renderFrameLabel(frame, text, width) {
+  function stackLabelParts(frame, line) {
+    const { func, file } = frame.location;
+    if (file) return [func || '', func ? '@' : '', line ? `${file}:${line}` : file];
+    if (line) return [func || '', func ? ' · ' : '', `line ${line}`];
+    return [frame.name, '', ''];
+  }
+  function stackLabel(frame, line) {
+    return stackLabelParts(frame, line).join('');
+  }
+  function fitStackLabel(text, frame, line, width) {
+    const [func, separator, location] = stackLabelParts(frame, line);
+    const measure = value => { text.textContent = value; return text.getComputedTextLength(); };
+    const full = func + separator + location;
+    const limit = width - 8;
+    if (measure(full) <= limit) return;
+    if (!separator) {
+      fitLabel(text, full, width, '', false, true);
+      return;
+    }
+    const available = limit - measure(separator);
+    const fullFunc = measure(func), fullLocation = measure(location), ellipsis = measure('…');
+    const minFunc = Math.min(ellipsis, fullFunc), minLocation = Math.min(ellipsis, fullLocation);
+    if (available < minFunc + minLocation) {
+      text.textContent = '';
+      return;
+    }
+    const functionWidth = Math.min(fullFunc, available - minLocation, Math.max(minFunc, available / 2, available - fullLocation));
+    fitLabel(text, func, functionWidth + 8, '', false, true);
+    const shortFunc = text.textContent;
+    fitLabel(text, location, available - functionWidth + 8, '', false, true);
+    text.textContent = shortFunc + separator + text.textContent;
+  }
+  function commonStackLine(visibleRefs) {
+    const line = visibleRefs[0]?.line;
+    return line && visibleRefs.every(ref => ref.line === line) ? line : '';
+  }
+  function renderFrameLabel(frame, text, width, stackLine = '') {
     if (frame.ordinal > 1) { fitLabel(text, `#${frame.ordinal}`, width, '', true); return; }
     const name = frame.name || '(unnamed event)';
     const ordinal = frame.ordinal ? ' #1' : '';
+    if (isCodeFrame(frame)) {
+      fitStackLabel(text, frame, stackLine, width);
+      return;
+    }
     const list = frameSignatures(frame).signatures, primary = list[0], extra = Math.max(0, list.length - 1);
     if (labelMode === 'Signature') {
       if (!primary) { fitLabel(text, name, width, ordinal); return; }
@@ -545,10 +676,6 @@
       { prefix: '', value: name + ordinal },
       { prefix: ' · ', value: signatureText(primary.func, extra), className: 'frame-sig' },
     ], width);
-  }
-  function descendant(id, ancestor) {
-    for (let parent = frames[id].parent; parent >= 0; parent = frames[parent].parent) if (parent === ancestor) return true;
-    return false;
   }
   function updateFrame(id, x, width, shown, ancestor) {
     const frame = frames[id], el = elements[id], rect = el.querySelector('rect');
@@ -563,21 +690,38 @@
     geometry[id] = { x, width };
     const visibleRefs = refs(frame), scopeIDs = new Set(visibleRefs.map(ref => ref.scope));
     const scopeList = [...scopeIDs].map(index => files[frame.file].scopes[index]);
-    const violation = visibleRefs.some(ref => ref.event >= 0 && (files[frame.file].scopes[ref.scope].events[ref.event].flags & 4));
+    const violation = !isCodeFrame(frame) && visibleRefs.some(ref => ref.event >= 0 && (files[frame.file].scopes[ref.scope].events[ref.event].flags & 4));
     const counts = { FAIL: 0, INSUF: 0, PASS: 0 };
     for (const scope of scopeList) if (scope.verdict) counts[scope.verdict]++;
     const severity = ['FAIL', 'INSUF', 'PASS'].find(key => counts[key]) || '';
     colorFrame(el, severity, severity ? counts[severity] / scopeIDs.size : 0, violation);
     el.classList.toggle('incomplete', scopeList.some(scope => scope.incomplete));
-    el.setAttribute('aria-label', `${name(frame)} ${frame.kind}, ${scopeIDs.size} scopes`);
+    const stackLine = isCodeFrame(frame) ? commonStackLine(visibleRefs) : '';
+    const fullLabel = isCodeFrame(frame) ? stackLabel(frame, stackLine) : name(frame);
+    el.setAttribute('aria-label', `${fullLabel} ${frame.kind}, ${scopeIDs.size} scopes`);
+    if (isCodeFrame(frame)) el.querySelector('title').textContent = fullLabel;
     let text = el.querySelector('text');
     if (!text) {
-      text = svgNode('text', { class: 'frame-label', 'clip-path': `url(#frame-clip-${id})` });
+      text = svgNode('text', { class: 'frame-label', 'clip-path': `url(#${viewState[activeView].prefix}-clip-${id})` });
       el.append(text);
     }
     text.setAttribute('pointer-events', 'none');
     text.setAttribute('x', x + 4); text.setAttribute('y', base[id].y + 14);
-    renderFrameLabel(frame, text, width);
+    renderFrameLabel(frame, text, width, stackLine);
+  }
+  function placeSubtree(rootID, rootX, rootWidth, target) {
+    const stack = [{ id: rootID, x: rootX, width: rootWidth }];
+    while (stack.length) {
+      const { id, x, width } = stack.pop();
+      target.set(id, { x, width });
+      const parentWeight = weight(frames[id]);
+      let childX = x;
+      for (const child of frames[id].children || []) {
+        const childWidth = parentWeight ? width * weight(frames[child]) / parentWeight : 0;
+        stack.push({ id: child, x: childX, width: childWidth });
+        childX += childWidth;
+      }
+    }
   }
   function layout() {
     invalidateSignatures();
@@ -585,46 +729,35 @@
     const boxes = new Map();
     files.forEach(file => {
       const total = file.roots.reduce((sum, id) => sum + weight(frames[id]), 0);
-      function place(id, x, width) {
-        boxes.set(id, { x, width });
-        const parentWeight = weight(frames[id]);
-        let childX = x;
-        for (const child of frames[id].children || []) {
-          const childWidth = parentWeight ? width * weight(frames[child]) / parentWeight : 0;
-          place(child, childX, childWidth); childX += childWidth;
-        }
-      }
       let x = 12;
-      for (const root of file.roots) { const width = total ? 976 * weight(frames[root]) / total : 0; place(root, x, width); x += width; }
+      for (const root of file.roots) {
+        const width = total ? 976 * weight(frames[root]) / total : 0;
+        placeSubtree(root, x, width, boxes);
+        x += width;
+      }
     });
     const ancestors = new Set();
     for (let id = zoom; id !== null && id >= 0; id = frames[id].parent) ancestors.add(id);
-    function zoomBox(id) {
-      const chain = [];
-      for (let current = id; current !== zoom; current = frames[current].parent) chain.unshift(current);
-      let x = 12, width = 976;
-      for (const child of chain) {
-        const parent = frames[frames[child].parent], total = weight(parent) || 1;
-        let offset = 0;
-        for (const sibling of parent.children || []) { if (sibling === child) break; offset += weight(frames[sibling]); }
-        x += width * offset / total; width *= weight(frames[child]) / total;
-      }
-      return { x, width };
-    }
+    const zoomBoxes = new Map();
+    if (zoom !== null) placeSubtree(zoom, 12, 976, zoomBoxes);
     frames.forEach((frame, id) => {
       let geometry = boxes.get(id) || { x: 12, width: 0 };
       let shown = weight(frame) > 0;
       const inZoomFile = zoom !== null && frame.file === frames[zoom].file;
       if (inZoomFile) {
         if (ancestors.has(id)) geometry = { x: 12, width: 976 };
-        else if (descendant(id, zoom)) geometry = zoomBox(id);
+        else if (zoomBoxes.has(id)) geometry = zoomBoxes.get(id);
         else shown = false;
       }
       updateFrame(id, geometry.x, geometry.width, shown, inZoomFile && ancestors.has(id) && id !== zoom);
     });
-    document.querySelectorAll('.file-empty-filter').forEach(el => {
+    overview.querySelectorAll('.file-empty').forEach(el => {
+      el.style.display = files[Number(el.dataset.file)].roots.length ? 'none' : 'inline';
+    });
+    overview.querySelectorAll('.file-empty-filter').forEach(el => {
       const file = files[Number(el.dataset.file)];
-      el.style.display = file && file.scopes.length && !file.scopes.some(scope => visible(file, scope)) ? 'inline' : 'none';
+      el.textContent = activeView === 'stack' ? 'No call stacks match the filter' : 'No scopes match the filter';
+      el.style.display = file.roots.length && !file.roots.some(id => boxes.get(id).width > 0) ? 'inline' : 'none';
     });
   }
   function indexStrings(value, terms) {
@@ -646,16 +779,17 @@
   }
   function sourceText(src) {
     if (!src) return '';
-    return [src.func || '', src.file || '', src.line ? String(src.line) : ''].join(' ').toLowerCase();
+    const parts = [src.func || '', src.file || '', src.line ? String(src.line) : ''];
+    for (const caller of src.stack || []) {
+      parts.push(caller.func || '', caller.file || '');
+    }
+    return parts.join(' ').toLowerCase();
   }
   function matches(frame, ref) {
     const file = files[frame.file], scope = file.scopes[ref.scope];
     if (!visible(file, scope)) return false;
     const rawName = frame.name || '(unnamed event)';
     if (`${rawName} ${frame.kind}`.toLowerCase().includes(query) || name(frame).toLowerCase().includes(query)) return true;
-    // Anchored/backfilled sources and the filtered signature distribution are
-    // searchable even when the raw record carries no src at all.
-    if (frameSignatures(frame).signatures.some(entry => sourceText(entry).includes(query))) return true;
     if (ref.event >= 0) {
       const event = scope.events[ref.event];
       if (matchesRecord(event.json)) return true;
@@ -733,24 +867,38 @@
         card.append(span('source-sep', ' · '));
         card.append(span('source-count', `unannotated ×${unannotated}`));
       }
-    } else if (files && files.length) {
-      const entry = files[0];
-      card.append(fileNode(entry.file, entry.line || 0, true));
+    } else if (files && files.length === 1) {
+      card.append(fileNode(files[0].file, files[0].line || 0, true));
+    } else if (files && files.length > 1) {
+      files.slice(0, 3).forEach((entry, index) => {
+        if (index > 0) card.append(span('source-sep', ' · '));
+        card.append(fileNode(entry.file, entry.line || 0, false));
+        card.append(span('source-count', ` ×${entry.count}`));
+      });
     }
     // A frame with no source information at all keeps the slot blank instead of
     // naming a count that carries no location.
     return card.childNodes.length ? card : null;
   }
+  // File-only distribution: Go aggregates it for the whole frame; it is only
+  // rebuilt here when a Verdict / Rule / Hide PASS filter hides some refs.
   function frameFiles(frame) {
-    const seen = new Map();
-    for (const ref of refs(frame)) {
+    const visibleRefs = refs(frame);
+    if (visibleRefs.length === (frame.refs || []).length) return frame.files || [];
+    const groups = new Map();
+    for (const ref of visibleRefs) {
       if (ref.event < 0) continue;
-      const src = files[frame.file].scopes[ref.scope].events[ref.event].src;
-      if (!src || !src.file) continue;
-      const key = `${src.func || ''}\u0000${src.file}\u0000${src.line || 0}`;
-      if (!seen.has(key)) seen.set(key, { func: src.func || '', file: src.file, line: src.line || 0 });
+      const src = refEvent(frame, ref).src;
+      if (!src || !src.file || src.func) continue;
+      let entry = groups.get(src.file);
+      if (!entry) { entry = { file: src.file, line: 0, count: 0, mixed: false }; groups.set(src.file, entry); }
+      entry.count++;
+      if (src.line > 0) {
+        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
+        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
+      } else { entry.line = 0; entry.mixed = true; }
     }
-    return [...seen.values()];
+    return [...groups.values()].sort((a, b) => b.count - a.count || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   }
   function updateMessage() {
     if (!query) { message = 'Click a frame to inspect'; }
@@ -768,7 +916,7 @@
     const events = visibleRefs.filter(ref => ref.event >= 0);
     const count = flag => events.filter(ref => file.scopes[ref.scope].events[ref.event].flags & flag).length;
     const countVerdict = verdict => scopes.filter(scope => (scope.verdict || 'unrated') === verdict).length;
-    const total = file.scopes.filter(scope => visible(file, scope)).length;
+    const total = isCodeFrame(frame) ? file.roots.reduce((sum, id) => sum + weight(frames[id]), 0) : file.scopes.filter(scope => visible(file, scope)).length;
     const matched = query ? new Set(visibleRefs.filter(ref => matches(frame, ref)).map(ref => ref.scope)).size : 0;
     const share = fmtNum(weight(frame)), self = fmtNum(visibleRefs.reduce((sum, ref) => sum + ref.self, 0));
     return `${name(frame)} ${frame.kind} · weight ${share} · ${total ? (100 * weight(frame) / total).toFixed(2) : '0'}% · self ${self} · ${scopeIDs.size} scopes · ${events.length} events · event errors ${count(2)} · close errors ${scopes.filter(scope => scope.closeError).length} · incomplete ${scopes.filter(scope => scope.incomplete).length} · ${countVerdict('FAIL')} FAIL/${countVerdict('INSUF')} INSUF/${countVerdict('PASS')} PASS/${countVerdict('unrated')} unrated · violations ${count(4)}${elements[id].dataset.unresolved ? ' · unresolved' : ''}${query ? ` · matched ${matched}/${scopeIDs.size} scopes` : ''}`;
@@ -793,11 +941,62 @@
     el.addEventListener('click', action); return el;
   }
   function copy() { if (raw) navigator.clipboard?.writeText(pretty(raw)); }
-  function record(scope, index) { return index >= 0 ? scope.events[index]?.json || '' : scope.close || (scope.root >= 0 ? scope.events[scope.root]?.json : '') || ''; }
-  function showRecord(value) {
-    raw = value || '';
-    if (timeline) { const pre = box.querySelector('#timeline-json'); if (pre) pre.textContent = raw ? pretty(raw) : 'No record to inspect'; return; }
+  function record(scope, index) {
+    if (index >= 0) return scope.events[index] || null;
+    if (scope.close) return { json: scope.close };
+    if (scope.root >= 0) return scope.events[scope.root] || null;
+    return null;
+  }
+  function stackRow(index, frame) {
+    const row = document.createElementNS(html, 'div');
+    row.className = 'call-stack-row';
+    row.append(span('call-stack-index', `#${index}`));
+    const func = frame?.func || '';
+    const file = frame?.file || '';
+    const line = frame?.line > 0 ? frame.line : 0;
+    const loc = file ? (line > 0 ? `${file}:${line}` : file) : (line > 0 ? `line ${line}` : '');
+    if (!func && !loc) {
+      row.append(document.createTextNode(' '), span('call-stack-unknown', 'Unknown location'));
+      return row;
+    }
+    if (func) row.append(document.createTextNode(' '), span('call-stack-func', func));
+    if (loc) row.append(document.createTextNode(' '), span('call-stack-loc', loc));
+    return row;
+  }
+  function stackSection(src) {
+    const callers = src?.stack || [];
+    if (!callers.length && !src?.stack_truncated) return null;
+    const section = document.createElementNS(html, 'div');
+    section.className = 'call-stack';
+    const heading = document.createElementNS(html, 'div');
+    heading.className = 'call-stack-title';
+    heading.textContent = 'Call Stack';
+    section.append(heading);
+    const list = document.createElementNS(html, 'div');
+    list.className = 'call-stack-list';
+    list.append(stackRow(0, src));
+    callers.forEach((caller, i) => list.append(stackRow(i + 1, caller)));
+    section.append(list);
+    if (src.stack_truncated) {
+      const truncated = document.createElementNS(html, 'div');
+      truncated.className = 'call-stack-truncated';
+      truncated.textContent = 'Stack truncated';
+      section.append(truncated);
+    }
+    return section;
+  }
+  function showRecord(entry) {
+    raw = entry?.json || '';
+    const stackEl = stackSection(entry?.src);
+    if (timeline) {
+      const stackHost = box.querySelector('#timeline-stack');
+      if (stackHost) stackHost.replaceChildren(...(stackEl ? [stackEl] : []));
+      const pre = box.querySelector('#timeline-json');
+      if (pre) pre.textContent = raw ? pretty(raw) : 'No record to inspect';
+      return;
+    }
     box.replaceChildren();
+    if (stackEl) box.append(stackEl);
     const pre = document.createElementNS(html, 'pre'); pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; pre.textContent = raw ? pretty(raw) : 'No record to inspect';
     box.append(pre, button('Copy JSON', copy), button('Back to occurrences', () => { raw = ''; showPage(); }));
   }
@@ -810,14 +1009,16 @@
     raw = ''; box.replaceChildren();
     if (!rows.length) { box.textContent = 'No scopes match the filter'; return; }
     pagination(rows.length, showPage);
+    const frame = frames[selected], code = isCodeFrame(frame);
     for (const { ref, scope } of rows.slice(page * 25, page * 25 + 25)) {
       const event = ref.event >= 0 ? JSON.parse(scope.events[ref.event].json) : null;
       const root = scope.root >= 0 ? JSON.parse(scope.events[scope.root].json) : null;
       const src = ref.event >= 0 ? scope.events[ref.event].src : null;
       const test = typeof root?.data?.test === 'string' ? ` · ${root.data.test}` : '';
-      const origin = src ? sourceSummary(src) : '';
+      const origin = code ? stackLabel(frame, ref.line) : sourceSummary(src);
       const row = document.createElementNS(html, 'div');
-      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${origin ? ` · ${origin}` : ''}${query && matches(frames[selected], ref) ? ' · match' : ''} `;
+      if (code) row.style.overflowWrap = 'anywhere';
+      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${origin ? ` · ${origin}` : ''}${query && matches(frame, ref) ? ' · match' : ''} `;
       row.append(button('Inspect', () => showRecord(record(scope, ref.event))), button('Open scope', e => openTimeline(scope, ref.event, '', e.currentTarget)));
       box.append(row);
     }
@@ -825,20 +1026,36 @@
   function showDrawer() { drawer.setAttribute('visibility', 'visible'); resize(); }
   function closeDrawer() { if (timeline) leaveTimeline(); drawer.setAttribute('visibility', 'hidden'); raw = ''; selected = null; picker = null; layout(); resize(); }
   function resize() {
-    const contentBottom = timeline ? timeline.bottom : Number(footer.dataset.bottom);
+    const contentBottom = timeline ? timeline.bottom : currentFooterBottom;
     const open = drawer.getAttribute('visibility') !== 'hidden';
     const drawerTop = Math.max(Number(svg.dataset.overviewTop || 104), contentBottom + 20);
     if (open) drawer.setAttribute('transform', `translate(0 ${drawerTop})`);
-    const height = open ? drawerTop + Number(drawer.dataset.height) : originalHeight;
+    const height = open ? drawerTop + Number(drawer.dataset.height) : currentOverviewHeight;
     svg.setAttribute('height', height); svg.setAttribute('viewBox', `0 0 1000 ${height}`);
     const background = svg.querySelector('.background'); if (background) background.setAttribute('height', height);
   }
   function showFrameStatus(id) {
-    const frame = frames[id], aggregate = frameSignatures(frame);
+    const frame = frames[id];
+    if (isCodeFrame(frame)) {
+      const visibleRefs = refs(frame);
+      const lines = new Set(), events = new Set();
+      for (const ref of visibleRefs) {
+        lines.add(ref.line || '');
+        if (!ref.caller) events.add(refEvent(frame, ref).name || '(unnamed event)');
+      }
+      const locations = [...lines].map(line => stackLabel(frame, line));
+      const emitters = [...events];
+      const details = locations.join(', ') + (emitters.length ? ' · Emits ' + emitters.join(', ') : '');
+      elements[id].querySelector('title').textContent = details;
+      setStatus(summary(id), span('', details));
+      return;
+    }
+    const aggregate = frameSignatures(frame);
     setStatus(summary(id), sourceCard(aggregate.signatures, aggregate.unannotated, frameFiles(frame)));
   }
   function relabel() {
     frames.forEach((frame, id) => {
+      if (isCodeFrame(frame)) return;
       const el = elements[id];
       if (!el) return;
       const text = el.querySelector('text');
@@ -849,7 +1066,7 @@
   function cycleLabelMode() {
     labelMode = labelMode === 'Event' ? 'Signature' : 'Event';
     if (labelControl) labelControl.textContent = `Label: ${labelMode}`;
-    if (timeline) drawTimeline(timeline.scope, timeline.rule || ''); else relabel();
+    if (timeline) timelineLabels.forEach(update => update()); else relabel();
   }
   function openFrame(id, source) {
     leaveTimeline(); picker = null; raw = ''; selected = id; zoom = id; page = 0; trigger = source || elements[id];
@@ -863,6 +1080,14 @@
     overview.style.display = ''; footer.style.display = '';
   }
   function svgNode(tag, attrs = {}) { const el = document.createElementNS(ns, tag); for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value); return el; }
+  // Timeline frames are single events, so the status line shows that event and
+  // its merged (native or anchor backfilled) source instead of a frame summary.
+  function showEventStatus(event, label, record) {
+    const src = event.src || {};
+    const entry = { func: src.func || '', file: src.file || '', line: src.line || 0, count: 1 };
+    const card = entry.func ? sourceCard([entry], 0, []) : entry.file ? sourceCard([], 0, [entry]) : null;
+    setStatus(`${label} ${record.kind || ''}${event.seq ? ` · seq ${event.seq}` : ''}`.trim(), card);
+  }
   function timelineLabel(event, data) {
     const prefix = event.seq ? `${event.seq} ` : '';
     const name = data.name || '(unnamed event)';
@@ -882,10 +1107,13 @@
     svg.insertBefore(group, footer);
     const links = scope.links || [], captions = links.filter(link => link.rule && link.rule === selectedRule && link.caption);
     const rootY = Number(svg.dataset.overviewTop || 104), eventTop = rootY + 22 + (links.some(link => link.rule) ? Math.max(24, captions.length * 16 + 8) : 0);
-    const events = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
-    const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, events.length + ghostSlots), points = new Map();
+    const allNonRoot = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
+    const events = proofOnly ? allNonRoot.filter(item => Boolean(item.event.flags & 8)) : allNonRoot;
+    const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, allNonRoot.length + ghostSlots), points = new Map();
     let bottom = rootY + 20;
-    function frame(event, index, x, y, width, label) {
+    timelineLabels = [];
+    function frame(event, index, x, y, width, labelOf) {
+      let label = labelOf();
       const record = JSON.parse(event.json), node = svgNode('g', { class: 'flame-frame timeline-frame', tabindex: '0', role: 'button', 'data-event-index': index, 'aria-label': `${label} ${record.kind || ''}` });
       if (event.flags & 1) node.setAttribute('data-unresolved', 'true');
       node.append(svgNode('rect', { x, y, width, height: 20 }));
@@ -897,10 +1125,19 @@
       const text = svgNode('text', { class: 'frame-label', x: x + 4, y: y + 14 });
       node.append(text); group.append(node); fitLabel(text, label, width);
       const tip = svgNode('title'); tip.textContent = label; node.append(tip);
-      activate(node, () => showRecord(event.json)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
+      timelineLabels.push(() => {
+        label = labelOf();
+        fitLabel(text, label, width); tip.textContent = label;
+        node.setAttribute('aria-label', `${label} ${record.kind || ''}`);
+      });
+      node.addEventListener('mouseenter', () => { showEventStatus(event, label, record); });
+      node.addEventListener('focus', () => { showEventStatus(event, label, record); });
+      node.addEventListener('mouseleave', () => { setStatus(message, null); });
+      node.addEventListener('blur', () => { setStatus(message, null); });
+      activate(node, () => showRecord(event)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
     }
-    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, timelineRootLabel(event, data, scope)); }
-    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, timelineLabel(event, data)); });
+    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, () => timelineRootLabel(event, data, scope)); }
+    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, () => timelineLabel(event, data)); });
     if (ghostSlots) { group.append(svgNode('rect', { class: 'timeline-ghost', x: 12 + events.length * slotWidth, y: eventTop, width: slotWidth, height: 20, fill: '#FFF1C2', stroke: '#BF8700', 'stroke-dasharray': '4 2' })); bottom = Math.max(bottom, eventTop + 20); }
     links.forEach(link => {
       if (link.rule && link.rule !== selectedRule) return;
@@ -942,16 +1179,17 @@
     function option(label, value) { const el = document.createElementNS(html, 'option'); el.value = value; el.textContent = label; selector.append(el); }
     option('No rule overlay', ''); [...new Set((scope.links || []).filter(link => link.rule).map(link => link.rule))].forEach(id => option(id, id));
     selector.value = rule; selector.addEventListener('change', () => drawTimeline(scope, selector.value)); box.append(selector);
-    if (scope.root >= 0) box.append(button('Scope root', () => showRecord(scope.events[scope.root].json)));
-    if (scope.close) box.append(button('Close record', () => showRecord(scope.close))); else box.append(document.createTextNode(' No close record '));
+    if (scope.root >= 0) box.append(button('Scope root', () => showRecord(scope.events[scope.root])));
+    if (scope.close) box.append(button('Close record', () => showRecord({ json: scope.close }))); else box.append(document.createTextNode(' No close record '));
     if (scope.ghost) { const ghost = document.createElementNS(html, 'div'); ghost.textContent = scope.ghost; box.append(ghost); }
-    const pre = document.createElementNS(html, 'pre'); pre.id = 'timeline-json'; pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; box.append(pre, button('Copy JSON', copy));
+    const stack = document.createElementNS(html, 'div'); stack.id = 'timeline-stack';
+    const pre = document.createElementNS(html, 'pre'); pre.id = 'timeline-json'; pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; box.append(stack, pre, button('Copy JSON', copy));
     showRecord(record(scope, index)); drawTimeline(scope, rule); showDrawer(); setStatus(`Scope ${scope.id} timeline`, null);
     back.focus();
   }
   function reset() {
     const focus = trigger; leaveTimeline(); zoom = null; query = ''; closeDrawer();
-    verdict = ''; ruleFilter = ''; hidePass = false;
+    verdict = ''; ruleFilter = ''; hidePass = false; proofOnly = false;
     if (ruleFilterControl) ruleFilterControl.value = '';
     syncFilterControls();
     layout(); updateMessage(); resize();
@@ -960,19 +1198,120 @@
   function control(text, x, action) {
     const el = svgNode('text', { class: 'control', tabindex: '0', role: 'button', x, y: 22 }); el.textContent = text; document.getElementById('controls').append(el); activate(el, action); return el;
   }
-  const zoomOut = control('Zoom out', 620, () => {
+  const zoomOut = control('Zoom out', 694, () => {
     const previous = zoom;
     zoom = null;
     closeDrawer(); updateMessage();
     elements[previous]?.focus();
   });
-  elements.forEach((el, id) => {
+  function bindFrame(el, id) {
     activate(el, () => openFrame(id, el));
     el.addEventListener('mouseenter', () => { showFrameStatus(id); });
     el.addEventListener('focus', () => { showFrameStatus(id); });
     el.addEventListener('mouseleave', () => { setStatus(message, null); });
     el.addEventListener('blur', () => { setStatus(message, null); });
-  });
+  }
+  elements.forEach((el, id) => { if (el) bindFrame(el, id); });
+  function ensureViewDOM(viewName) {
+    const state = viewState[viewName];
+    if (state.built) return;
+    const depths = new Array(state.frames.length).fill(0);
+    files.forEach((_, fi) => {
+      const stack = state.roots[fi].map(id => ({ id, depth: 0 }));
+      while (stack.length) {
+        const { id, depth } = stack.pop();
+        depths[id] = depth;
+        for (const child of state.frames[id].children || []) stack.push({ id: child, depth: depth + 1 });
+      }
+    });
+    const groups = new Map();
+    for (const g of overview.querySelectorAll('.file-group[data-file]')) groups.set(Number(g.dataset.file), g);
+    state.frames.forEach((frame, id) => {
+      const file = files[frame.file];
+      const plain = !file.report && !file.scopes.some(s => s.verdict);
+      let cls = 'flame-frame status-unrated';
+      if (frame.ordinal > 1) cls += ' repeat';
+      if (plain) cls += ' plain';
+      const attrs = {
+        class: cls,
+        'data-frame': id,
+        'data-file': frame.file,
+        style: `--seed:${nameSeed(frame.name || '')};--ratio:0;--depth:${Math.min(depths[id], 6)}`,
+        tabindex: '0',
+        role: 'button',
+      };
+      if (frame.unresolved) attrs['data-unresolved'] = 'true';
+      const el = svgNode('g', attrs);
+      const rect = svgNode('rect', { id: `${state.prefix}-box-${id}`, x: 12, y: 0, width: 0, height: 20, rx: 1, stroke: '#ffffff', 'stroke-width': 1 });
+      const clip = svgNode('clipPath', { id: `${state.prefix}-clip-${id}` });
+      clip.append(svgNode('use', { href: `#${state.prefix}-box-${id}` }));
+      const text = svgNode('text', { class: 'frame-label', 'clip-path': `url(#${state.prefix}-clip-${id})`, 'pointer-events': 'none' });
+      const titleEl = svgNode('title');
+      const totalW = (frame.refs || []).reduce((s, r) => s + r.weight, 0);
+      const totalSelf = (frame.refs || []).reduce((s, r) => s + r.self, 0);
+      const scopeCount = new Set((frame.refs || []).map(r => r.scope)).size;
+      titleEl.textContent = `${name(frame)} · weight ${fmtNum(totalW)} · self ${fmtNum(totalSelf)} · ${scopeCount} scopes · ${(frame.refs || []).length} events`;
+      el.append(rect, clip, text, titleEl);
+      groups.get(frame.file)?.append(el);
+      bindFrame(el, id);
+      state.elements[id] = el;
+      state.base[id] = { y: 0 };
+    });
+    state.built = true;
+  }
+  function repositionFiles() {
+    const top = Number(svg.dataset.overviewTop || 104);
+    let y = top;
+    files.forEach((file, fi) => {
+      const group = overview.querySelector(`.file-group[data-file="${fi}"]`);
+      const fileTop = y;
+      const header = group?.querySelector('.file-header');
+      if (header) header.setAttribute('y', fileTop + 13);
+      if (!file.roots.length) {
+        const empty = group?.querySelector('.file-empty');
+        if (empty) empty.setAttribute('y', fileTop + 35);
+        y = fileTop + 44 + 16;
+        return;
+      }
+      const forestTop = fileTop + 22;
+      const emptyFilter = group?.querySelector('.file-empty-filter');
+      if (emptyFilter) emptyFilter.setAttribute('y', forestTop + 14);
+      let maxDepth = 0;
+      const stack = file.roots.map(id => ({ id, depth: 0 }));
+      while (stack.length) {
+        const { id, depth } = stack.pop();
+        const fy = forestTop + depth * 22;
+        base[id].y = fy;
+        elements[id]?.querySelector('rect')?.setAttribute('y', fy);
+        if (depth > maxDepth) maxDepth = depth;
+        for (const child of frames[id].children || []) stack.push({ id: child, depth: depth + 1 });
+      }
+      y = forestTop + (maxDepth + 1) * 22 + 20;
+    });
+    const newFooterTop = y;
+    footer.setAttribute('transform', newFooterTop === origFooterTop ? '' : `translate(0 ${newFooterTop - origFooterTop})`);
+    currentFooterBottom = newFooterTop + footerHeight;
+    currentOverviewHeight = Math.max(currentFooterBottom + 8, top + 40);
+  }
+  function switchView(nextView) {
+    if (nextView === activeView) return;
+    leaveTimeline(); zoom = null; selected = null; picker = null; raw = ''; closeDrawer();
+    for (const el of viewState[activeView].elements) if (el) el.style.display = 'none';
+    activeView = nextView;
+    const state = viewState[activeView];
+    ensureViewDOM(activeView);
+    frames = state.frames;
+    elements = state.elements;
+    base = state.base;
+    geometry = [];
+    files.forEach((f, fi) => { f.roots = state.roots[fi]; });
+    if (viewControl) {
+      viewControl.textContent = activeView === 'stack' ? 'View: Stack' : 'View: Events';
+      viewControl.setAttribute('aria-pressed', String(activeView === 'stack'));
+    }
+    repositionFiles();
+    layout(); updateMessage(); resize();
+  }
   activate(document.getElementById('search'), () => {
     const value = window.prompt('Search frames and evidence', query); if (value === null) return;
     const next = value.toLowerCase(); if (next !== query) { query = next; leaveTimeline(); zoom = null; closeDrawer(); }
@@ -980,6 +1319,7 @@
   });
   activate(document.getElementById('reset'), reset);
   activate(document.getElementById('theme'), () => svg.classList.toggle('dark'));
+  if (viewControl) activate(viewControl, () => switchView(activeView === 'events' ? 'stack' : 'events'));
   if (labelControl) activate(labelControl, cycleLabelMode);
   activate(document.getElementById('drawer-close'), closeDrawer);
   function syncFilterControls() {
@@ -987,6 +1327,10 @@
     filterControl.value = verdict;
     hideControl.textContent = hidePass ? 'Show PASS' : 'Hide PASS';
     hideControl.setAttribute('aria-pressed', String(hidePass));
+    if (proofControl) {
+      proofControl.textContent = proofOnly ? 'All events' : 'Proof only';
+      proofControl.setAttribute('aria-pressed', String(proofOnly));
+    }
   }
   if (files.some(file => file.report)) {
     const host = svgNode('foreignObject', { x: 232, y: 3, width: 168, height: 28 });
@@ -1014,6 +1358,7 @@
     ruleFilterControl.addEventListener('change', () => { ruleFilter = ruleFilterControl.value; if (ruleFilter && !verdict) verdict = 'PASS'; changed(); });
     filterControl.addEventListener('change', () => { verdict = filterControl.value; hidePass = false; changed(); });
     hideControl = control('Hide PASS', 528, () => { hidePass = !hidePass; ruleFilter = ''; verdict = ''; ruleFilterControl.value = ''; changed(); });
+    proofControl = control('Proof only', 612, () => { proofOnly = !proofOnly; changed(); });
     syncFilterControls();
   }
   document.querySelectorAll('.rule-filter').forEach(el => activate(el, () => {
