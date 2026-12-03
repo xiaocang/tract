@@ -50,7 +50,7 @@ public static class Tract
         {
             body((eventName, data) =>
             {
-                if (data is System.Collections.IEnumerable) { broken = true; throw new ArgumentException("event data must be an object or null", nameof(data)); }
+                if (data != null && !JsonSerializer.Serialize(data).StartsWith('{')) { broken = true; throw new ArgumentException("event data must be an object or null", nameof(data)); }
                 try { lock (gate) Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data, src=Src(2) }); }
                 catch { broken = true; throw; }
             });

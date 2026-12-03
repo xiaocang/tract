@@ -59,6 +59,10 @@ function M.scope(name, body)
       broken = true
       error("event data must be a table or nil", 0)
     end
+    if data ~= nil and #data > 0 then
+      broken = true
+      error("event data must be a map or nil, not a sequence", 0)
+    end
     n = n + 1
     local ok, err = pcall(write, { type="event", id=id(), trace_id=trace, scope_id=root, seq=n, name=event, kind="emit", data=data, src=source(2) })
     if not ok then broken = true; error(err, 0) end

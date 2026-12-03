@@ -27,6 +27,16 @@ function src(depth = 2) {
   const f = path.relative(process.cwd(), m[1]).split(path.sep).join("/");
   return { file:f, line:Number(m[2]), func };
 }
+// Reject values JSON would silently rewrite, such as NaN becoming null.
+function assertJson(value: unknown): void {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new TypeError("non-finite number in event data");
+  }
+  if (value && typeof value === "object") {
+    for (const inner of Object.values(value as Record<string, unknown>)) assertJson(inner);
+  }
+}
+
 // Records are newline-delimited JSON objects, one per write.
 function write(v: object) {
   if (!file) return;
@@ -46,11 +56,9 @@ export function scope<T>(name: string, fn: (emit: (name: string, data?: Record<s
   let n = 1, broken = false;
   write({ type:"event", id:root, trace_id:trace, scope_id:root, seq:n, name, kind:"scope", src:src(2) });
   const emit = (event: string, data?: Record<string, unknown> | null) => {
-    if (data != null && (typeof data !== "object" || Array.isArray(data))) {
-      broken = true;
-      throw new TypeError("event data must be an object or null");
-    }
     try {
+      if (data != null && (typeof data !== "object" || Array.isArray(data))) throw new TypeError("event data must be an object or null");
+      assertJson(data);
       write({ type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data, src:src(2) });
     } catch (e) { broken = true; throw e; }
   };
