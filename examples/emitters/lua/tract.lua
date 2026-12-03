@@ -19,7 +19,7 @@ local function json(v)
     return tostring(v)
   end
   if t == "boolean" then return tostring(v) end
-  if t ~= "table" then return "null" end
+  if t ~= "table" then error("unsupported value in event data: " .. t, 0) end
   local a, n, max, array = {}, 0, 0, true
   for k in pairs(v) do
     n = n + 1
