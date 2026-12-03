@@ -16,9 +16,12 @@ _run = uuid.uuid4().hex if _path else ""
 def _write(record):
     if not _path:
         return
+    text = json.dumps(record, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    if json.loads(text) != record:
+        raise ValueError("record does not survive JSON encoding")  # e.g. keys that collide as strings
     # Reopen per record so a short-lived test process leaves complete lines.
     with _lock, open(_path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n")
+        f.write(text + "\n")
 
 def _src():
     here = os.path.abspath(__file__)

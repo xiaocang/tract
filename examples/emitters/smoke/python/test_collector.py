@@ -17,3 +17,11 @@ def test_swallowed_bad_payload_stays_incomplete():
             emit("emitter.bad", {"value": float("nan")})
         except ValueError:
             pass
+
+
+def test_swallowed_key_collision_stays_incomplete():
+    with tract.scope("emitter.swallowed") as emit:
+        try:
+            emit("emitter.bad", {"values": {1: "a", "1": "b"}})
+        except ValueError:
+            pass

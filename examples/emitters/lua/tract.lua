@@ -30,7 +30,10 @@ local function json(v)
     for i = 1, max do a[i] = json(v[i]) end
     return "[" .. table.concat(a, ",") .. "]"
   end
-  for k, x in pairs(v) do a[#a+1] = quote(tostring(k)) .. ":" .. json(x) end
+  for k, x in pairs(v) do
+    if type(k) ~= "string" then error("event data keys must be strings", 0) end
+    a[#a+1] = quote(k) .. ":" .. json(x)
+  end
   return "{" .. table.concat(a, ",") .. "}"
 end
 local function write(v)
