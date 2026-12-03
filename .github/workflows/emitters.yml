@@ -98,5 +98,6 @@ jobs:
             any(.[]; .type == "event" and .name == "emitter.done" and
               (.src.file | type == "string" and length > 0 and (startswith("/") | not) and (contains("\\") | not)) and
               (.src.line | type == "number" and . > 0)) and
+            any(.[]; .type == "event" and .name == "emitter.empty" and .data == {}) and
             any(.[]; .type == "close" and .complete == true and .pending_async == 0)
           ' "$TRACT_EVIDENCE"

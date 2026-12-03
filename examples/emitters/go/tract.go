@@ -19,12 +19,9 @@ func init() {
 	if path == "" {
 		return
 	}
-	f, err := os.Create(path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_ = json.NewEncoder(f).Encode(map[string]any{"type": "meta", "spec": "tract-evidence/0.1", "run_id": time.Now().Format("20060102T150405.000000000"), "sdk": "tract-go/0.1", "ts": time.Now().UnixNano()})
+	meta := map[string]any{"type": "meta", "spec": "tract-evidence/0.1", "run_id": time.Now().Format("20060102T150405.000000000"), "sdk": "tract-go/0.1", "ts": time.Now().UnixNano()}
+	b, _ := json.Marshal(meta)
+	_ = os.WriteFile(path, append(b, '\n'), 0600)
 }
 func Scope(name string, fn func(Emit)) {
 	if path == "" {
@@ -35,17 +32,19 @@ func Scope(name string, fn func(Emit)) {
 	trace := id
 	n := 1
 	write(map[string]any{"type": "event", "id": id, "trace_id": trace, "scope_id": id, "seq": n, "name": name, "kind": "scope", "src": source(1)})
+	returned := false
 	defer func() {
 		panicValue := recover()
-		write(map[string]any{"type": "close", "trace_id": trace, "scope_id": id, "complete": panicValue == nil, "pending_async": 0})
+		write(map[string]any{"type": "close", "trace_id": trace, "scope_id": id, "complete": returned && panicValue == nil, "pending_async": 0})
 		if panicValue != nil {
 			panic(panicValue)
 		}
 	}()
 	fn(func(event string, data map[string]any) {
 		n++
-		write(map[string]any{"type": "event", "id": nextID(), "trace_id": trace, "scope_id": id, "seq": n, "name": event, "kind": "emit", "data": data, "src": source(2)})
+		write(map[string]any{"type": "event", "id": nextID(), "trace_id": trace, "scope_id": id, "seq": n, "name": event, "kind": "emit", "data": data, "src": source(1)})
 	})
+	returned = true
 }
 
 type Emit func(string, map[string]any)

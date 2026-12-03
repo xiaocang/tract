@@ -20,7 +20,7 @@ local function json(v)
     if type(k) ~= "number" or k < 1 or k % 1 ~= 0 then array = false
     elseif k > max then max = k end
   end
-  if array and n == max then
+  if array and n > 0 and n == max then
     for i = 1, max do a[i] = json(v[i]) end
     return "[" .. table.concat(a, ",") .. "]"
   end
