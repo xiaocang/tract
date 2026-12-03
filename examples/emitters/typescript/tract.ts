@@ -1,0 +1,58 @@
+// Minimal Node.js stdlib-only tract-evidence/0.1 collector; copy into your project.
+declare function require(name: string): any;
+declare const process: { env: Record<string, string | undefined>; cwd(): string };
+const fs = require("fs");
+const path = require("path");
+const randomUUID: () => string = require("crypto").randomUUID;
+
+const file = process.env.TRACT_EVIDENCE || "";
+const run = file ? randomUUID() : "";
+let seq = 0;
+if (file) {
+  fs.writeFileSync(file, "", { mode: 0o600 }); // truncate stale evidence once
+  fs.appendFileSync(file, JSON.stringify({ type:"meta", spec:"tract-evidence/0.1", run_id:run, sdk:"tract-typescript/0.1", ts:Date.now() }) + "\n");
+}
+// Recover the first external caller frame and normalize its path for JSONL.
+function src(depth = 2) {
+  const stack = new Error().stack?.split("\n")[depth + 1]?.trim() || "";
+  const open = stack.lastIndexOf(" (");
+  const func = open >= 0 ? stack.slice(0, open).replace(/^at /, "") : "";
+  const loc = open >= 0 ? stack.slice(open + 2, -1) : stack.replace(/^at /, "");
+  const m = loc.match(/^(.*):(\d+):(\d+)$/);
+  if (!m) return {};
+  const f = path.relative(process.cwd(), m[1]).split(path.sep).join("/");
+  return { file:f, line:Number(m[2]), func };
+}
+// Records are newline-delimited JSON objects, one per write.
+function write(v: object) {
+  if (!file) return;
+  fs.appendFileSync(file, JSON.stringify(v) + "\n");
+}
+function id() {
+  seq += 1;
+  return `${run}-${seq}`;
+}
+
+/** Record a synchronous or promise-returning scope; close it on every exit. */
+export function scope<T>(name: string, fn: (emit: (name: string, data?: unknown) => void) => T): T {
+  if (!file) {
+    return fn(() => {});
+  }
+  const root = id(), trace = run;
+  let n = 1;
+  write({ type:"event", id:root, trace_id:trace, scope_id:root, seq:n, name, kind:"scope", src:src(2) });
+  const emit = (event: string, data?: unknown) => {
+    write({ type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data, src:src(2) });
+  };
+  try {
+    const result = fn(emit);
+    if (result && typeof (result as any).then === "function") {
+      return Promise.resolve(result).then(
+        value => { write({ type:"close", trace_id:trace, scope_id:root, complete:true, pending_async:0 }); return value; },
+        error => { write({ type:"close", trace_id:trace, scope_id:root, complete:false, pending_async:0 }); throw error; }
+      ) as T;
+    }
+    write({ type:"close", trace_id:trace, scope_id:root, complete:true, pending_async:0 });
+    return result;
+  } catch (e) { write({ type:"close", trace_id:trace, scope_id:root, complete:false, pending_async:0 }); throw e; }
+}

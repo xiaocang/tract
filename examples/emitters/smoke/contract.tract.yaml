@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: emitter.smoke
+rules:
+  - id: records_completion
+    when: "emitter.done == true"
+    requires: [emitter.done]

@@ -1,3 +1,4 @@
 /tract
 /third_party/yaml/
 /examples/self-check/evidence/
+__pycache__/

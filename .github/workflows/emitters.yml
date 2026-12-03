@@ -1,0 +1,96 @@
+name: Collector examples
+
+on:
+  pull_request:
+    paths:
+      - 'examples/emitters/**'
+      - '.github/workflows/emitters.yml'
+      - 'cmd/**'
+      - 'checker/**'
+  push:
+    paths:
+      - 'examples/emitters/**'
+      - '.github/workflows/emitters.yml'
+      - 'cmd/**'
+      - 'checker/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ matrix.language }} collector in an open-source test runner
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [go, python, typescript, csharp, lua]
+    env:
+      TRACT_EVIDENCE: ${{ github.workspace }}/.tract-evidence-${{ matrix.language }}.jsonl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build tract CLI
+        run: go build -o "$RUNNER_TEMP/tract" ./cmd/tract
+
+      - uses: actions/setup-python@v5
+        if: matrix.language == 'python'
+        with:
+          python-version: '3.12'
+      - name: Install pytest
+        if: matrix.language == 'python'
+        run: python -m pip install pytest==8.4.2
+
+      - uses: actions/setup-node@v4
+        if: matrix.language == 'typescript'
+        with:
+          node-version: '22'
+      - name: Install Vitest
+        if: matrix.language == 'typescript'
+        run: npm install --no-save --no-package-lock vitest@3.2.4
+
+      - uses: actions/setup-dotnet@v4
+        if: matrix.language == 'csharp'
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install Lua and Busted
+        if: matrix.language == 'lua'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4 luarocks
+          sudo luarocks --lua-version=5.4 install busted 2.2.0-1
+          lua -v
+
+      - name: Run Go test
+        if: matrix.language == 'go'
+        run: go test ./examples/emitters/smoke/go -count=1
+      - name: Run pytest
+        if: matrix.language == 'python'
+        run: python -m pytest -q examples/emitters/smoke/python
+      - name: Run Vitest
+        if: matrix.language == 'typescript'
+        run: npx --no-install vitest run examples/emitters/smoke/typescript/collector.test.ts
+      - name: Run xUnit
+        if: matrix.language == 'csharp'
+        run: dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release
+      - name: Run Busted
+        if: matrix.language == 'lua'
+        env:
+          LUA_PATH: examples/emitters/lua/?.lua;;
+        run: busted examples/emitters/smoke/lua
+
+      - name: Validate evidence with tract
+        run: |
+          "$RUNNER_TEMP/tract" check examples/emitters/smoke/contract.tract.yaml "$TRACT_EVIDENCE"
+      - name: Require a relative POSIX source location and a reliable close
+        run: |
+          jq -e -s '
+            any(.[]; .type == "event" and .name == "emitter.done" and
+              (.src.file | type == "string" and length > 0 and (startswith("/") | not) and (contains("\\") | not)) and
+              (.src.line | type == "number" and . > 0)) and
+            any(.[]; .type == "close" and .complete == true and .pending_async == 0)
+          ' "$TRACT_EVIDENCE"
