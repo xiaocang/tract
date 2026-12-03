@@ -57,12 +57,18 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Install Lua and Busted
+      - name: Set up Lua 5.4
+        if: matrix.language == 'lua'
+        uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: '5.4'
+      - name: Set up LuaRocks
+        if: matrix.language == 'lua'
+        uses: leafo/gh-actions-luarocks@v4
+      - name: Install Busted
         if: matrix.language == 'lua'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y lua5.4 luarocks
-          sudo luarocks --lua-version=5.4 install busted 2.2.0-1
+          luarocks install busted 2.2.0-1
           lua -v
 
       - name: Run Go test
