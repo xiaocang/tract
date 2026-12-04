@@ -675,3 +675,167 @@ func TestLineZeroIsBackfilledFromTheAnchor(t *testing.T) {
 		t.Fatal("backfill mutated the original event")
 	}
 }
+
+const jsonContract = `spec: tract/0.1
+scope: work
+invariants:
+  - id: needs_done
+    requires: [work.done]
+`
+
+const jsonPass = `{"type":"meta","spec":"tract-evidence/0.1","run_id":"pass","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"done","trace_id":"t","scope_id":"s","seq":2,"name":"work.done","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`
+
+// No close record: the verdict is INSUF, not FAIL, and the missing scope is
+// reported in missing_closure rather than as a violation.
+const jsonInsuf = `{"type":"meta","spec":"tract-evidence/0.1","run_id":"insuf","sdk":"test","ts":0}
+{"type":"event","id":"u","trace_id":"tu","scope_id":"u","seq":1,"name":"work","kind":"scope"}
+`
+
+// One healthy scope, then one that never recorded work.done.
+const jsonMixed = `{"type":"meta","spec":"tract-evidence/0.1","run_id":"mixed","sdk":"test","ts":0}
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"a_done","trace_id":"ta","scope_id":"a","seq":2,"name":"work.done","kind":"emit"}
+{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
+{"type":"event","id":"b","trace_id":"tb","scope_id":"b","seq":1,"name":"work","kind":"scope"}
+{"type":"close","trace_id":"tb","scope_id":"b","complete":true,"pending_async":0}
+`
+
+func TestCheckJSONReport(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.yaml", jsonContract)
+	pass := writeFile(t, dir, "pass.jsonl", jsonPass)
+	insuf := writeFile(t, dir, "insuf.jsonl", jsonInsuf)
+
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, pass, insuf, "--format", "json"}, &output)
+	if err != nil || code != 2 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, output.String())
+	}
+	var doc checkDocument
+	if err := json.Unmarshal(output.Bytes(), &doc); err != nil {
+		t.Fatalf("output is not one JSON document: %v\n%s", err, output.String())
+	}
+	if doc.Spec != checkSpec || doc.Contract != contract || doc.Code != 2 {
+		t.Fatalf("document header = %+v", doc)
+	}
+	if len(doc.Evidence) != 2 {
+		t.Fatalf("%d evidence entries, want 2: %+v", len(doc.Evidence), doc.Evidence)
+	}
+	first, second := doc.Evidence[0], doc.Evidence[1]
+	if first.Path != pass || first.Code != 0 || first.Scope != "work" || first.Scopes != 1 || first.Events != 2 {
+		t.Fatalf("first entry = %+v", first)
+	}
+	if first.MissingClosure == nil || len(first.MissingClosure) != 0 {
+		t.Fatalf("missing_closure = %#v, want an empty array", first.MissingClosure)
+	}
+	if len(first.Rules) != 1 || first.Rules[0].Status != checker.Pass || first.Rules[0].Violations != nil {
+		t.Fatalf("first rules = %+v", first.Rules)
+	}
+	if second.Code != 2 || len(second.MissingClosure) != 1 || second.MissingClosure[0] != "u" {
+		t.Fatalf("second entry = %+v", second)
+	}
+	if len(second.Rules) != 1 || second.Rules[0].Status != checker.Insuf {
+		t.Fatalf("second rules = %+v", second.Rules)
+	}
+	// The human report must not leak into the structured document.
+	if strings.Contains(output.String(), "\nmissing_closure: ") {
+		t.Fatalf("text report mixed into JSON:\n%s", output.String())
+	}
+}
+
+func TestCheckJSONNamesTheFailingScope(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.yaml", jsonContract)
+	evidence := writeFile(t, dir, "mixed.jsonl", jsonMixed)
+
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format=json"}, &output)
+	if err != nil || code != 1 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, output.String())
+	}
+	var doc checkDocument
+	if err := json.Unmarshal(output.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v\n%s", err, output.String())
+	}
+	verdict := doc.Evidence[0].Rules[0]
+	if verdict.Status != checker.Fail || verdict.ScopeID != "b" {
+		t.Fatalf("verdict = %+v, want FAIL attributed to scope b", verdict)
+	}
+	if len(verdict.Violations) != 1 || verdict.Violations[0].ScopeID != "b" || verdict.Violations[0].TraceID != "tb" {
+		t.Fatalf("violations = %+v", verdict.Violations)
+	}
+}
+
+func TestCheckFormatFlagValidation(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.yaml", jsonContract)
+	evidence := writeFile(t, dir, "e.jsonl", jsonPass)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"unknown format", []string{"check", contract, evidence, "--format", "yaml"}},
+		{"missing value", []string{"check", contract, evidence, "--format"}},
+		{"blank value", []string{"check", contract, evidence, "--format="}},
+		{"repeated flag", []string{"check", contract, evidence, "--format", "json", "--format=json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output bytes.Buffer
+			if code, err := Run(tc.args, &output); err == nil || code != 3 {
+				t.Fatalf("code=%d err=%v out=%s, want exit 3", code, err, output.String())
+			}
+			if output.Len() != 0 {
+				t.Fatalf("stdout = %s, want no report on a usage error", output.String())
+			}
+		})
+	}
+	// --format text keeps the human report and stays the default.
+	for _, args := range [][]string{
+		{"check", contract, evidence, "--format", "text"},
+		{"check", contract, evidence},
+	} {
+		var output bytes.Buffer
+		if code, err := Run(args, &output); err != nil || code != 0 || !strings.Contains(output.String(), "PASS needs_done") {
+			t.Fatalf("args %q: code=%d err=%v out=%s", args, code, err, output.String())
+		}
+	}
+}
+
+// A failed SVG write returns 3, so no document may already claim a verdict on
+// stdout: the root code has to be the exit code the process actually returns.
+func TestCheckJSONWaitsForSVG(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.yaml", jsonContract)
+	evidence := writeFile(t, dir, "e.jsonl", jsonPass)
+	unwritable := filepath.Join(dir, "missing-dir", "report.svg")
+
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format", "json", "--svg", unwritable}, &output)
+	if err == nil || code != 3 {
+		t.Fatalf("code=%d err=%v, want exit 3", code, err)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("stdout = %s, want no document when the SVG write fails", output.String())
+	}
+
+	// With a writable path the document is still emitted and keeps its code.
+	var ok bytes.Buffer
+	svg := filepath.Join(dir, "report.svg")
+	if code, err := Run([]string{"check", contract, evidence, "--format", "json", "--svg", svg}, &ok); err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, ok.String())
+	}
+	var doc checkDocument
+	if err := json.Unmarshal(ok.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v\n%s", err, ok.String())
+	}
+	if doc.Code != 0 || len(doc.Evidence) != 1 {
+		t.Fatalf("document = %+v", doc)
+	}
+	if info, err := os.Stat(svg); err != nil || info.Size() == 0 {
+		t.Fatalf("svg not written: %v", err)
+	}
+}

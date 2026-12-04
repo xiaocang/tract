@@ -1176,3 +1176,105 @@ invariants:
 		t.Fatalf("at_least_one = %s, want FAIL once the scope is closed", got)
 	}
 }
+
+// A verdict names every scope that broke it. The JSON report and a coding
+// agent both need the scope that failed, not merely the first scope the
+// contract selected.
+func TestVerdictsNameEachViolatingScope(t *testing.T) {
+	c := mustParse(t, `spec: tract/0.1
+scope: work
+rules:
+  - id: rule_needs_done
+    when: "exists(work.start)"
+    requires: [work.done]
+invariants:
+  - id: inv_needs_done
+    requires: [work.done]
+`)
+	scope := func(trace, id string, done bool) string {
+		out := `{"type":"event","id":"` + id + `","trace_id":"` + trace + `","scope_id":"` + id + `","seq":1,"name":"work","kind":"scope"}` + "\n" +
+			`{"type":"event","id":"` + id + `_start","trace_id":"` + trace + `","scope_id":"` + id + `","parent_id":"` + id + `","seq":2,"name":"work.start","kind":"emit"}` + "\n"
+		if done {
+			out += `{"type":"event","id":"` + id + `_done","trace_id":"` + trace + `","scope_id":"` + id + `","parent_id":"` + id + `","seq":3,"name":"work.done","kind":"emit"}` + "\n"
+		}
+		return out + `{"type":"close","trace_id":"` + trace + `","scope_id":"` + id + `","complete":true,"pending_async":0}` + "\n"
+	}
+	ev := mustEvidence(t, meta+"\n"+scope("t_a", "a_1", true)+scope("t_b", "b_1", false)+scope("t_c", "c_1", false))
+
+	report, err := Check(c, ev)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	for _, verdict := range report.Rules {
+		if verdict.Status != Fail {
+			t.Fatalf("%s: status %s, want FAIL", verdict.ID, verdict.Status)
+		}
+		// a_1 passed, so naming it would send a reader to a healthy scope.
+		if verdict.ScopeID != "b_1" {
+			t.Errorf("%s: scope_id %q, want the first failing scope b_1", verdict.ID, verdict.ScopeID)
+		}
+		if len(verdict.Violations) != 2 {
+			t.Fatalf("%s: %d violations, want 2: %+v", verdict.ID, len(verdict.Violations), verdict.Violations)
+		}
+		for i, want := range []string{"b_1", "c_1"} {
+			if verdict.Violations[i].ScopeID != want {
+				t.Errorf("%s: violation %d scope_id %q, want %q", verdict.ID, i, verdict.Violations[i].ScopeID, want)
+			}
+			if verdict.Violations[i].TraceID != "t_"+want[:1] {
+				t.Errorf("%s: violation %d trace_id %q, want the trace of %q", verdict.ID, i, verdict.Violations[i].TraceID, want)
+			}
+		}
+		if !strings.Contains(verdict.Reason, "scope b_1") || !strings.Contains(verdict.Reason, "scope c_1") {
+			t.Errorf("%s: reason %q should name both failing scopes", verdict.ID, verdict.Reason)
+		}
+	}
+}
+
+// Under hit_policy: unique every conflicting scope is a violation, and a rule
+// keeps the requirement violations it collected besides the conflict.
+func TestHitPolicyUniqueListsEveryConflictingScope(t *testing.T) {
+	c := mustParse(t, `
+spec: tract/0.1
+scope: pick
+hit_policy: unique
+rules:
+  - id: a
+    when: "x.flag == true"
+    requires: [done]
+  - id: b
+    when: "x.other == true"
+    requires: [done]
+`)
+	// Both scopes match both rules and also miss the required event.
+	conflict := func(trace, id string) string {
+		return `{"type":"event","id":"` + id + `","trace_id":"` + trace + `","scope_id":"` + id + `","seq":1,"name":"pick","kind":"scope"}` + "\n" +
+			`{"type":"event","id":"` + id + `_x","trace_id":"` + trace + `","scope_id":"` + id + `","parent_id":"` + id + `","seq":2,"name":"x","kind":"emit","data":{"flag":true,"other":true}}` + "\n" +
+			`{"type":"close","trace_id":"` + trace + `","scope_id":"` + id + `","complete":true,"pending_async":0}` + "\n"
+	}
+	ev := mustEvidence(t, meta+"\n"+conflict("t_1", "p_1")+conflict("t_2", "p_2"))
+
+	rep, err := Check(c, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Code != 1 {
+		t.Fatalf("exit code = %d, want 1", rep.Code)
+	}
+	for _, verdict := range rep.Rules {
+		// The conflict and the missing required event both belong to each scope.
+		if len(verdict.Violations) != 4 {
+			t.Fatalf("%s: %d violations, want 4: %+v", verdict.ID, len(verdict.Violations), verdict.Violations)
+		}
+		for i, want := range []string{"p_1", "p_2", "p_1", "p_2"} {
+			if verdict.Violations[i].ScopeID != want {
+				t.Errorf("%s: violation %d names %q, want %q", verdict.ID, i, verdict.Violations[i].ScopeID, want)
+			}
+		}
+		if !strings.Contains(verdict.Reason, "scope p_1 matched 2 rules") || !strings.Contains(verdict.Reason, "scope p_2 matched 2 rules") {
+			t.Errorf("%s: reason %q should name every conflicting scope", verdict.ID, verdict.Reason)
+		}
+		if !strings.Contains(verdict.Reason, `required event "done" never appeared`) {
+			t.Errorf("%s: reason %q should keep the requirement violation", verdict.ID, verdict.Reason)
+		}
+	}
+}

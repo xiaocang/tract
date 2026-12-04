@@ -86,6 +86,15 @@ const (
 	Insuf Status = "INSUF"
 )
 
+// Violation names one scope whose recorded evidence broke a rule or
+// invariant. A verdict can fail in several scopes at once, so the scope of
+// each violation is recorded instead of only the first matching scope.
+type Violation struct {
+	ScopeID string `json:"scope_id"`
+	TraceID string `json:"trace_id,omitempty"`
+	Reason  string `json:"reason"`
+}
+
 // Verdict is the result for one rule or invariant.
 type Verdict struct {
 	ID      string `json:"id"`
@@ -94,6 +103,10 @@ type Verdict struct {
 	Reason  string `json:"reason,omitempty"`
 	TraceID string `json:"trace_id,omitempty"`
 	ScopeID string `json:"scope_id,omitempty"`
+
+	// Violations lists every scope that broke this check, with the reason
+	// recorded for that scope. TraceID and ScopeID name the first one.
+	Violations []Violation `json:"violations,omitempty"`
 }
 
 // Report is the whole run.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,7 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|json>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
 
@@ -80,6 +81,10 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	anchors := parseAnchors(spec, loadedDialect)
 	sources := make([]graph.Input, 0, len(options.evidencePath))
 	loaded := make([][]*checker.Subtree, 0, len(options.evidencePath))
+	var document *checkDocument
+	if options.formatsJSON {
+		document = newCheckDocument(options.contractPath, len(options.evidencePath))
+	}
 	code, missingClosure := 0, 0
 	for index, path := range options.evidencePath {
 		evidence, err := checker.LoadEvidence(path)
@@ -92,10 +97,14 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 			obs.stage("tract.evidence.check", map[string]any{"index": index}, err)
 			return 3, fmt.Errorf("check %s: %w", path, err)
 		}
-		if len(options.evidencePath) > 1 {
-			fmt.Fprintf(output, "evidence %s\n", path)
+		if document != nil {
+			document.Evidence = append(document.Evidence, evidenceCheckFor(path, report))
+		} else {
+			if len(options.evidencePath) > 1 {
+				fmt.Fprintf(output, "evidence %s\n", path)
+			}
+			writeReport(output, report, evidence)
 		}
-		writeReport(output, report, evidence)
 		if report.Code == 1 || (report.Code == 2 && code == 0) {
 			code = report.Code
 		}
@@ -120,6 +129,14 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 		inputs := append([]string{options.contractPath}, options.evidencePath...)
 		if err := writeGraph(options.svgPath, inputs, sources, graph.ViewEvents, nil, obs); err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
+		}
+	}
+	// The document is written last: a failure to write the SVG returns 3, and a
+	// document already on stdout would claim a code the process never returned.
+	if document != nil {
+		document.Code = code
+		if err := document.write(output); err != nil {
+			return 3, fmt.Errorf("json: %w", err)
 		}
 	}
 	return code, nil
@@ -155,6 +172,65 @@ func writeReport(output io.Writer, report *checker.Report, evidence *checker.Evi
 		fmt.Fprintln(output, "hint: check that the evidence producer emits a close record when each scope finishes")
 	}
 	fmt.Fprintf(output, "missing_closure: %d\n", len(report.ClosureMissing))
+}
+
+// checkSpec identifies the machine-readable `tract check --format json`
+// document. It is versioned separately from the contract and the evidence
+// because it describes the CLI's own output, not the input formats.
+const checkSpec = "tract-check/0.1"
+
+// checkDocument is the whole structured report. Code is the exit code the
+// process returns, and every evidence file keeps its own verdicts.
+type checkDocument struct {
+	Spec     string          `json:"spec"`
+	Contract string          `json:"contract"`
+	Code     int             `json:"code"`
+	Evidence []evidenceCheck `json:"evidence"`
+}
+
+func newCheckDocument(contract string, evidence int) *checkDocument {
+	return &checkDocument{Spec: checkSpec, Contract: contract, Evidence: make([]evidenceCheck, 0, evidence)}
+}
+
+// evidenceCheck is one evidence file's verdicts. MissingClosure and Rules are
+// always arrays so a reader never has to distinguish an empty result from an
+// omitted field.
+type evidenceCheck struct {
+	Path           string            `json:"path"`
+	Scope          string            `json:"scope"`
+	Code           int               `json:"code"`
+	Events         int               `json:"events"`
+	Scopes         int               `json:"scopes"`
+	MissingClosure []string          `json:"missing_closure"`
+	Rules          []checker.Verdict `json:"rules"`
+}
+
+func evidenceCheckFor(path string, report *checker.Report) evidenceCheck {
+	missing := report.ClosureMissing
+	if missing == nil {
+		missing = []string{}
+	}
+	rules := report.Rules
+	if rules == nil {
+		rules = []checker.Verdict{}
+	}
+	return evidenceCheck{
+		Path:           path,
+		Scope:          report.Scope,
+		Code:           report.Code,
+		Events:         report.Events,
+		Scopes:         report.Scopes,
+		MissingClosure: missing,
+		Rules:          rules,
+	}
+}
+
+// write encodes the document with stable indentation; the trailing newline
+// keeps it readable when a terminal or log captures stdout.
+func (d *checkDocument) write(output io.Writer) error {
+	encoder := json.NewEncoder(output)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(d)
 }
 
 type graphOptions struct {
