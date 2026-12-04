@@ -26,13 +26,17 @@ func init() {
 
 // Scope records a synchronous scope. It is AsyncScope for code that never spawns work.
 func Scope(name string, fn func(Emit)) {
-	AsyncScope(name, func(emit Emit, _ Spawn) { fn(emit) })
+	scope(name, func(emit Emit, _ Spawn) { fn(emit) })
 }
 
 // AsyncScope records a scope that may launch work finishing after the body returns.
 // The close record reports the work still outstanding, so a scope that leaves a
 // spawn unfinished is never written as a reliable close.
 func AsyncScope(name string, fn func(Emit, Spawn)) {
+	scope(name, fn)
+}
+
+func scope(name string, fn func(Emit, Spawn)) {
 	if path == "" {
 		fn(func(string, map[string]any) {}, func(string) Spawned { return Spawned{Emit: func(string, map[string]any) {}, Finish: func() {}} })
 		return
@@ -40,7 +44,7 @@ func AsyncScope(name string, fn func(Emit, Spawn)) {
 	id, n, lock, returned, ok := nextID(), 1, sync.Mutex{}, false, true
 	var pending int
 	closed := false
-	write(map[string]any{"type": "event", "id": id, "trace_id": id, "scope_id": id, "seq": n, "name": name, "kind": "scope", "src": source(1)})
+	write(map[string]any{"type": "event", "id": id, "trace_id": id, "scope_id": id, "seq": n, "name": name, "kind": "scope", "src": source(2)})
 	emit := func(event string, data map[string]any) {
 		lock.Lock()
 		defer lock.Unlock()

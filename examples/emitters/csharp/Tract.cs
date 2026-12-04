@@ -44,14 +44,17 @@ public static class Tract
 
     /// <summary>Record a scope and emit close even if the delegate throws.</summary>
     public static void Scope(string name, Action<Action<string, object?>> body) =>
-        AsyncScope(name, (emit, _) => body(emit));
+        ScopeImpl(name, (emit, _) => body(emit), File.Length == 0 ? null : Src(2));
 
     /// <summary>
     /// Record a scope that may launch work finishing after the body returns. The close
     /// reports the work still outstanding, so a scope that leaves a spawn unfinished is
     /// never written as a reliable close.
     /// </summary>
-    public static void AsyncScope(string name, Action<Action<string, object?>, Func<string, Spawned>> body)
+    public static void AsyncScope(string name, Action<Action<string, object?>, Func<string, Spawned>> body) =>
+        ScopeImpl(name, body, File.Length == 0 ? null : Src(2));
+
+    static void ScopeImpl(string name, Action<Action<string, object?>, Func<string, Spawned>> body, object? source)
     {
         if (File.Length == 0)
         {
@@ -62,7 +65,7 @@ public static class Tract
         var closed = false;
         var pending = 0;
         var broken = false;
-        Write(new { type="event", id=root, trace_id=trace, scope_id=root, seq, name, kind="scope", src=Src(2) });
+        Write(new { type="event", id=root, trace_id=trace, scope_id=root, seq, name, kind="scope", src=source });
         // One lock orders every state change with its record, so the closed flag, the
         // outstanding count and the writes they describe can never interleave.
         Action<string, object?, string?> record = (eventName, data, parent) =>
@@ -75,9 +78,9 @@ public static class Tract
                     var payload = data == null ? (object?)null : JsonSerializer.SerializeToElement(data);
                     if (payload is JsonElement element && element.ValueKind != JsonValueKind.Object) throw new ArgumentException("event data must be an object or null", nameof(data));
                     if (parent == null)
-                        Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data = payload, src=Src(2) });
+                        Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data = payload, src=Src(3) });
                     else
-                        Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", parent_id=parent, data = payload, src=Src(2) });
+                        Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", parent_id=parent, data = payload, src=Src(3) });
                 }
                 catch { broken = true; throw; }
             }

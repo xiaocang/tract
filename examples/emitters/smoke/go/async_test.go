@@ -4,12 +4,37 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	tract "github.com/xiaocang/tract/examples/emitters/go"
 )
 
 type record map[string]any
+
+func TestScopeSourceCallers(t *testing.T) {
+	if os.Getenv("TRACT_EVIDENCE") == "" {
+		t.Skip("TRACT_EVIDENCE is not set")
+	}
+	tract.Scope("source.sync", func(emit tract.Emit) { emit("source.sync.emit", nil) })
+	tract.AsyncScope("source.async", func(emit tract.Emit, spawn tract.Spawn) {
+		emit("source.async.emit", nil)
+		work := spawn("source.spawn")
+		work.Emit("source.spawn.emit", nil)
+		work.Finish()
+	})
+	for _, r := range readEvidence(t) {
+		name, _ := r["name"].(string)
+		if !strings.HasPrefix(name, "source.") {
+			continue
+		}
+		src, _ := r["src"].(map[string]any)
+		file, _ := src["file"].(string)
+		if !strings.HasSuffix(file, "async_test.go") || src["line"].(float64) <= 0 {
+			t.Errorf("%s source = %v", name, src)
+		}
+	}
+}
 
 // readEvidence returns every record written so far in the session.
 func readEvidence(t *testing.T) []record {

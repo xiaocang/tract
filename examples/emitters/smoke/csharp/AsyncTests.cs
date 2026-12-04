@@ -9,6 +9,28 @@ using Xunit;
 // Spawn, parent_id and outstanding-work accounting for the C# collector.
 public class AsyncTests
 {
+    [Fact]
+    public void RecordsApplicationCallSites()
+    {
+        Tract.Scope("source.sync", emit => emit("source.sync.emit", null));
+        Tract.AsyncScope("source.async", (emit, spawn) =>
+        {
+            emit("source.async.emit", null);
+            var work = spawn("source.spawn");
+            work.Emit("source.spawn.emit", null);
+            work.Finish();
+        });
+        var names = new[] { "source.sync", "source.sync.emit", "source.async", "source.async.emit", "source.spawn", "source.spawn.emit" };
+        var records = ReadEvidence();
+        foreach (var name in names)
+        {
+            var record = records.Single(r => r.TryGetProperty("name", out var value) && value.GetString() == name);
+            var source = record.GetProperty("src");
+            Assert.EndsWith("AsyncTests.cs", source.GetProperty("file").GetString());
+            Assert.True(source.GetProperty("line").GetInt32() > 0);
+        }
+    }
+
     static List<JsonElement> ReadEvidence()
     {
         var path = Environment.GetEnvironmentVariable("TRACT_EVIDENCE")

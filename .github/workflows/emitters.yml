@@ -129,7 +129,7 @@ jobs:
           LUA_PATH: examples/emitters/lua/?.lua;;
         run: |
           case "${{ matrix.language }}" in
-            go) go test ./examples/emitters/smoke/go -count=1 -run 'TestSpawnLinksParentAndClosesReliably|TestUnfinishedSpawnIsNotACompleteClose|TestFinishAfterCloseWritesNothing|TestSpawnedGoroutineFinishesBeforeClose' ;;
+            go) go test ./examples/emitters/smoke/go -count=1 -run 'TestScopeSourceCallers|TestSpawnLinksParentAndClosesReliably|TestUnfinishedSpawnIsNotACompleteClose|TestFinishAfterCloseWritesNothing|TestSpawnedGoroutineFinishesBeforeClose' ;;
             python) python -m pytest -q examples/emitters/smoke/python/test_async.py ;;
             typescript) npx --no-install vitest run examples/emitters/smoke/typescript/async.test.ts ;;
             csharp) dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~AsyncTests|FullyQualifiedName~AsyncLockOrderTests' ;;
