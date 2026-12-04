@@ -87,7 +87,9 @@ function scopeImpl<T>(name: string, fn: (emit: Emit, spawn: (name: string) => Sp
   const spawn = (spawnName: string): Spawned => {
     if (closed) return inert();
     const launch = id();
-    write({ type:"event", id:launch, trace_id:trace, scope_id:root, seq:++n, name:spawnName, kind:"spawn", src:src(2) });
+    try {
+      write({ type:"event", id:launch, trace_id:trace, scope_id:root, seq:++n, name:spawnName, kind:"spawn", src:src(2) });
+    } catch (e) { broken = true; throw e; }
     pending += 1;
     let finished = false;
     return {

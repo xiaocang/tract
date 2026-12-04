@@ -98,7 +98,8 @@ public static class Tract
                 {
                     if (closed) return new Spawned();
                     launch = Id();
-                    Write(new { type="event", id=launch, trace_id=trace, scope_id=root, seq=++seq, name=spawnName, kind="spawn", src=Src(2) });
+                    try { Write(new { type="event", id=launch, trace_id=trace, scope_id=root, seq=++seq, name=spawnName, kind="spawn", src=Src(2) }); }
+                    catch { broken = true; throw; }
                     pending++;
                 }
                 var finished = false;

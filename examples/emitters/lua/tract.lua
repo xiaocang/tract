@@ -93,7 +93,9 @@ function M.async_scope(name, body)
     if closed then return { id="", emit=function() end, finish=function() end } end
     n = n + 1
     local launch = id()
-    write({ type="event", id=launch, trace_id=trace, scope_id=root, seq=n, name=spawn_name, kind="spawn", src=source(2) })
+    local line = { type="event", id=launch, trace_id=trace, scope_id=root, seq=n, name=spawn_name, kind="spawn", src=source(2) }
+    local ok, err = pcall(write, line)
+    if not ok then broken = true; error(err, 0) end
     pending = pending + 1
     local finished = false
     return {

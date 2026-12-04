@@ -25,6 +25,19 @@ def scope_close(records, root_id):
 def by_name(records, scope_id, name):
     return next(r for r in records if r["type"] == "event" and r["scope_id"] == scope_id and r["name"] == name)
 
+def test_caught_spawn_write_failure_closes_incomplete():
+    with async_scope("async.spawn.failure") as (_emit, spawn):
+        try:
+            spawn("work\udcff")
+        except UnicodeEncodeError:
+            pass
+        else:
+            raise AssertionError("spawn should fail")
+    records = read_evidence()
+    close = scope_close(records, scope_root(records, "async.spawn.failure")["id"])
+    assert close["complete"] is False
+    assert close["pending_async"] == 0
+
 
 def test_spawn_links_parent_and_closes_reliably():
     with async_scope("async.finished") as (emit, spawn):

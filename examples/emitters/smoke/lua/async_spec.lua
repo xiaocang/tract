@@ -90,4 +90,19 @@ describe("tract async collector", function()
 
     assert.are.equal(before, count())
   end)
+  it("marks a caught spawn write failure incomplete", function()
+    local tract = require("tract")
+    tract.async_scope("async.spawn.failure", function(_, spawn)
+      assert.is_false(pcall(spawn, function() end))
+    end)
+    local root = scope_root_id("async.spawn.failure")
+    for _, line in ipairs(records_matching('"type":"close"')) do
+      if line:find('"scope_id":"' .. root .. '"', 1, true) then
+        assert.is_truthy(line:find('"complete":false', 1, true))
+        assert.is_truthy(line:find('"pending_async":0', 1, true))
+        return
+      end
+    end
+    error("no close record for async.spawn.failure")
+  end)
 end)

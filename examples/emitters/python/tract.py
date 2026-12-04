@@ -100,13 +100,17 @@ def async_scope(name):
                 raise
 
     def spawn(spawn_name):
-        nonlocal seq, pending
+        nonlocal seq, pending, broken
         with state:
             if closed:
                 return Spawned("", lambda event, data=None: None, lambda: None)
             seq += 1
             launch = _id()
-            _write({"type":"event", "id":launch, "trace_id":trace, "scope_id":root, "seq":seq, "name":spawn_name, "kind":"spawn", "src":_src()})
+            try:
+                _write({"type":"event", "id":launch, "trace_id":trace, "scope_id":root, "seq":seq, "name":spawn_name, "kind":"spawn", "src":_src()})
+            except BaseException:
+                broken = True
+                raise
             pending += 1
         finished = False
 

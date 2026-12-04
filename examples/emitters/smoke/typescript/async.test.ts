@@ -28,6 +28,16 @@ function byName(records: Record[], scopeId: string, name: string): Record {
   return found;
 }
 
+it("marks a caught spawn write failure incomplete", () => {
+  asyncScope("async.spawn.failure", (_emit, spawn) => {
+    expect(() => spawn(1n as any)).toThrow();
+  });
+  const records = readEvidence();
+  const close = scopeClose(records, scopeRoot(records, "async.spawn.failure").id);
+  expect(close.complete).toBe(false);
+  expect(close.pending_async).toBe(0);
+});
+
 it("records application call sites for both scope entry points", () => {
   scope("source.sync", emit => emit("source.sync.emit"));
   asyncScope("source.async", (emit, spawn) => {
