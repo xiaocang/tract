@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: async.orphan
+invariants:
+  - id: work_lineage
+    async_from: async.work
+    target: async.work.done

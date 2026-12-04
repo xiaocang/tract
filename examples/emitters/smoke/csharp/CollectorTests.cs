@@ -14,6 +14,18 @@ public class CollectorTests
     }
 
     [Fact]
+    public void ExceptionClosesScope()
+    {
+        var error = Assert.Throws<System.InvalidOperationException>(() =>
+            Tract.Scope("emitter.exception", emit =>
+            {
+                emit("emitter.before_exception", null);
+                throw new System.InvalidOperationException("expected exception");
+            }));
+        Assert.Equal("expected exception", error.Message);
+    }
+
+    [Fact]
     public void SwallowedPayloadFailureStaysIncomplete()
     {
         Tract.Scope("emitter.swallowed", emit =>

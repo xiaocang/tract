@@ -19,3 +19,15 @@ func TestSwallowedBadPayloadStaysIncomplete(t *testing.T) {
 		emit("emitter.bad", map[string]any{"value": make(chan int)})
 	})
 }
+
+func TestExceptionClosesScope(t *testing.T) {
+	defer func() {
+		if recover() != "expected exception" {
+			t.Error("expected the scope to propagate the panic")
+		}
+	}()
+	tract.Scope("emitter.exception", func(emit tract.Emit) {
+		emit("emitter.before_exception", nil)
+		panic("expected exception")
+	})
+}

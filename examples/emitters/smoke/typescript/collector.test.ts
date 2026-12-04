@@ -9,6 +9,13 @@ it("records evidence from a Vitest test", () => {
   expect(true).toBe(true);
 });
 
+it("closes the scope when its callback throws", () => {
+  expect(() => scope("emitter.exception", emit => {
+    emit("emitter.before_exception");
+    throw new Error("expected exception");
+  })).toThrow("expected exception");
+});
+
 it("keeps a swallowed payload failure incomplete", () => {
   scope("emitter.swallowed", emit => {
     try {

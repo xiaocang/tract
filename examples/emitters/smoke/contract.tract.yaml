@@ -3,4 +3,4 @@ scope: emitter.smoke
 rules:
   - id: records_completion
     when: "emitter.done == true"
-    requires: [emitter.done]
+    requires: [emitter.done, emitter.empty]

@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'examples/emitters/**'
+      - '.github/scripts/**'
       - '.github/workflows/emitters.yml'
       - 'cmd/**'
       - 'checker/**'
   push:
     paths:
       - 'examples/emitters/**'
+      - '.github/scripts/**'
       - '.github/workflows/emitters.yml'
       - 'cmd/**'
       - 'checker/**'
@@ -22,6 +24,7 @@ jobs:
   smoke:
     name: ${{ matrix.language }} collector in an open-source test runner
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -71,34 +74,17 @@ jobs:
           luarocks install busted 2.2.0-1
           lua -v
 
-      - name: Run Go test
-        if: matrix.language == 'go'
-        run: go test ./examples/emitters/smoke/go -count=1
-      - name: Run pytest
-        if: matrix.language == 'python'
-        run: python -m pytest -q examples/emitters/smoke/python
-      - name: Run Vitest
-        if: matrix.language == 'typescript'
-        run: npx --no-install vitest run examples/emitters/smoke/typescript/collector.test.ts
-      - name: Run xUnit
-        if: matrix.language == 'csharp'
-        run: dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release
-      - name: Run Busted
-        if: matrix.language == 'lua'
+      - name: Run the collector suite
+        run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} smoke
+      - name: Check the evidence against the contract and the collector invariants
         env:
-          LUA_PATH: examples/emitters/lua/?.lua;;
-        run: busted examples/emitters/smoke/lua
-
-      - name: Validate evidence with tract
-        run: |
-          "$RUNNER_TEMP/tract" check examples/emitters/smoke/contract.tract.yaml "$TRACT_EVIDENCE"
-      - name: Require a relative POSIX source location and a reliable close
-        run: |
-          jq -e -s '
-            any(.[]; .type == "event" and .name == "emitter.done" and
-              (.src.file | type == "string" and length > 0 and (startswith("/") | not) and (contains("\\") | not)) and
-              (.src.line | type == "number" and . > 0)) and
-            any(.[]; .type == "event" and .name == "emitter.empty" and .data == {}) and
-            any(.[]; .type == "close" and .complete == false) and
-            any(.[]; .type == "close" and .complete == true and .pending_async == 0)
-          ' "$TRACT_EVIDENCE"
+          # runner context is not available in a job-level env block
+          TRACT_BIN: ${{ runner.temp }}/tract
+        run: .github/scripts/emitters-check-evidence.sh "$TRACT_EVIDENCE"
+      - name: Run the same tests without evidence enabled
+        run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} no-evidence
+      - name: Run the async lineage suite
+        env:
+          TRACT_EVIDENCE: ${{ runner.temp }}/tract-async.jsonl
+          TRACT_BIN: ${{ runner.temp }}/tract
+        run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} async

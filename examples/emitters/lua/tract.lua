@@ -46,33 +46,78 @@ local function write(v)
 end
 local function id() seq = seq + 1; return run .. "-" .. seq end
 local function source(level)
-  local d = debug.getinfo(level + 1, "Sln") or {}
-  local file = (d.source or ""):gsub("^@", ""):gsub("\\", "/")
-  local cwd = (os.getenv("PWD") or ""):gsub("\\", "/") .. "/"
-  if file:sub(1, #cwd) == cwd then file = file:sub(#cwd + 1) end
-  return { file=file, line=d.currentline or 0, func=d.name or "" }
+  -- Skip C frames (line -1) and this file's own wrappers so src names the caller.
+  for i = level + 1, level + 8 do
+    local d = debug.getinfo(i, "Sln")
+    if not d then break end
+    local file = (d.source or ""):gsub("^@", ""):gsub("\\", "/")
+    local line = d.currentline or -1
+    if file ~= "" and line >= 0 and not file:match("tract%.lua$") then
+      local cwd = (os.getenv("PWD") or ""):gsub("\\", "/") .. "/"
+      if file:sub(1, #cwd) == cwd then file = file:sub(#cwd + 1) end
+      return { file=file, line=line, func=d.name or "" }
+    end
+  end
+  return { file="", line=0, func="" }
 end
 if path ~= "" then
   local f = io.open(path, "w"); if f then f:close() end
   pcall(write, { type="meta", spec="tract-evidence/0.1", run_id=run, sdk="tract-lua/0.1", ts=os.time() })
 end
-function M.scope(name, body)
-  if path == "" then return body(function() end) end
+-- async_scope records a scope that may launch work finishing after the body returns.
+-- The close reports the work still outstanding, so a scope that leaves a spawn
+-- unfinished is never written as a reliable close.
+function M.async_scope(name, body)
+  if path == "" then
+    return body(function() end, function() return { id="", emit=function() end, finish=function() end } end)
+  end
   local root, trace, n = id(), run, 1
   write({ type="event", id=root, trace_id=trace, scope_id=root, seq=n, name=name, kind="scope", src=source(2) })
-  local broken = false
-  local function emit(event, data)
+  local broken, closed, pending = false, false, 0
+  local function record(event, data, parent)
     if data ~= nil and (type(data) ~= "table" or #data > 0) then
       broken = true
       error("event data must be a map or nil", 0)
     end
     n = n + 1
-    local ok, err = pcall(write, { type="event", id=id(), trace_id=trace, scope_id=root, seq=n, name=event, kind="emit", data=data, src=source(2) })
+    local line = { type="event", id=id(), trace_id=trace, scope_id=root, seq=n, name=event, kind="emit", data=data, src=source(3) }
+    if parent then line.parent_id = parent end
+    local ok, err = pcall(write, line)
     if not ok then broken = true; error(err, 0) end
   end
-  local result = table.pack(xpcall(function() return body(emit) end, debug.traceback))
-  write({ type="close", trace_id=trace, scope_id=root, complete=(result[1] and not broken) or false, pending_async=0 })
+  local function emit(event, data)
+    if closed then return end
+    record(event, data)
+  end
+  local function spawn(spawn_name)
+    if closed then return { id="", emit=function() end, finish=function() end } end
+    n = n + 1
+    local launch = id()
+    local line = { type="event", id=launch, trace_id=trace, scope_id=root, seq=n, name=spawn_name, kind="spawn", src=source(2) }
+    local ok, err = pcall(write, line)
+    if not ok then broken = true; error(err, 0) end
+    pending = pending + 1
+    local finished = false
+    return {
+      id = launch,
+      -- Events of the launched work name it as their parent so async_from can follow the link.
+      emit = function(event, data) if closed then return end; record(event, data, launch) end,
+      finish = function()
+        if finished or closed then return end
+        finished = true
+        pending = pending - 1
+      end,
+    }
+  end
+  local result = table.pack(xpcall(function() return body(emit, spawn) end, debug.traceback))
+  closed = true
+  write({ type="close", trace_id=trace, scope_id=root, complete=(result[1] and not broken and pending == 0) or false, pending_async=pending })
   if not result[1] then error(result[2], 0) end
   return table.unpack(result, 2, result.n)
 end
+
+function M.scope(name, body)
+  return M.async_scope(name, function(emit) return body(emit) end)
+end
+
 return M
