@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { asyncScope } from "../../typescript/tract";
+import { asyncScope, scope } from "../../typescript/tract";
 
 type Record = { [key: string]: any };
 
@@ -27,6 +27,22 @@ function byName(records: Record[], scopeId: string, name: string): Record {
   if (!found) throw new Error(`no event ${name} in scope ${scopeId}`);
   return found;
 }
+
+it("records application call sites for both scope entry points", () => {
+  scope("source.sync", emit => emit("source.sync.emit"));
+  asyncScope("source.async", (emit, spawn) => {
+    emit("source.async.emit");
+    const work = spawn("source.spawn");
+    work.emit("source.spawn.emit");
+    work.finish();
+  });
+  const records = readEvidence();
+  for (const name of ["source.sync", "source.sync.emit", "source.async", "source.async.emit", "source.spawn", "source.spawn.emit"]) {
+    const event = records.find(r => r.type === "event" && r.name === name);
+    expect(event?.src.file).toBe("examples/emitters/smoke/typescript/async.test.ts");
+    expect(event?.src.line).toBeGreaterThan(0);
+  }
+});
 
 it("links a spawn to its work and closes reliably when the work finishes", () => {
   asyncScope("async.finished", (emit, spawn) => {

@@ -83,12 +83,14 @@ public class AsyncTests
     {
         Tract.Spawned? work = null;
         Tract.AsyncScope("async.late-finish", (_, spawn) => { work = spawn("async.work"); });
-        var before = ReadEvidence().Count;
+        var records = ReadEvidence();
+        var rootId = Root(records, "async.late-finish").GetProperty("id").GetString();
+        var before = records.Count(r => r.TryGetProperty("scope_id", out var id) && id.GetString() == rootId);
 
         work!.Finish();
         work.Finish();
 
-        Assert.Equal(before, ReadEvidence().Count);
+        Assert.Equal(before, ReadEvidence().Count(r => r.TryGetProperty("scope_id", out var id) && id.GetString() == rootId));
     }
 }
 

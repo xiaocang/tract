@@ -67,18 +67,18 @@ const inert = (): Spawned => ({ id: "", emit: () => {}, finish: () => {} });
  * The close reports the work still outstanding, so a scope that leaves a spawn
  * unfinished is never written as a reliable close.
  */
-export function asyncScope<T>(name: string, fn: (emit: Emit, spawn: (name: string) => Spawned) => T): T {
+function scopeImpl<T>(name: string, fn: (emit: Emit, spawn: (name: string) => Spawned) => T): T {
   if (!file) {
     return fn(() => {}, inert);
   }
   const root = id(), trace = run;
   let n = 1, broken = false, closed = false, pending = 0;
-  write({ type:"event", id:root, trace_id:trace, scope_id:root, seq:n, name, kind:"scope", src:src(2) });
+  write({ type:"event", id:root, trace_id:trace, scope_id:root, seq:n, name, kind:"scope", src:src(3) });
   const record = (event: string, data: Record<string, unknown> | null | undefined, parent?: string) => {
     try {
       if (data != null && (typeof data !== "object" || Array.isArray(data))) throw new TypeError("event data must be an object or null");
       const copy = data == null ? data : snapshot(data);
-      const line: Record<string, unknown> = { type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data:copy, src:src(2) };
+      const line: Record<string, unknown> = { type:"event", id:id(), trace_id:trace, scope_id:root, seq:++n, name:event, kind:"emit", data:copy, src:src(3) };
       if (parent !== undefined) line.parent_id = parent;
       write(line);
     } catch (e) { broken = true; throw e; }
@@ -114,7 +114,11 @@ export function asyncScope<T>(name: string, fn: (emit: Emit, spawn: (name: strin
   } catch (e) { close(false); throw e; }
 }
 
+export function asyncScope<T>(name: string, fn: (emit: Emit, spawn: (name: string) => Spawned) => T): T {
+  return scopeImpl(name, fn);
+}
+
 /** Record a synchronous or promise-returning scope; close it on every exit. */
 export function scope<T>(name: string, fn: (emit: Emit) => T): T {
-  return asyncScope(name, emit => fn(emit));
+  return scopeImpl(name, emit => fn(emit));
 }
