@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Assert the invariants a collector's evidence must hold regardless of language:
 #
-#   - every event carries a relative POSIX source path with a positive line, so a
-#     recorded location can never be an absolute path, a Windows path or a
-#     collector-internal frame
+#   - nonempty source paths are relative POSIX paths, and the selected smoke
+#     events have a nonempty path and positive line number
 #   - the scope that saw an exception recorded its entry, and closed with
 #     complete=false and no outstanding work
 #   - ordinary and exception-free scopes still close reliably

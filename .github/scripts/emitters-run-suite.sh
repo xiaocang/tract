@@ -110,7 +110,9 @@ case "$suite" in
     # The suite that ran before this one already wrote a file at that path; move
     # it aside so the assertion below is about this run only.
     if [ -e "$TRACT_EVIDENCE" ]; then
-      mv "$TRACT_EVIDENCE" "$TRACT_EVIDENCE.recorded"
+      recorded=$(mktemp "${TRACT_EVIDENCE}.recorded.XXXXXX")
+      mv "$TRACT_EVIDENCE" "$recorded"
+      printf 'Previous evidence saved to %s\n' "$recorded"
     fi
     run_suite
     test ! -e "$TRACT_EVIDENCE"
