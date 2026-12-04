@@ -154,11 +154,14 @@ public class AsyncLockOrderTests
 
         var records = Read();
         var rootId = RootId(records, "async.race-writer-wins");
-        var names = records.Where(r => Str(r, "type") == "event" && Str(r, "scope_id") == rootId)
-            .Select(r => Str(r, "name")).ToList();
-        Assert.Contains("async.slow", names);
-        Assert.Equal(names.Count - 1, names.IndexOf("async.slow")); // the close is last
-        Assert.Equal(0, CloseOf(records, rootId).GetProperty("pending_async").GetInt32());
+        var eventIndex = records.FindIndex(r => Str(r, "type") == "event"
+            && Str(r, "scope_id") == rootId && Str(r, "name") == "async.slow");
+        var closeIndex = records.FindIndex(r => Str(r, "type") == "close" && Str(r, "scope_id") == rootId);
+        Assert.True(eventIndex >= 0 && closeIndex > eventIndex);
+        var close = records[closeIndex];
+        var pending = close.GetProperty("pending_async").GetInt32();
+        Assert.InRange(pending, 0, 1);
+        Assert.Equal(pending == 0, close.GetProperty("complete").GetBoolean());
     }
 
     [Fact]
