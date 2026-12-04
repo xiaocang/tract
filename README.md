@@ -70,39 +70,9 @@ gets stronger as the fraction of scopes with that verdict grows. A deep red
 frame with white text marks an observed forbidden event. Unrated branches
 use stable blue-gray shades derived from the event name.
 
-Open the SVG directly in a browser to use the interactive controls. Select a
-frame to zoom in and browse its occurrences. **Inspect** shows the original
-event JSON. **Open scope** shows the sequence, closure record, and recorded
-spawn relationships for one execution. **Zoom out** returns to the full graph
-with the current search and verdict filter. Search with `/` and reset with `Esc`.
-Viewers with JavaScript disabled display the static overview. **Label: Event**
-switches frames between event names and source signatures. Hovering a frame fills
-a fixed two-line status slot: the frame summary, then the merged source card
-(`func · dir/file:line`, or the top signature distribution for a polymorphic
-frame). A frame with no source information leaves that second line blank rather
-than showing a bare unannotated count. Signatures, search hits and the source
-card all follow the active verdict, rule and **Hide PASS** filters, so a
-signature that only occurs in a hidden scope never appears on a visible frame.
-
-**View: Events** and **View: Stack** switch between recorded event lineage
-and recorded caller paths in the same SVG. Use `--view stack` to start in the
-stack view. That view starts with the outermost recorded caller on top and
-folds shared call paths by function and file. Each event with recorded callers
-contributes one sample. Select a call frame to see the events behind it.
-Bars show `function@relative/path:line`. A shared frame shows a line only when
-all visible samples agree. Narrow bars give the function and location separate
-widths and omit the start of each field as needed. Hover a frame or select it
-to see full paths, function names, and observed lines.
-
-A contract may declare a `dialect` for runtime syntax sugar and `anchors` to
-backfill display-only source locations; see [dialects and sugar](docs/spec.md#33-dialects-and-sugar).
-Add `--dialect-dir <dir>` to load or override a dialect from your own project.
-
-Check graphs keep the overall report visible. Each matching scope also has a
-verdict calculated from that scope alone. Use the verdict filter or **Hide
-PASS** to examine a subset. Select a `precedes` or `preserve` rule to find
-scopes with an unambiguous pair of observed endpoints and inspect the
-relationship in their timelines. The illustration above is a design preview.
+Open an SVG in a browser for interactive event and stack views. Search with
+`/`, reset with `Esc`, and select a frame to inspect its evidence. See
+[dialects and sugar](docs/spec.md#33-dialects-and-sugar) for contract helpers.
 
 ```text
 $ ./tract check examples/hello/hello.tract.yaml examples/hello/pass.jsonl
@@ -153,10 +123,10 @@ syntax and semantics when it reads the contract.
 
 - [Contract specification and verdicts](docs/spec.md)
 - [Evidence JSONL protocol](docs/evidence-protocol.md)
+- [Recording evidence from a test](examples/emitters/README.md) (Go, Python, TypeScript, C#, Lua)
 - [CI actions and contract linting](docs/ci.md)
 - [Contributing](CONTRIBUTING.md) and [MIT license](LICENSE)
 
-The checker currently groups events by exact `scope_id`; parent scopes do not
-see nested scope events. No evidence-collection SDK is included yet. The
-self-check demonstrates agreement between verdicts and exit codes; it is not a
-complete protocol conformance suite.
+The checker groups events by exact `scope_id`; parent scopes do not see nested
+scope events. The `examples/emitters` files are starting points, not a supported
+SDK, and the self-check is not a complete protocol conformance suite.
