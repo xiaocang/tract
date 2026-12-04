@@ -31,7 +31,6 @@ jobs:
         language: [go, python, typescript, csharp, lua]
     env:
       TRACT_EVIDENCE: ${{ github.workspace }}/.tract-evidence-${{ matrix.language }}.jsonl
-      TRACT_BIN: ${{ runner.temp }}/tract
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -78,10 +77,14 @@ jobs:
       - name: Run the collector suite
         run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} smoke
       - name: Check the evidence against the contract and the collector invariants
+        env:
+          # runner context is not available in a job-level env block
+          TRACT_BIN: ${{ runner.temp }}/tract
         run: .github/scripts/emitters-check-evidence.sh "$TRACT_EVIDENCE"
       - name: Run the same tests without evidence enabled
         run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} no-evidence
       - name: Run the async lineage suite
         env:
           TRACT_EVIDENCE: ${{ runner.temp }}/tract-async.jsonl
+          TRACT_BIN: ${{ runner.temp }}/tract
         run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} async
