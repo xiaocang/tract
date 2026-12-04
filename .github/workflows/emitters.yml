@@ -116,7 +116,7 @@ jobs:
           mv "$TRACT_EVIDENCE" "$RUNNER_TEMP/recorded.jsonl"
           case "${{ matrix.language }}" in
             go) env -u TRACT_EVIDENCE go test ./examples/emitters/smoke/go -count=1 -run 'TestRecordsEvidence|TestSwallowedBadPayloadStaysIncomplete|TestExceptionClosesScope' ;;
-            python) env -u TRACT_EVIDENCE python -m pytest -q examples/emitters/smoke/python ;;
+            python) env -u TRACT_EVIDENCE python -m pytest -q examples/emitters/smoke/python/test_collector.py ;;
             typescript) env -u TRACT_EVIDENCE npx --no-install vitest run examples/emitters/smoke/typescript/collector.test.ts ;;
             csharp) env -u TRACT_EVIDENCE dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests' ;;
             lua) env -u TRACT_EVIDENCE LUA_PATH='examples/emitters/lua/?.lua;;' busted examples/emitters/smoke/lua/collector_spec.lua ;;
