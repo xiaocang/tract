@@ -124,17 +124,19 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 			"status": statusName(code), "code": code, "missing_closure": missingClosure,
 		}, nil)
 	}
-	if document != nil {
-		document.Code = code
-		if err := document.write(output); err != nil {
-			return 3, fmt.Errorf("json: %w", err)
-		}
-	}
 	if options.svgPath != "" {
 		// Only real inputs are protected from being overwritten; flags never are.
 		inputs := append([]string{options.contractPath}, options.evidencePath...)
 		if err := writeGraph(options.svgPath, inputs, sources, graph.ViewEvents, nil, obs); err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
+		}
+	}
+	// The document is written last: a failure to write the SVG returns 3, and a
+	// document already on stdout would claim a code the process never returned.
+	if document != nil {
+		document.Code = code
+		if err := document.write(output); err != nil {
+			return 3, fmt.Errorf("json: %w", err)
 		}
 	}
 	return code, nil

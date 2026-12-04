@@ -804,3 +804,38 @@ func TestCheckFormatFlagValidation(t *testing.T) {
 		}
 	}
 }
+
+// A failed SVG write returns 3, so no document may already claim a verdict on
+// stdout: the root code has to be the exit code the process actually returns.
+func TestCheckJSONWaitsForSVG(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.yaml", jsonContract)
+	evidence := writeFile(t, dir, "e.jsonl", jsonPass)
+	unwritable := filepath.Join(dir, "missing-dir", "report.svg")
+
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format", "json", "--svg", unwritable}, &output)
+	if err == nil || code != 3 {
+		t.Fatalf("code=%d err=%v, want exit 3", code, err)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("stdout = %s, want no document when the SVG write fails", output.String())
+	}
+
+	// With a writable path the document is still emitted and keeps its code.
+	var ok bytes.Buffer
+	svg := filepath.Join(dir, "report.svg")
+	if code, err := Run([]string{"check", contract, evidence, "--format", "json", "--svg", svg}, &ok); err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, ok.String())
+	}
+	var doc checkDocument
+	if err := json.Unmarshal(ok.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v\n%s", err, ok.String())
+	}
+	if doc.Code != 0 || len(doc.Evidence) != 1 {
+		t.Fatalf("document = %+v", doc)
+	}
+	if info, err := os.Stat(svg); err != nil || info.Size() == 0 {
+		t.Fatalf("svg not written: %v", err)
+	}
+}

@@ -1229,3 +1229,52 @@ invariants:
 		}
 	}
 }
+
+// Under hit_policy: unique every conflicting scope is a violation, and a rule
+// keeps the requirement violations it collected besides the conflict.
+func TestHitPolicyUniqueListsEveryConflictingScope(t *testing.T) {
+	c := mustParse(t, `
+spec: tract/0.1
+scope: pick
+hit_policy: unique
+rules:
+  - id: a
+    when: "x.flag == true"
+    requires: [done]
+  - id: b
+    when: "x.other == true"
+    requires: [done]
+`)
+	// Both scopes match both rules and also miss the required event.
+	conflict := func(trace, id string) string {
+		return `{"type":"event","id":"` + id + `","trace_id":"` + trace + `","scope_id":"` + id + `","seq":1,"name":"pick","kind":"scope"}` + "\n" +
+			`{"type":"event","id":"` + id + `_x","trace_id":"` + trace + `","scope_id":"` + id + `","parent_id":"` + id + `","seq":2,"name":"x","kind":"emit","data":{"flag":true,"other":true}}` + "\n" +
+			`{"type":"close","trace_id":"` + trace + `","scope_id":"` + id + `","complete":true,"pending_async":0}` + "\n"
+	}
+	ev := mustEvidence(t, meta+"\n"+conflict("t_1", "p_1")+conflict("t_2", "p_2"))
+
+	rep, err := Check(c, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Code != 1 {
+		t.Fatalf("exit code = %d, want 1", rep.Code)
+	}
+	for _, verdict := range rep.Rules {
+		// The conflict and the missing required event both belong to each scope.
+		if len(verdict.Violations) != 4 {
+			t.Fatalf("%s: %d violations, want 4: %+v", verdict.ID, len(verdict.Violations), verdict.Violations)
+		}
+		for i, want := range []string{"p_1", "p_2", "p_1", "p_2"} {
+			if verdict.Violations[i].ScopeID != want {
+				t.Errorf("%s: violation %d names %q, want %q", verdict.ID, i, verdict.Violations[i].ScopeID, want)
+			}
+		}
+		if !strings.Contains(verdict.Reason, "scope p_1 matched 2 rules") || !strings.Contains(verdict.Reason, "scope p_2 matched 2 rules") {
+			t.Errorf("%s: reason %q should name every conflicting scope", verdict.ID, verdict.Reason)
+		}
+		if !strings.Contains(verdict.Reason, `required event "done" never appeared`) {
+			t.Errorf("%s: reason %q should keep the requirement violation", verdict.ID, verdict.Reason)
+		}
+	}
+}

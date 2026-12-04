@@ -677,7 +677,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		byID[r.id] = r
 	}
 
-	uniqueViolation := (*Violation)(nil)
+	var uniqueViolations []Violation
 	for subIdx, sub := range subs {
 		var hits []string
 		earlierUnknown := false
@@ -715,10 +715,10 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			}
 		}
 
-		if unique && len(hits) > 1 && uniqueViolation == nil {
-			v := violation(sub, "matched %d rules under hit_policy: unique: %s",
-				len(hits), strings.Join(hits, ", "))
-			uniqueViolation = &v
+		if unique && len(hits) > 1 {
+			uniqueViolations = append(uniqueViolations, violation(sub,
+				"scope %s matched %d rules under hit_policy: unique: %s",
+				sub.ScopeID, len(hits), strings.Join(hits, ", ")))
 		}
 
 		// hit_policy: first - the first matching branch is the only one that
@@ -771,17 +771,19 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		if a.firstSub != nil {
 			v.TraceID, v.ScopeID = a.firstSub.TraceID, a.firstSub.ScopeID
 		}
+		// A uniqueness conflict fails every rule, so it leads the list while the
+		// rule keeps whatever requirement violations it collected itself.
+		fails := a.fails
+		if len(uniqueViolations) > 0 {
+			fails = make([]Violation, 0, len(uniqueViolations)+len(a.fails))
+			fails = append(append(fails, uniqueViolations...), a.fails...)
+		}
 		switch {
-		case uniqueViolation != nil:
+		case len(fails) > 0:
 			v.Status = Fail
-			v.Reason = uniqueViolation.Reason
-			v.Violations = []Violation{*uniqueViolation}
-			v.TraceID, v.ScopeID = uniqueViolation.TraceID, uniqueViolation.ScopeID
-		case len(a.fails) > 0:
-			v.Status = Fail
-			v.Reason = reasons(a.fails)
-			v.Violations = a.fails
-			v.TraceID, v.ScopeID = a.fails[0].TraceID, a.fails[0].ScopeID
+			v.Reason = reasons(fails)
+			v.Violations = fails
+			v.TraceID, v.ScopeID = fails[0].TraceID, fails[0].ScopeID
 		case a.matched == 0 && a.preempted > 0:
 			v.Status = Insuf
 			v.Reason = "not covered: an earlier branch matched this scope under hit_policy: first"
