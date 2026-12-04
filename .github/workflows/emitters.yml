@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'examples/emitters/**'
+      - '.github/scripts/**'
       - '.github/workflows/emitters.yml'
       - 'cmd/**'
       - 'checker/**'
   push:
     paths:
       - 'examples/emitters/**'
+      - '.github/scripts/**'
       - '.github/workflows/emitters.yml'
       - 'cmd/**'
       - 'checker/**'
@@ -29,6 +31,7 @@ jobs:
         language: [go, python, typescript, csharp, lua]
     env:
       TRACT_EVIDENCE: ${{ github.workspace }}/.tract-evidence-${{ matrix.language }}.jsonl
+      TRACT_BIN: ${{ runner.temp }}/tract
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -72,72 +75,13 @@ jobs:
           luarocks install busted 2.2.0-1
           lua -v
 
-      - name: Run Go test
-        if: matrix.language == 'go'
-        run: go test ./examples/emitters/smoke/go -count=1 -run 'TestRecordsEvidence|TestSwallowedBadPayloadStaysIncomplete|TestExceptionClosesScope'
-      - name: Run pytest
-        if: matrix.language == 'python'
-        run: python -m pytest -q examples/emitters/smoke/python
-      - name: Run Vitest
-        if: matrix.language == 'typescript'
-        run: npx --no-install vitest run examples/emitters/smoke/typescript/collector.test.ts
-      - name: Run xUnit
-        if: matrix.language == 'csharp'
-        run: dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests'
-      - name: Run Busted
-        if: matrix.language == 'lua'
-        env:
-          LUA_PATH: examples/emitters/lua/?.lua;;
-        run: busted examples/emitters/smoke/lua/collector_spec.lua
-
-      - name: Validate evidence with tract
-        run: |
-          "$RUNNER_TEMP/tract" check examples/emitters/smoke/contract.tract.yaml "$TRACT_EVIDENCE"
-      - name: Require a relative POSIX source location and a reliable close
-        run: |
-          jq -e -s '
-            all(.[] | select(.type == "event" and (.src.file // "") != "");
-              (.src.file | (startswith("/") | not) and (test("^[A-Za-z]:") | not) and (contains("\\") | not))) and
-            all(.[] | select(.type == "event" and .name == "emitter.done" or .type == "event" and .name == "emitter.before_exception");
-              (.src.file | type == "string" and length > 0 and (startswith("/") | not) and (test("^[A-Za-z]:") | not) and (contains("\\") | not)) and
-              (.src.line | type == "number" and . > 0)) and
-            any(.[]; .type == "event" and .name == "emitter.done") and
-            any(.[]; .type == "event" and .name == "emitter.empty" and .data == {}) and
-            (. as $records | map(select(.type == "event" and .name == "emitter.exception") | .scope_id) as $exceptions |
-              ($exceptions | length > 0) and
-              all($exceptions[]; . as $scope |
-                any($records[]; .type == "event" and .scope_id == $scope and .name == "emitter.before_exception") and
-                any($records[]; .type == "close" and .scope_id == $scope and .complete == false and .pending_async == 0))) and
-            any(.[]; .type == "close" and .complete == true and .pending_async == 0)
-          ' "$TRACT_EVIDENCE"
-
-      - name: Run without evidence enabled
-        run: |
-          mv "$TRACT_EVIDENCE" "$RUNNER_TEMP/recorded.jsonl"
-          case "${{ matrix.language }}" in
-            go) env -u TRACT_EVIDENCE go test ./examples/emitters/smoke/go -count=1 -run 'TestRecordsEvidence|TestSwallowedBadPayloadStaysIncomplete|TestExceptionClosesScope' ;;
-            python) env -u TRACT_EVIDENCE python -m pytest -q examples/emitters/smoke/python/test_collector.py ;;
-            typescript) env -u TRACT_EVIDENCE npx --no-install vitest run examples/emitters/smoke/typescript/collector.test.ts ;;
-            csharp) env -u TRACT_EVIDENCE dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests' ;;
-            lua) env -u TRACT_EVIDENCE LUA_PATH='examples/emitters/lua/?.lua;;' busted examples/emitters/smoke/lua/collector_spec.lua ;;
-          esac
-          test ! -e "$TRACT_EVIDENCE"
-
-      - name: Run async lineage tests
+      - name: Run the collector suite
+        run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} smoke
+      - name: Check the evidence against the contract and the collector invariants
+        run: .github/scripts/emitters-check-evidence.sh "$TRACT_EVIDENCE"
+      - name: Run the same tests without evidence enabled
+        run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} no-evidence
+      - name: Run the async lineage suite
         env:
           TRACT_EVIDENCE: ${{ runner.temp }}/tract-async.jsonl
-          LUA_PATH: examples/emitters/lua/?.lua;;
-        run: |
-          case "${{ matrix.language }}" in
-            go) go test ./examples/emitters/smoke/go -count=1 -run 'TestScopeSourceCallers|TestSpawnLinksParentAndClosesReliably|TestUnfinishedSpawnIsNotACompleteClose|TestFinishAfterCloseWritesNothing|TestSpawnedGoroutineFinishesBeforeClose' ;;
-            python) python -m pytest -q examples/emitters/smoke/python/test_async.py ;;
-            typescript) npx --no-install vitest run examples/emitters/smoke/typescript/async.test.ts ;;
-            csharp) dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~AsyncTests|FullyQualifiedName~AsyncLockOrderTests' ;;
-            lua) busted examples/emitters/smoke/lua/async_spec.lua ;;
-          esac
-          "$RUNNER_TEMP/tract" check examples/emitters/smoke/async.tract.yaml "$TRACT_EVIDENCE"
-          set +e
-          "$RUNNER_TEMP/tract" check examples/emitters/smoke/async-unfinished.tract.yaml "$TRACT_EVIDENCE"
-          result=$?
-          set -e
-          test "$result" -eq 2
+        run: .github/scripts/emitters-run-suite.sh ${{ matrix.language }} async
