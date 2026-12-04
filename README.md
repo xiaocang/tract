@@ -151,6 +151,7 @@ syntax and semantics when it reads the contract.
 
 ## Learn more
 
+- [Copy-ready coding agent workflow](prompts/agent-workflow.md)
 - [Contract specification and verdicts](docs/spec.md)
 - [Evidence JSONL protocol](docs/evidence-protocol.md)
 - [CI actions and contract linting](docs/ci.md)
