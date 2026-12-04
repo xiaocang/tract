@@ -3,7 +3,7 @@
 Use this workflow when a change affects behavior covered by a tract contract.
 
 1. Find the relevant `*.tract.yaml` and the project's test command that records evidence. Run the relevant tests and use the fresh JSONL they produce. If the test run fails, fix it and rerun it before relying on the evidence.
-2. Run `tract check` with the project's contract and evidence paths. Pass `--dialect-dir` if the project uses a custom dialect. The following command captures the exit code even if the shell uses `set -e`.
+2. Run `tract check` with the project's contract and evidence paths. Pass `--dialect-dir` if the project uses a custom dialect, and `--format json` when you need the failing rule ID and the scope that broke it without parsing the text. The following command captures the exit code even if the shell uses `set -e`.
 
    ```sh
    code=0

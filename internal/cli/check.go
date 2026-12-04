@@ -13,12 +13,20 @@ import (
 	"github.com/xiaocang/tract/internal/graph"
 )
 
+const (
+	formatText = "text"
+	formatJSON = "json"
+)
+
 // checkOptions is the parsed `tract check` command line.
 type checkOptions struct {
 	contractPath string
 	evidencePath []string
 	svgPath      string
 	dialectDir   string
+	// formatsJSON selects the machine-readable document instead of the human
+	// report. Both carry the same verdicts and return the same exit code.
+	formatsJSON bool
 }
 
 // parseCheckArgs accepts flags before, between or after the positional
@@ -36,7 +44,7 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
 		switch name {
-		case "--svg", "--dialect-dir":
+		case "--svg", "--dialect-dir", "--format":
 		case "-o", "--output":
 			return nil, fmt.Errorf("unexpected flag %q; `tract check` writes SVG with --svg\n%s", name, usage)
 		default:
@@ -56,10 +64,20 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 		if strings.TrimSpace(value) == "" {
 			return nil, fmt.Errorf("flag %q needs a non-empty value\n%s", name, usage)
 		}
-		if name == "--svg" {
+		switch name {
+		case "--svg":
 			out.svgPath = value
-		} else {
+		case "--dialect-dir":
 			out.dialectDir = value
+		case "--format":
+			switch value {
+			case formatText:
+				out.formatsJSON = false
+			case formatJSON:
+				out.formatsJSON = true
+			default:
+				return nil, fmt.Errorf("invalid format %q (want text or json)\n%s", value, usage)
+			}
 		}
 	}
 	if len(positional) < 2 {

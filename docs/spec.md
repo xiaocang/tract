@@ -227,6 +227,55 @@ go build -o tract ./cmd/tract
 | `2` | At least one verdict is `INSUF` and none is `FAIL`. | Unused. |
 | `3` | Invalid contract or evidence, file I/O error, or CLI usage error. | Malformed YAML, duplicate keys, multiple YAML documents, file I/O error, or CLI usage error. |
 
-The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands write human-readable reports. The `check` report includes `missing_closure`, which counts selected scopes that lack a `close` record. The stdout layout and diagnostic wording are outside the stable CLI contract. Automation can use the exit codes above and run the checker and linter as separate [GitHub Actions steps](ci.md).
+The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands write human-readable reports by default. The `check` report includes `missing_closure`, which counts selected scopes that lack a `close` record. The human layout and diagnostic wording are outside the stable CLI contract.
 
-`tract check` takes its contract first and then one or more evidence files, with `--svg <path>` and `--dialect-dir <dir>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect` or `anchors` is loaded and validated even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
+`tract check --format json` writes one machine-readable document instead. Automation should prefer it over parsing the text:
+
+```json
+{
+  "spec": "tract-check/0.1",
+  "contract": "contracts/service.tract.yaml",
+  "code": 1,
+  "evidence": [
+    {
+      "path": "evidence/run.jsonl",
+      "scope": "order.flow",
+      "code": 1,
+      "events": 6,
+      "scopes": 2,
+      "missing_closure": [],
+      "rules": [
+        {
+          "id": "pass_exits_zero",
+          "kind": "rule",
+          "status": "FAIL",
+          "reason": "scope checkout_b: required event \"exit.zero\" never appeared",
+          "trace_id": "trace-2",
+          "scope_id": "checkout_b",
+          "violations": [
+            {
+              "scope_id": "checkout_b",
+              "trace_id": "trace-2",
+              "reason": "scope checkout_b: required event \"exit.zero\" never appeared"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `spec` | `tract-check/0.1`. The document version, separate from the contract and evidence versions. |
+| `contract` | The contract path as given on the command line. |
+| `code` | The exit code the command returns. |
+| `evidence` | One entry per evidence file, in argument order. `missing_closure` and `rules` are always arrays. |
+| `evidence[].code` | That file's own exit code; `code` at the root is the most severe across files. |
+| `rules[].scope_id`, `rules[].trace_id` | The first scope that broke the check, not the first selected scope. Absent when nothing broke it. |
+| `rules[].violations` | Every scope that broke the check, each with the reason recorded for that scope. Present only on `FAIL`. |
+
+The exit codes are the same in both formats, so a script can branch on the code and read the document only when it needs to know which rule and which scope to look at. A usage error, an invalid contract, or unreadable evidence still reports on stderr with exit code `3` and writes no document.
+
+`tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect` or `anchors` is loaded and validated even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.

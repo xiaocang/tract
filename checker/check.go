@@ -643,13 +643,28 @@ func selectSubtrees(scope string, ev *Evidence) []*Subtree {
 	return out
 }
 
+// violation records that one scope broke a check. Every fail path names its
+// scope, so a caller never has to guess which scope a verdict came from.
+func violation(sub *Subtree, format string, args ...any) Violation {
+	return Violation{ScopeID: sub.ScopeID, TraceID: sub.TraceID, Reason: fmt.Sprintf(format, args...)}
+}
+
+// reasons joins the per-scope messages of one verdict into its summary line.
+func reasons(vs []Violation) string {
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		out[i] = v.Reason
+	}
+	return strings.Join(out, "; ")
+}
+
 // ---- rules ----
 
 func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex) []Verdict {
 	unique := pc.hitPolicy == "unique"
 	firstWins := !unique // "first" is the default policy
 	type acc struct {
-		fails     []string
+		fails     []Violation
 		insufs    []string
 		matched   int
 		preempted int // matched the condition but an earlier branch short-circuited it
@@ -662,7 +677,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		byID[r.id] = r
 	}
 
-	uniqueViolation := ""
+	uniqueViolation := (*Violation)(nil)
 	for subIdx, sub := range subs {
 		var hits []string
 		earlierUnknown := false
@@ -700,9 +715,10 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			}
 		}
 
-		if unique && len(hits) > 1 && uniqueViolation == "" {
-			uniqueViolation = fmt.Sprintf("scope %s matched %d rules under hit_policy: unique: %s",
-				sub.ScopeID, len(hits), strings.Join(hits, ", "))
+		if unique && len(hits) > 1 && uniqueViolation == nil {
+			v := violation(sub, "matched %d rules under hit_policy: unique: %s",
+				len(hits), strings.Join(hits, ", "))
+			uniqueViolation = &v
 		}
 
 		// hit_policy: first - the first matching branch is the only one that
@@ -728,17 +744,17 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			// anywhere in the run means this branch's guarantee did not hold.
 			for _, name := range r.requires {
 				if len(sub.named(name)) == 0 {
-					reason := fmt.Sprintf("scope %s: required event %q never appeared", sub.ScopeID, name)
+					v := violation(sub, "scope %s: required event %q never appeared", sub.ScopeID, name)
 					if why := absenceUncertain(sub, name, degraded); why != "" {
-						a.insufs = append(a.insufs, reason+"; "+why)
+						a.insufs = append(a.insufs, v.Reason+"; "+why)
 					} else {
-						a.fails = append(a.fails, reason)
+						a.fails = append(a.fails, v)
 					}
 				}
 			}
 			for _, name := range r.forbids {
 				if len(sub.named(name)) > 0 {
-					a.fails = append(a.fails, fmt.Sprintf("scope %s: forbidden event %q appeared",
+					a.fails = append(a.fails, violation(sub, "scope %s: forbidden event %q appeared",
 						sub.ScopeID, name))
 				} else if !sub.Closed() {
 					a.insufs = append(a.insufs, fmt.Sprintf("scope %s: cannot prove %q absent - %s",
@@ -756,12 +772,16 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			v.TraceID, v.ScopeID = a.firstSub.TraceID, a.firstSub.ScopeID
 		}
 		switch {
-		case uniqueViolation != "":
+		case uniqueViolation != nil:
 			v.Status = Fail
-			v.Reason = uniqueViolation
+			v.Reason = uniqueViolation.Reason
+			v.Violations = []Violation{*uniqueViolation}
+			v.TraceID, v.ScopeID = uniqueViolation.TraceID, uniqueViolation.ScopeID
 		case len(a.fails) > 0:
 			v.Status = Fail
-			v.Reason = strings.Join(a.fails, "; ")
+			v.Reason = reasons(a.fails)
+			v.Violations = a.fails
+			v.TraceID, v.ScopeID = a.fails[0].TraceID, a.fails[0].ScopeID
 		case a.matched == 0 && a.preempted > 0:
 			v.Status = Insuf
 			v.Reason = "not covered: an earlier branch matched this scope under hit_policy: first"
@@ -814,7 +834,8 @@ func absenceUncertain(sub *Subtree, name string, degraded map[string]bool) strin
 func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex) Verdict {
 	v := Verdict{ID: inv.id, Kind: "invariant"}
 
-	var fails, insufs []string
+	var fails []Violation
+	var insufs []string
 	considered := 0
 	onErrorExercised := false
 	for subIdx, sub := range subs {
@@ -867,18 +888,18 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		case primRequires:
 			for _, name := range inv.requires {
 				if len(sub.named(name)) == 0 {
-					reason := fmt.Sprintf("scope %s: required event %q missing", sub.ScopeID, name)
+					v := violation(sub, "scope %s: required event %q missing", sub.ScopeID, name)
 					if why := absenceUncertain(sub, name, degraded); why != "" {
-						insufs = append(insufs, reason+"; "+why)
+						insufs = append(insufs, v.Reason+"; "+why)
 					} else {
-						fails = append(fails, reason)
+						fails = append(fails, v)
 					}
 				}
 			}
 		case primForbids:
 			for _, name := range inv.forbids {
 				if len(sub.named(name)) > 0 {
-					fails = append(fails, fmt.Sprintf("scope %s: forbidden event %q present", sub.ScopeID, name))
+					fails = append(fails, violation(sub, "scope %s: forbidden event %q present", sub.ScopeID, name))
 				} else if !sub.Closed() {
 					insufs = append(insufs, fmt.Sprintf("scope %s: cannot prove %q absent - %s",
 						sub.ScopeID, name, sub.closureProblem()))
@@ -892,7 +913,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 			case st != resolveFound:
 				insufs = append(insufs, fmt.Sprintf("scope %s: assert %q could not be evaluated (missing or non-boolean data)", sub.ScopeID, inv.assertExpr))
 			case !ok:
-				fails = append(fails, fmt.Sprintf("scope %s: assert %q evaluated to false", sub.ScopeID, inv.assertExpr))
+				fails = append(fails, violation(sub, "scope %s: assert %q evaluated to false", sub.ScopeID, inv.assertExpr))
 			}
 		}
 	}
@@ -920,7 +941,9 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 	switch {
 	case len(fails) > 0:
 		v.Status = Fail
-		v.Reason = strings.Join(fails, "; ")
+		v.Reason = reasons(fails)
+		v.Violations = fails
+		v.TraceID, v.ScopeID = fails[0].TraceID, fails[0].ScopeID
 	case len(insufs) > 0:
 		v.Status = Insuf
 		v.Reason = strings.Join(insufs, "; ")
@@ -930,7 +953,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 	return v
 }
 
-func evalPrecedes(sub *Subtree, inv preparedInvariant) (fails, insufs []string) {
+func evalPrecedes(sub *Subtree, inv preparedInvariant) (fails []Violation, insufs []string) {
 	a, b := inv.precedes[0], inv.precedes[1]
 	as, bs := sub.named(a), sub.named(b)
 	if len(as) == 0 || len(bs) == 0 {
@@ -945,13 +968,13 @@ func evalPrecedes(sub *Subtree, inv preparedInvariant) (fails, insufs []string) 
 			sub.ScopeID, a, len(as), b, len(bs))}
 	}
 	if as[0].Seq >= bs[0].Seq {
-		return []string{fmt.Sprintf("scope %s: %q (seq %d) did not precede %q (seq %d)",
+		return []Violation{violation(sub, "scope %s: %q (seq %d) did not precede %q (seq %d)",
 			sub.ScopeID, a, as[0].Seq, b, bs[0].Seq)}, nil
 	}
 	return nil, nil
 }
 
-func evalPreserve(sub *Subtree, inv preparedInvariant) (fails, insufs []string) {
+func evalPreserve(sub *Subtree, inv preparedInvariant) (fails []Violation, insufs []string) {
 	froms, tos := sub.named(inv.from), sub.named(inv.to)
 	if len(froms) == 0 || len(tos) == 0 {
 		which := inv.from
@@ -979,19 +1002,19 @@ func evalPreserve(sub *Subtree, inv preparedInvariant) (fails, insufs []string) 
 			continue
 		}
 		if !equalValues(fv, tv) {
-			fails = append(fails, fmt.Sprintf("scope %s: field %q changed between %q and %q (%v -> %v)",
+			fails = append(fails, violation(sub, "scope %s: field %q changed between %q and %q (%v -> %v)",
 				sub.ScopeID, field, inv.from, inv.to, fv, tv))
 		}
 	}
 	return fails, insufs
 }
 
-func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool) (fails, insufs []string) {
+func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool) (fails []Violation, insufs []string) {
 	op, bound := inv.boundOp, inv.boundVal
 	n := len(sub.named(inv.count))
 	closed := sub.Closed()
-	report := func() string {
-		return fmt.Sprintf("scope %s: %q emitted %d times, bound is %s %d", sub.ScopeID, inv.count, n, op, bound)
+	report := func() Violation {
+		return violation(sub, "scope %s: %q emitted %d times, bound is %s %d", sub.ScopeID, inv.count, n, op, bound)
 	}
 
 	// Too many events is a violation no matter what happens later: the run can
@@ -1000,35 +1023,35 @@ func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool) (f
 	switch op {
 	case "<=":
 		if n > bound {
-			return []string{report()}, nil
+			return []Violation{report()}, nil
 		}
 	case "<":
 		if n >= bound {
-			return []string{report()}, nil
+			return []Violation{report()}, nil
 		}
 	case ">=":
 		if n < bound {
 			if why := absenceUncertain(sub, inv.count, degraded); why != "" {
-				return nil, []string{fmt.Sprintf("%s; %s", report(), why)}
+				return nil, []string{report().Reason + "; " + why}
 			}
-			return []string{report()}, nil
+			return []Violation{report()}, nil
 		}
 	case ">":
 		if n <= bound {
 			if why := absenceUncertain(sub, inv.count, degraded); why != "" {
-				return nil, []string{fmt.Sprintf("%s; %s", report(), why)}
+				return nil, []string{report().Reason + "; " + why}
 			}
-			return []string{report()}, nil
+			return []Violation{report()}, nil
 		}
 	case "==":
 		if n > bound {
-			return []string{report()}, nil
+			return []Violation{report()}, nil
 		}
 		if n < bound {
 			if why := absenceUncertain(sub, inv.count, degraded); why != "" {
-				return nil, []string{fmt.Sprintf("%s; %s", report(), why)}
+				return nil, []string{report().Reason + "; " + why}
 			}
-			return []string{report()}, nil
+			return []Violation{report()}, nil
 		}
 	}
 	if !closed {
@@ -1063,7 +1086,7 @@ func parseBound(s string) (string, int, error) {
 	return "", 0, fmt.Errorf("bound %q has no comparison operator", s)
 }
 
-func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool) (fails, insufs []string, exercised bool) {
+func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool) (fails []Violation, insufs []string, exercised bool) {
 	var triggers []*Event
 	for _, e := range sub.named(inv.onError) {
 		if e.Err == nil {
@@ -1091,17 +1114,17 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 	for _, t := range triggers {
 		for _, name := range inv.requires {
 			if !hasAfter(sub, name, t.Seq) {
-				reason := fmt.Sprintf("scope %s: %q failed with an error but %q never followed", sub.ScopeID, inv.onError, name)
+				v := violation(sub, "scope %s: %q failed with an error but %q never followed", sub.ScopeID, inv.onError, name)
 				if why := absenceUncertain(sub, name, degraded); why != "" {
-					insufs = append(insufs, reason+"; "+why)
+					insufs = append(insufs, v.Reason+"; "+why)
 				} else {
-					fails = append(fails, reason)
+					fails = append(fails, v)
 				}
 			}
 		}
 		for _, name := range inv.forbids {
 			if hasAfter(sub, name, t.Seq) {
-				fails = append(fails, fmt.Sprintf("scope %s: %q failed with an error but forbidden %q followed",
+				fails = append(fails, violation(sub, "scope %s: %q failed with an error but forbidden %q followed",
 					sub.ScopeID, inv.onError, name))
 			} else if !sub.Closed() {
 				insufs = append(insufs, fmt.Sprintf("scope %s: cannot prove %q absent after the error - %s",
@@ -1119,7 +1142,7 @@ func resolveLabel(st resolve) string {
 	return "missing data"
 }
 
-func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool) (fails, insufs []string) {
+func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool) (fails []Violation, insufs []string) {
 	targets := sub.named(inv.Target)
 	if len(targets) == 0 {
 		return nil, []string{fmt.Sprintf("scope %s: %q never appeared, async lineage is unprovable", sub.ScopeID, inv.Target)}
@@ -1141,7 +1164,7 @@ func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool) (fails
 	}
 	for _, t := range targets {
 		if t.ParentID == "" || !spawns[t.ParentID] {
-			return []string{fmt.Sprintf("scope %s: %q event %q has no parent_id of a %q spawn",
+			return []Violation{violation(sub, "scope %s: %q event %q has no parent_id of a %q spawn",
 				sub.ScopeID, inv.Target, t.ID, inv.AsyncFrom)}, nil
 		}
 	}

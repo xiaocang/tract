@@ -36,6 +36,10 @@ caller workspace. Relative input paths therefore resolve against the calling
 repository, not the action. The step fails with the CLI's exit code: 1 for a
 failed verdict, 2 for insufficient evidence, 3 for invalid input.
 
+A script that also needs to know which rule and which scope failed can call the
+CLI itself with `--format json` and read `rules[].violations`; the exit codes are
+the same as the action's. See [CLI and CI](spec.md#6-cli-and-ci).
+
 Behavior contracts get a deterministic lint before any evidence exists:
 
 ```yaml
