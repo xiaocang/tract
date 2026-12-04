@@ -22,6 +22,7 @@ jobs:
   smoke:
     name: ${{ matrix.language }} collector in an open-source test runner
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -73,7 +74,7 @@ jobs:
 
       - name: Run Go test
         if: matrix.language == 'go'
-        run: go test ./examples/emitters/smoke/go -count=1
+        run: go test ./examples/emitters/smoke/go -count=1 -run 'TestRecordsEvidence|TestSwallowedBadPayloadStaysIncomplete|TestExceptionClosesScope'
       - name: Run pytest
         if: matrix.language == 'python'
         run: python -m pytest -q examples/emitters/smoke/python
@@ -82,12 +83,12 @@ jobs:
         run: npx --no-install vitest run examples/emitters/smoke/typescript/collector.test.ts
       - name: Run xUnit
         if: matrix.language == 'csharp'
-        run: dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release
+        run: dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests'
       - name: Run Busted
         if: matrix.language == 'lua'
         env:
           LUA_PATH: examples/emitters/lua/?.lua;;
-        run: busted examples/emitters/smoke/lua
+        run: busted examples/emitters/smoke/lua/collector_spec.lua
 
       - name: Validate evidence with tract
         run: |
@@ -95,10 +96,48 @@ jobs:
       - name: Require a relative POSIX source location and a reliable close
         run: |
           jq -e -s '
-            any(.[]; .type == "event" and .name == "emitter.done" and
-              (.src.file | type == "string" and length > 0 and (startswith("/") | not) and (contains("\\") | not)) and
+            all(.[] | select(.type == "event" and (.src.file // "") != "");
+              (.src.file | (startswith("/") | not) and (test("^[A-Za-z]:") | not) and (contains("\\") | not))) and
+            all(.[] | select(.type == "event" and .name == "emitter.done" or .type == "event" and .name == "emitter.before_exception");
+              (.src.file | type == "string" and length > 0 and (startswith("/") | not) and (test("^[A-Za-z]:") | not) and (contains("\\") | not)) and
               (.src.line | type == "number" and . > 0)) and
+            any(.[]; .type == "event" and .name == "emitter.done") and
             any(.[]; .type == "event" and .name == "emitter.empty" and .data == {}) and
-            any(.[]; .type == "close" and .complete == false) and
+            (. as $records | map(select(.type == "event" and .name == "emitter.exception") | .scope_id) as $exceptions |
+              ($exceptions | length > 0) and
+              all($exceptions[]; . as $scope |
+                any($records[]; .type == "event" and .scope_id == $scope and .name == "emitter.before_exception") and
+                any($records[]; .type == "close" and .scope_id == $scope and .complete == false and .pending_async == 0))) and
             any(.[]; .type == "close" and .complete == true and .pending_async == 0)
           ' "$TRACT_EVIDENCE"
+
+      - name: Run without evidence enabled
+        run: |
+          mv "$TRACT_EVIDENCE" "$RUNNER_TEMP/recorded.jsonl"
+          case "${{ matrix.language }}" in
+            go) env -u TRACT_EVIDENCE go test ./examples/emitters/smoke/go -count=1 -run 'TestRecordsEvidence|TestSwallowedBadPayloadStaysIncomplete|TestExceptionClosesScope' ;;
+            python) env -u TRACT_EVIDENCE python -m pytest -q examples/emitters/smoke/python ;;
+            typescript) env -u TRACT_EVIDENCE npx --no-install vitest run examples/emitters/smoke/typescript/collector.test.ts ;;
+            csharp) env -u TRACT_EVIDENCE dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests' ;;
+            lua) env -u TRACT_EVIDENCE LUA_PATH='examples/emitters/lua/?.lua;;' busted examples/emitters/smoke/lua/collector_spec.lua ;;
+          esac
+          test ! -e "$TRACT_EVIDENCE"
+
+      - name: Run async lineage tests
+        env:
+          TRACT_EVIDENCE: ${{ runner.temp }}/tract-async.jsonl
+          LUA_PATH: examples/emitters/lua/?.lua;;
+        run: |
+          case "${{ matrix.language }}" in
+            go) go test ./examples/emitters/smoke/go -count=1 -run 'TestSpawnLinksParentAndClosesReliably|TestUnfinishedSpawnIsNotACompleteClose|TestFinishAfterCloseWritesNothing|TestSpawnedGoroutineFinishesBeforeClose' ;;
+            python) python -m pytest -q examples/emitters/smoke/python/test_async.py ;;
+            typescript) npx --no-install vitest run examples/emitters/smoke/typescript/async.test.ts ;;
+            csharp) dotnet test examples/emitters/smoke/csharp/CollectorSmoke.csproj --configuration Release --filter 'FullyQualifiedName~AsyncTests|FullyQualifiedName~AsyncLockOrderTests' ;;
+            lua) busted examples/emitters/smoke/lua/async_spec.lua ;;
+          esac
+          "$RUNNER_TEMP/tract" check examples/emitters/smoke/async.tract.yaml "$TRACT_EVIDENCE"
+          set +e
+          "$RUNNER_TEMP/tract" check examples/emitters/smoke/async-unfinished.tract.yaml "$TRACT_EVIDENCE"
+          result=$?
+          set -e
+          test "$result" -eq 2
