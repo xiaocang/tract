@@ -19,6 +19,10 @@ inputs:
     description: Optional path for the report SVG, relative to the caller workspace. Passed as --svg, so it can be uploaded as an artifact.
     required: false
     default: ''
+  format:
+    description: Check output format, text or json.
+    required: false
+    default: text
 runs:
   using: composite
   steps:
@@ -35,6 +39,7 @@ runs:
         TRACT_EVIDENCE: ${{ inputs.evidence }}
         TRACT_DIALECT_DIR: ${{ inputs.dialect-dir }}
         TRACT_SVG: ${{ inputs.svg }}
+        TRACT_FORMAT: ${{ inputs.format }}
       run: |
         set -euo pipefail
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
@@ -44,4 +49,19 @@ runs:
         args=(check "$TRACT_CONTRACT" "$TRACT_EVIDENCE")
         if [ -n "$TRACT_DIALECT_DIR" ]; then args+=(--dialect-dir "$TRACT_DIALECT_DIR"); fi
         if [ -n "$TRACT_SVG" ]; then args+=(--svg "$TRACT_SVG"); fi
-        "$work/tract" "${args[@]}"
+        case "$TRACT_FORMAT" in text|json) ;; *) echo "::error::format must be text or json" >&2; exit 3 ;; esac
+        set +e
+        "$work/tract" "${args[@]}" --format json > "$work/report.json"
+        status=$?
+        set -e
+        if [ "$status" -le 2 ]; then
+          if [ "$TRACT_FORMAT" = json ]; then
+            cat "$work/report.json"
+          else
+            node "$TRACT_ACTION_ROOT/scripts/check-summary.cjs" "$work/report.json" text
+          fi
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            node "$TRACT_ACTION_ROOT/scripts/check-summary.cjs" "$work/report.json" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not write tract summary" >&2
+          fi
+        fi
+        exit "$status"

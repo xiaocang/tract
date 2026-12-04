@@ -11,12 +11,13 @@ by tag (the moving major tag `@v1` or an exact release such as `@v1.0.0`).
     evidence: path/to/evidence.jsonl
 ```
 
-Two optional inputs mirror the CLI flags:
+Optional inputs mirror the CLI flags:
 
 | Input | Passed as | Use |
 | --- | --- | --- |
 | `dialect-dir` | `--dialect-dir` | Load or override dialects from your repository. |
 | `svg` | `--svg` | Write the report SVG, for example to upload as a build artifact. |
+| `format` | `--format` | Choose `text` (default) or `json` for the action log. |
 
 ```yaml
 - uses: xiaocang/tract@v1
@@ -36,9 +37,13 @@ caller workspace. Relative input paths therefore resolve against the calling
 repository, not the action. The step fails with the CLI's exit code: 1 for a
 failed verdict, 2 for insufficient evidence, 3 for invalid input.
 
-A script that also needs to know which rule and which scope failed can call the
-CLI itself with `--format json` and read `rules[].violations`; the exit codes are
-the same as the action's. See [CLI and CI](spec.md#6-cli-and-ci).
+For a completed check, the action also writes rule verdict counts, failed rule
+IDs, and missing close records to the GitHub step summary, including on failure
+or insufficient evidence. Invalid inputs report an error in the log. Select
+`format: json` for the structured report in the action log; see
+[CLI and CI](spec.md#6-cli-and-ci).
+The default text log is rendered from that same structured report, so it may
+differ slightly from the CLI's human-readable layout.
 
 Behavior contracts get a deterministic lint before any evidence exists:
 
