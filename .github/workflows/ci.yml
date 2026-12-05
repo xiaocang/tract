@@ -146,6 +146,32 @@ jobs:
           test "$INSUF_OUTCOME" = failure
           test "$ERROR_OUTCOME" = failure
 
+      - name: Pass two evidence paths in one input
+        id: evidence-multi
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/hello/hello.tract.yaml
+          evidence: examples/hello/pass.jsonl examples/hello/fail.jsonl
+          expect-exit-code: '3'
+      - name: Pass two evidence paths without an expected exit code
+        id: evidence-multi-plain
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/hello/hello.tract.yaml
+          evidence: examples/hello/pass.jsonl examples/hello/fail.jsonl
+      - name: Verify evidence must name exactly one file
+        env:
+          WITH_EXPECT: ${{ steps.evidence-multi.outcome }}
+          WITHOUT_EXPECT: ${{ steps.evidence-multi-plain.outcome }}
+        run: |
+          # Both must fail: an expected exit code of 3 must not turn a check that
+          # read no evidence into a pass, and moving the guard after `set +e`
+          # reddens only one of these two.
+          test "$WITH_EXPECT" = failure
+          test "$WITHOUT_EXPECT" = failure
+
       - id: hygiene-portable
         uses: ./
         with:
