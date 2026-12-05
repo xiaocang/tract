@@ -199,7 +199,35 @@ jobs:
           # only reads the code keeps passing when the wrong rule fires.
           grep -F 'is an absolute path' "$RUNNER_TEMP/portable.log"
           grep -F 'contains a backslash' "$RUNNER_TEMP/portable.log"
-          grep -F 'missing src.file' "$RUNNER_TEMP/strict.log"
+          # "emit event is missing" is the part every wording of this rule keeps,
+          # so the assertion survives a reworded message.
+          grep -F 'emit event is missing' "$RUNNER_TEMP/strict.log"
+
+          # One emit loses only its file: this covers the branch that reports a
+          # file alone, which no fixture exercised before.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          records = [json.loads(line) for line in Path("examples/source/source.jsonl").read_text().splitlines()]
+          event = next(record for record in records if record.get("type") == "event" and record.get("kind") == "emit" and record.get("src"))
+          event["src"].pop("file")
+          Path("examples/source/source-missing-file.jsonl").write_text(
+              "".join(json.dumps(record) + "\n" for record in records)
+          )
+          PY
+          set +e
+          "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
+            examples/source/source-missing-file.jsonl --src-hygiene strict > "$RUNNER_TEMP/file-only.log" 2>&1
+          fileonly=$?
+          set -e
+          rm -f examples/source/source-missing-file.jsonl
+          test "$fileonly" -eq 3
+          grep -F 'missing src.file' "$RUNNER_TEMP/file-only.log"
+          if grep -F 'missing src.func' "$RUNNER_TEMP/file-only.log"; then
+            echo "::error::the control lost more than the file, so it does not test the file branch"
+            exit 1
+          fi
 
   schema:
     runs-on: ubuntu-latest
