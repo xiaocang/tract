@@ -21,6 +21,39 @@ func hygieneEvidence(srcJSON string) string {
 `
 }
 
+// Every message for a missing source field has to stay distinguishable from the
+// others: a reviewer or a CI control greps for one of them, and a message that is
+// a prefix of another answers for both.
+func TestHygieneMissingSourceMessagesAreDistinguishable(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"file", `{"func":"run","line":3}`, "emit event is missing src.file"},
+		{"func", `{"file":"dotnet/a.cs","line":3}`, "emit event is missing src.func"},
+		{"both", `{"line":3}`, "emit event is missing both src.file and src.func"},
+	}
+	messages := make([]string, 0, len(cases))
+	for _, tc := range cases {
+		code, err, output := runCheckWithHygiene(t, hygieneEvidence(tc.src), "strict")
+		if code != 3 || err == nil {
+			t.Fatalf("%s: expected a hygiene failure, got %d, %v", tc.name, code, err)
+		}
+		if !strings.Contains(output, tc.want) {
+			t.Fatalf("%s: missing %q in %q", tc.name, tc.want, output)
+		}
+		messages = append(messages, tc.want)
+	}
+	for i, a := range messages {
+		for j, b := range messages {
+			if i != j && strings.Contains(a, b) {
+				t.Fatalf("%q is a prefix of %q, so a caller cannot tell them apart", b, a)
+			}
+		}
+	}
+}
+
 func runCheckWithHygiene(t *testing.T, evidenceJSON, mode string) (int, error, string) {
 	t.Helper()
 	dir := t.TempDir()

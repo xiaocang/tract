@@ -114,7 +114,7 @@ func eventHygieneReason(event *checker.Event, mode srcHygieneMode) string {
 	missingFunc := event.Src == nil || event.Src.Func == ""
 	switch {
 	case missingFile && missingFunc:
-		return "emit event is missing src.file / src.func"
+		return "emit event is missing both src.file and src.func"
 	case missingFile:
 		return "emit event is missing src.file"
 	case missingFunc:
