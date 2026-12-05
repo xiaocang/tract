@@ -19,6 +19,7 @@ Optional inputs mirror the CLI flags:
 | `svg` | `--svg` | Write the report SVG, for example to upload as a build artifact. |
 | `format` | `--format` | Choose `text` (default) or `json` for the action log. |
 | `expect-exit-code` | | Require a particular check exit code, from `0` to `3`. |
+| `src-hygiene` | `--src-hygiene` | Gate the evidence before any verdict; `portable` or `strict`. |
 
 ```yaml
 - uses: xiaocang/tract@v1
@@ -90,6 +91,9 @@ ship machine-specific paths or silently drop the call site:
 ```sh
 tract check contracts/service.tract.yaml evidence/*.jsonl --src-hygiene strict
 ```
+
+The action exposes the same gate as the `src-hygiene` input, so a job only needs
+`src-hygiene: strict` instead of a hand-written path check.
 
 | Mode | `src.file` path rule | Every `emit` needs `src` |
 | --- | --- | --- |

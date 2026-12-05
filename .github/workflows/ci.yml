@@ -122,6 +122,29 @@ jobs:
           test "$INSUF_OUTCOME" = failure
           test "$ERROR_OUTCOME" = failure
 
+      - id: hygiene-portable
+        uses: ./
+        with:
+          contract: examples/source/source.tract.yaml
+          evidence: examples/source/source.jsonl
+          src-hygiene: portable
+      - id: hygiene-strict
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/source/source.tract.yaml
+          evidence: examples/source/source.jsonl
+          src-hygiene: strict
+      - name: Verify src-hygiene gates the evidence
+        env:
+          PORTABLE_OUTCOME: ${{ steps.hygiene-portable.outcome }}
+          STRICT_OUTCOME: ${{ steps.hygiene-strict.outcome }}
+          STRICT_CODE: ${{ steps.hygiene-strict.outputs.exit-code }}
+        run: |
+          test "$PORTABLE_OUTCOME" = success
+          test "$STRICT_OUTCOME" = failure
+          test "$STRICT_CODE" = 3
+
   schema:
     runs-on: ubuntu-latest
     steps:

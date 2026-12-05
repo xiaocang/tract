@@ -27,6 +27,10 @@ inputs:
     description: Optional expected check exit code (0, 1, 2, or 3).
     required: false
     default: ''
+  src-hygiene:
+    description: Optional evidence hygiene gate, portable or strict. Passed as --src-hygiene.
+    required: false
+    default: ''
 outputs:
   exit-code:
     description: The exit code returned by tract check.
@@ -53,6 +57,7 @@ runs:
         TRACT_SVG: ${{ inputs.svg }}
         TRACT_FORMAT: ${{ inputs.format }}
         TRACT_EXPECT_EXIT_CODE: ${{ inputs.expect-exit-code }}
+        TRACT_SRC_HYGIENE: ${{ inputs.src-hygiene }}
       run: |
         set -euo pipefail
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
@@ -62,6 +67,8 @@ runs:
         args=(check "$TRACT_CONTRACT" "$TRACT_EVIDENCE")
         if [ -n "$TRACT_DIALECT_DIR" ]; then args+=(--dialect-dir "$TRACT_DIALECT_DIR"); fi
         if [ -n "$TRACT_SVG" ]; then args+=(--svg "$TRACT_SVG"); fi
+        case "$TRACT_SRC_HYGIENE" in ''|portable|strict) ;; *) echo "::error::src-hygiene must be portable or strict" >&2; exit 3 ;; esac
+        if [ -n "$TRACT_SRC_HYGIENE" ]; then args+=(--src-hygiene "$TRACT_SRC_HYGIENE"); fi
         case "$TRACT_FORMAT" in text|json) ;; *) echo "::error::format must be text or json" >&2; exit 3 ;; esac
         case "$TRACT_EXPECT_EXIT_CODE" in ''|0|1|2|3) ;; *) echo "::error::expect-exit-code must be 0, 1, 2, or 3" >&2; exit 3 ;; esac
         set +e
