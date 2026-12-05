@@ -159,15 +159,47 @@ jobs:
           contract: examples/source/source.tract.yaml
           evidence: examples/source/source.jsonl
           src-hygiene: strict
+      - id: hygiene-nonportable
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/source/source.tract.yaml
+          evidence: examples/source/source-nonportable.jsonl
+          src-hygiene: portable
       - name: Verify src-hygiene gates the evidence
         env:
           PORTABLE_OUTCOME: ${{ steps.hygiene-portable.outcome }}
           STRICT_OUTCOME: ${{ steps.hygiene-strict.outcome }}
           STRICT_CODE: ${{ steps.hygiene-strict.outputs.exit-code }}
+          NONPORTABLE_OUTCOME: ${{ steps.hygiene-nonportable.outcome }}
+          NONPORTABLE_CODE: ${{ steps.hygiene-nonportable.outputs.exit-code }}
         run: |
+          # portable tolerates an emit without a source, strict requires one
           test "$PORTABLE_OUTCOME" = success
           test "$STRICT_OUTCOME" = failure
           test "$STRICT_CODE" = 3
+          # portable still rejects a path that cannot travel
+          test "$NONPORTABLE_OUTCOME" = failure
+          test "$NONPORTABLE_CODE" = 3
+      - name: Verify src-hygiene names the rule it enforced
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/tract" ./cmd/tract
+          set +e
+          "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
+            examples/source/source-nonportable.jsonl --src-hygiene portable > "$RUNNER_TEMP/portable.log" 2>&1
+          portable=$?
+          "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
+            examples/source/source.jsonl --src-hygiene strict > "$RUNNER_TEMP/strict.log" 2>&1
+          strict=$?
+          set -e
+          test "$portable" -eq 3
+          test "$strict" -eq 3
+          # An exit code alone cannot tell which rule fired, and a control that
+          # only reads the code keeps passing when the wrong rule fires.
+          grep -F 'is an absolute path' "$RUNNER_TEMP/portable.log"
+          grep -F 'contains a backslash' "$RUNNER_TEMP/portable.log"
+          grep -F 'missing src.file' "$RUNNER_TEMP/strict.log"
 
   schema:
     runs-on: ubuntu-latest
