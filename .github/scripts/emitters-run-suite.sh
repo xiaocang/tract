@@ -28,7 +28,7 @@ tract_bin=${TRACT_BIN:-tract}
 # with evidence and once without.
 go_collector='TestRecordsEvidence|TestSwallowedBadPayloadStaysIncomplete|TestExceptionClosesScope'
 go_async='TestScopeSourceCallers|TestSpawnLinksParentAndClosesReliably|TestUnfinishedSpawnIsNotACompleteClose|TestFinishAfterCloseWritesNothing|TestSpawnedGoroutineFinishesBeforeClose'
-csharp_collector='FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests'
+csharp_collector='FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests|FullyQualifiedName~SourceNormalizationTests'
 csharp_async='FullyQualifiedName~AsyncTests|FullyQualifiedName~AsyncLockOrderTests'
 
 # Each language loads its collector through its own loader, so the tests always
