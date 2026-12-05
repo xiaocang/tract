@@ -61,6 +61,22 @@ runs:
       run: |
         set -euo pipefail
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
+        # The CLI accepts several evidence paths but this input carries one string.
+        # Two paths arrive as a single name that does not exist, tract exits 3, and
+        # an expected exit code of 3 reports success for a check that read nothing.
+        # A genuinely missing file keeps its old behaviour, so negative controls that
+        # point at one absent path still work.
+        if [ ! -f "$TRACT_EVIDENCE" ]; then
+          present=0
+          # Word splitting is intended: it is how several paths are told apart.
+          for candidate in $TRACT_EVIDENCE; do
+            if [ -f "$candidate" ]; then present=$((present + 1)); fi
+          done
+          if [ "$present" -gt 0 ]; then
+            echo "::error::evidence '$TRACT_EVIDENCE' names $present files; this action takes exactly one evidence file" >&2
+            exit 3
+          fi
+        fi
         work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
         trap 'rm -rf -- "$work"' EXIT
         bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"
