@@ -182,3 +182,39 @@ func TestSrcHygieneFlagParsing(t *testing.T) {
 func quoteJSON(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
+
+func TestHygieneChecksAllInputsBeforeVerdict(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.yaml", jsonContract)
+	good := writeFile(t, dir, "good.jsonl", hygieneEvidence(`{"file":"src/main.go","func":"run"}`))
+	bad := writeFile(t, dir, "bad.jsonl", hygieneEvidence(`{"file":"/home/private.go","func":"run"}`))
+	for _, command := range []string{"check", "check-json", "graph"} {
+		t.Run(command, func(t *testing.T) {
+			svg := dir + "/" + command + ".svg"
+			var args []string
+			if command == "check" {
+				args = []string{"check", contract, good, bad, "--svg", svg, "--src-hygiene=strict"}
+			} else if command == "check-json" {
+				args = []string{"check", contract, good, bad, "--format", "json", "--src-hygiene=strict"}
+			} else {
+				args = []string{"graph", good, bad, "--contract", contract, "-o", svg, "--src-hygiene=strict"}
+			}
+			var output bytes.Buffer
+			code, err := Run(args, &output)
+			if code != 3 || err == nil || !strings.Contains(output.String(), "evidence hygiene error") {
+				t.Fatalf("expected hygiene error, got %d, %v, %q", code, err, output.String())
+			}
+			if strings.Contains(output.String(), `"evidence"`) {
+				t.Fatalf("a rejected batch must not emit a JSON document: %q", output.String())
+			}
+			for _, verdict := range []string{"PASS", "FAIL", "INSUF"} {
+				if strings.Contains(output.String(), verdict) {
+					t.Fatalf("premature verdict: %q", output.String())
+				}
+			}
+			if _, err := os.Stat(svg); !os.IsNotExist(err) {
+				t.Fatalf("unexpected SVG or stat error: %v", err)
+			}
+		})
+	}
+}

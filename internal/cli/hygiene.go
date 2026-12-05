@@ -216,3 +216,26 @@ func writeHygieneReport(output io.Writer, path string, violations []hygieneViola
 	}
 	return len(violations)
 }
+
+// loadHygieneEvidence validates every input before any verdict is computed.
+// In the default mode the caller keeps the original streaming behavior.
+func loadHygieneEvidence(paths []string, mode srcHygieneMode, output io.Writer, obs *stageObserver) ([]*checker.Evidence, error) {
+	if mode == "" || mode == srcHygieneOff {
+		return nil, nil
+	}
+	inputs := make([]*checker.Evidence, 0, len(paths))
+	for index, path := range paths {
+		evidence, err := checker.LoadEvidence(path)
+		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
+		if err != nil {
+			return nil, fmt.Errorf("evidence %s: %w", path, err)
+		}
+		if violations := validateEvidenceHygiene(evidence, mode, evidenceLineIndex(path)); len(violations) > 0 {
+			obs.stage("tract.evidence.hygiene", map[string]any{"index": index, "violations": len(violations)}, nil)
+			writeHygieneReport(output, path, violations)
+			return nil, fmt.Errorf("evidence hygiene: %d violation(s) in %s", len(violations), path)
+		}
+		inputs = append(inputs, evidence)
+	}
+	return inputs, nil
+}

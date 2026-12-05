@@ -87,19 +87,20 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 		document = newCheckDocument(options.contractPath, len(options.evidencePath))
 	}
 	code, missingClosure := 0, 0
+	validated, err := loadHygieneEvidence(options.evidencePath, options.srcHygiene, output, obs)
+	if err != nil {
+		return 3, err
+	}
 	for index, path := range options.evidencePath {
-		evidence, err := checker.LoadEvidence(path)
-		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
-		if err != nil {
-			return 3, fmt.Errorf("evidence %s: %w", path, err)
-		}
-		// Hygiene runs before the verdict: a record that breaks the requested
-		// path rules is a broken input, not a FAIL or an INSUF, so it returns
-		// the configuration-error code and prints no verdict for it.
-		if violations := validateEvidenceHygiene(evidence, options.srcHygiene, evidenceLineIndex(path)); len(violations) > 0 {
-			obs.stage("tract.evidence.hygiene", map[string]any{"index": index, "violations": len(violations)}, nil)
-			writeHygieneReport(output, path, violations)
-			return 3, fmt.Errorf("evidence hygiene: %d violation(s) in %s", len(violations), path)
+		var evidence *checker.Evidence
+		if validated != nil {
+			evidence = validated[index]
+		} else {
+			evidence, err = checker.LoadEvidence(path)
+			obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
+			if err != nil {
+				return 3, fmt.Errorf("evidence %s: %w", path, err)
+			}
 		}
 		report, err := checker.Check(spec, evidence)
 		if err != nil {
@@ -439,18 +440,20 @@ func graphCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	}
 	inputs := make([]graph.Input, 0, len(options.evidencePaths))
 	loaded := make([][]*checker.Subtree, 0, len(options.evidencePaths))
+	validated, err := loadHygieneEvidence(options.evidencePaths, options.srcHygiene, output, obs)
+	if err != nil {
+		return 3, err
+	}
 	for index, path := range options.evidencePaths {
-		evidence, err := checker.LoadEvidence(path)
-		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
-		if err != nil {
-			return 3, fmt.Errorf("evidence %s: %w", path, err)
-		}
-		// A hygiene failure must not leave a graph behind: it returns before any
-		// SVG is rendered or written.
-		if violations := validateEvidenceHygiene(evidence, options.srcHygiene, evidenceLineIndex(path)); len(violations) > 0 {
-			obs.stage("tract.evidence.hygiene", map[string]any{"index": index, "violations": len(violations)}, nil)
-			writeHygieneReport(output, path, violations)
-			return 3, fmt.Errorf("evidence hygiene: %d violation(s) in %s", len(violations), path)
+		var evidence *checker.Evidence
+		if validated != nil {
+			evidence = validated[index]
+		} else {
+			evidence, err = checker.LoadEvidence(path)
+			obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
+			if err != nil {
+				return 3, fmt.Errorf("evidence %s: %w", path, err)
+			}
 		}
 		selected, filtered := filterEvidence(evidence, contractScope, options.scopeSelectors)
 		in := graph.Input{
