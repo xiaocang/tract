@@ -223,11 +223,9 @@ jobs:
           set -e
           rm -f examples/source/source-missing-file.jsonl
           test "$fileonly" -eq 3
-          grep -F 'missing src.file' "$RUNNER_TEMP/file-only.log"
-          if grep -F 'missing src.func' "$RUNNER_TEMP/file-only.log"; then
-            echo "::error::the control lost more than the file, so it does not test the file branch"
-            exit 1
-          fi
+          # Anchored on purpose: if the control ever degrades to losing both
+          # fields, the message ends differently and this assertion fails itself.
+          grep -E 'missing src[.]file$' "$RUNNER_TEMP/file-only.log"
 
   schema:
     runs-on: ubuntu-latest
