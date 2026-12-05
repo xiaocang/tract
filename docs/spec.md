@@ -62,6 +62,7 @@ An executable contract is a single YAML mapping document with unique, known keys
 | `invariants` | Optional sequence of independent checks. |
 | `dialect` | Optional runtime dialect name (§3.3). Sugar invariants are expanded before the checks above apply. |
 | `anchors` | Optional mapping of event name to anchor signature string. Requires `dialect` and takes no part in verdicts. |
+| `behavior_ref` | Optional list of `"<behavior file>#<rule id>"` references to the behavior rules this contract implements. Takes no part in verdicts; `tract lint` verifies every reference resolves. |
 
 At least one rule or invariant is required. Their IDs share one namespace and must match `^[a-z][a-z0-9_]*$`.
 
@@ -128,7 +129,17 @@ That invariant is exactly equivalent to `async_from: service.worker.request` wit
 
 A contract and a dialect file are each exactly one YAML document. A second document is a contract or configuration error (exit code `3`) rather than silently ignored, including when the desugar pass re-encodes the contract. `dialect` and every anchor value must be strings: `dialect: 123` or `anchors: { work: true }` is rejected instead of being coerced to text. `anchors` needs a `dialect`, and the JSON Schema and the checker both reject `anchors` without one, even when the mapping is empty.
 
-The [source example](../examples/source/source.tract.yaml) is a `service` contract with anchors, checked against evidence that carries a native `src` in one scope and only partial metadata in the other.
+`behavior_ref` links an executable contract to the prose it implements without letting the prose decide anything. Each entry names a behavior contract file and one rule id in it, separated by `#`, resolved relative to the executable contract. `tract check` and `tract graph` ignore the field entirely: the same contract and evidence produce the same exit code, the same verdicts and the same `--format json` document with or without it. `tract lint` is the only reader, and it is strict in three distinct ways, because a typo in an early path and a renamed rule send the reader to different files:
+
+| Code | Meaning |
+| --- | --- |
+| `behavior-ref-file` | The named behavior contract does not exist. |
+| `behavior-ref-missing` | The file exists, but no rule in it has that id. |
+| `behavior-ref-unreadable` | The file exists but will not parse, so the reference cannot be decided. |
+
+Every bad entry in a contract is reported in one run rather than stopping at the first, so one edit fixes them all. The behavior contract is the only authority for rule ids: an executable contract may only reference ids, never define them.
+
+The [source example](../examples/source/source.tract.yaml) is a `service` contract with anchors, checked against evidence that carries a native `src` in one scope and only partial metadata in the other. The [order example](../examples/order.tract.yaml) carries a `behavior_ref` pointing at [order.behavior.yaml](../examples/order.behavior.yaml).
 
 ## 4. Evaluation and verdicts
 

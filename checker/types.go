@@ -28,6 +28,12 @@ type Contract struct {
 	// only carries them so the CLI and graph can use them as a source overlay.
 	Dialect string            `yaml:"dialect"`
 	Anchors map[string]string `yaml:"anchors"`
+
+	// BehaviorRef lists "<behavior file>#<rule id>" references to the behavior
+	// contract this executable contract implements. Like Dialect and Anchors it
+	// takes no part in the verdict: `tract lint` is the only reader, and `tract
+	// check` must accept or reject evidence exactly the same with or without it.
+	BehaviorRef []string `yaml:"behavior_ref"`
 }
 
 // FactBindings maps declared fact names to their event/path sources.

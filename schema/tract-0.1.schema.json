@@ -85,6 +85,15 @@
         "minLength": 1,
         "pattern": ".*\\S.*"
       }
+    },
+    "behavior_ref": {
+      "type": "array",
+      "description": "References to the behavior rules this executable contract implements, written \"<behavior file>#<rule id>\". tract check ignores the field; tract lint verifies every reference resolves.",
+      "items": {
+        "type": "string",
+        "minLength": 3,
+        "pattern": "^[^#]+#[^#]+$"
+      }
     }
   },
   "allOf": [
