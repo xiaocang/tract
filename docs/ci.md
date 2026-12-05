@@ -74,6 +74,15 @@ Behavior contracts get a deterministic lint before any evidence exists:
     strict: true   # also fail on warnings
 ```
 
+Executable contracts and their dialects can also be validated without evidence:
+
+```sh
+tract check --dry-run contracts/service.tract.yaml --dialect-dir contracts/dialects
+```
+
+This loads and desugars the contract and validates it with the same parser as
+`tract check`; it does not evaluate rules or produce a verdict.
+
 `tract lint` applies a fixed rule set. Errors: no uppercase RFC 2119 keyword,
 a vague term such as `properly` or `适当`, an `applies_to` field, a missing or
 duplicate rule id. Warnings: lowercase `must`/`should`, no trigger condition,
