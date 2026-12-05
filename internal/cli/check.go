@@ -24,6 +24,7 @@ type checkOptions struct {
 	evidencePath []string
 	svgPath      string
 	dialectDir   string
+	dryRun       bool
 	// formatsJSON selects the machine-readable document instead of the human
 	// report. Both carry the same verdicts and return the same exit code.
 	formatsJSON bool
@@ -46,6 +47,14 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 			continue
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
+		if name == "--dry-run" {
+			if hasValue || seen[name] {
+				return nil, fmt.Errorf("flag %q takes no value and may only be given once\n%s", name, usage)
+			}
+			seen[name] = true
+			out.dryRun = true
+			continue
+		}
 		switch name {
 		case "--svg", "--dialect-dir", "--format", "--src-hygiene":
 		case "-o", "--output":
@@ -89,7 +98,10 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 			}
 		}
 	}
-	if len(positional) < 2 {
+	if out.dryRun && (len(positional) != 1 || seen["--svg"] || seen["--format"] || seen["--src-hygiene"]) {
+		return nil, fmt.Errorf("--dry-run requires one contract and no evidence, --svg, --format, or --src-hygiene\n%s", usage)
+	}
+	if !out.dryRun && len(positional) < 2 {
 		return nil, fmt.Errorf("check needs a contract and at least one evidence file\n%s", usage)
 	}
 	out.contractPath = positional[0]
@@ -160,9 +172,57 @@ func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contrac
 	contract, err := checker.ParseContract(result.Data)
 	obs.stage("tract.contract.parse", nil, err)
 	if err != nil {
+		err = annotateRuleLine(data, err)
 		return nil, result.Dialect, err
 	}
 	return contract, result.Dialect, nil
+}
+
+func annotateRuleLine(data []byte, err error) error {
+	var document yaml.Node
+	if yaml.Unmarshal(data, &document) != nil || len(document.Content) == 0 {
+		return err
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return err
+	}
+	type location struct {
+		kind string
+		line int
+	}
+	seen := map[string]location{}
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		key, value := root.Content[index], root.Content[index+1]
+		kind := ""
+		switch key.Value {
+		case "rules":
+			kind = "rule"
+		case "invariants":
+			kind = "invariant"
+		}
+		if kind == "" || value.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range value.Content {
+			if item.Kind != yaml.MappingNode {
+				continue
+			}
+			for field := 0; field+1 < len(item.Content); field += 2 {
+				if item.Content[field].Value == "id" {
+					id := item.Content[field+1].Value
+					if previous, ok := seen[id]; ok && strings.HasPrefix(err.Error(), fmt.Sprintf("duplicate id %q ", id)) {
+						return fmt.Errorf("line %d: duplicate id %q (first used by %s at line %d)", item.Line, id, previous.kind, previous.line)
+					}
+					seen[id] = location{kind, item.Line}
+				}
+				if item.Content[field].Value == "id" && strings.Contains(err.Error(), fmt.Sprintf("%s %q", kind, item.Content[field+1].Value)) {
+					return fmt.Errorf("line %d: %w", item.Line, err)
+				}
+			}
+		}
+	}
+	return err
 }
 
 // declaredKeys reports whether the contract's top level names dialect and

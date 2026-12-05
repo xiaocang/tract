@@ -21,6 +21,7 @@ import (
 const usage = `usage:
   tract -version
   tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|json>] [--src-hygiene <portable|strict>]
+  tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
 
@@ -79,7 +80,11 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	// are still validated even when no SVG is written.
 	spec, loadedDialect, err := loadContract(options.contractPath, options.dialectDir, obs)
 	if err != nil {
-		return 3, fmt.Errorf("contract: %w", err)
+		return 3, fmt.Errorf("contract %s: %w", options.contractPath, err)
+	}
+	if options.dryRun {
+		fmt.Fprintf(output, "contract %s is valid\n", options.contractPath)
+		return 0, nil
 	}
 	anchors := parseAnchors(spec, loadedDialect)
 	sources := make([]graph.Input, 0, len(options.evidencePath))
