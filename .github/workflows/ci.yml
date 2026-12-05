@@ -159,15 +159,73 @@ jobs:
           contract: examples/source/source.tract.yaml
           evidence: examples/source/source.jsonl
           src-hygiene: strict
+      - id: hygiene-nonportable
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/source/source.tract.yaml
+          evidence: examples/source/source-nonportable.jsonl
+          src-hygiene: portable
       - name: Verify src-hygiene gates the evidence
         env:
           PORTABLE_OUTCOME: ${{ steps.hygiene-portable.outcome }}
           STRICT_OUTCOME: ${{ steps.hygiene-strict.outcome }}
           STRICT_CODE: ${{ steps.hygiene-strict.outputs.exit-code }}
+          NONPORTABLE_OUTCOME: ${{ steps.hygiene-nonportable.outcome }}
+          NONPORTABLE_CODE: ${{ steps.hygiene-nonportable.outputs.exit-code }}
         run: |
+          # portable tolerates an emit without a source, strict requires one
           test "$PORTABLE_OUTCOME" = success
           test "$STRICT_OUTCOME" = failure
           test "$STRICT_CODE" = 3
+          # portable still rejects a path that cannot travel
+          test "$NONPORTABLE_OUTCOME" = failure
+          test "$NONPORTABLE_CODE" = 3
+      - name: Verify src-hygiene names the rule it enforced
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/tract" ./cmd/tract
+          set +e
+          "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
+            examples/source/source-nonportable.jsonl --src-hygiene portable > "$RUNNER_TEMP/portable.log" 2>&1
+          portable=$?
+          "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
+            examples/source/source.jsonl --src-hygiene strict > "$RUNNER_TEMP/strict.log" 2>&1
+          strict=$?
+          set -e
+          test "$portable" -eq 3
+          test "$strict" -eq 3
+          # An exit code alone cannot tell which rule fired, and a control that
+          # only reads the code keeps passing when the wrong rule fires.
+          grep -F 'is an absolute path' "$RUNNER_TEMP/portable.log"
+          grep -F 'contains a backslash' "$RUNNER_TEMP/portable.log"
+          # "emit event is missing" is the part every wording of this rule keeps,
+          # so the assertion survives a reworded message.
+          grep -F 'emit event is missing' "$RUNNER_TEMP/strict.log"
+
+          # One emit loses only its file: this covers the branch that reports a
+          # file alone, which no fixture exercised before.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          records = [json.loads(line) for line in Path("examples/source/source.jsonl").read_text().splitlines()]
+          event = next(record for record in records if record.get("type") == "event" and record.get("kind") == "emit" and record.get("src"))
+          event["src"].pop("file")
+          Path("examples/source/source-missing-file.jsonl").write_text(
+              "".join(json.dumps(record) + "\n" for record in records)
+          )
+          PY
+          set +e
+          "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
+            examples/source/source-missing-file.jsonl --src-hygiene strict > "$RUNNER_TEMP/file-only.log" 2>&1
+          fileonly=$?
+          set -e
+          rm -f examples/source/source-missing-file.jsonl
+          test "$fileonly" -eq 3
+          # Anchored on purpose: if the control ever degrades to losing both
+          # fields, the message ends differently and this assertion fails itself.
+          grep -E 'missing src[.]file$' "$RUNNER_TEMP/file-only.log"
 
   schema:
     runs-on: ubuntu-latest
