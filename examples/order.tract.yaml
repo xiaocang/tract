@@ -1,4 +1,6 @@
 spec: tract/0.1
+behavior_ref:
+  - order.behavior.yaml#reject_unknown_item
 scope: order.process
 description: Executable contract for examples/order.behavior.yaml.
 rules:

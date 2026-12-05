@@ -1,6 +1,8 @@
 package lint
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -254,5 +256,167 @@ func TestInvalidFieldsIncludeGuidance(t *testing.T) {
 		if !found {
 			t.Errorf("missing guidance for %s: %+v", code, report.Findings)
 		}
+	}
+}
+
+const behaviorForRefs = `spec: tract-behavior/0.1
+kind: behavior
+rules:
+  - id: reject_unknown_item
+    description: "When a line item names an unknown SKU, the service MUST reject the order."
+`
+
+const contractForRefs = `spec: tract/0.1
+scope: order.process
+behavior_ref:
+  - order.behavior.yaml#reject_unknown_item
+rules:
+  - id: reject_unknown_item
+    requires: [order.rejected]
+`
+
+// writeRefFixture writes a behavior contract and the executable contract that
+// references it into a temp dir, returning the executable contract's path.
+func writeRefFixture(t *testing.T, contract string, withBehavior bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	if withBehavior {
+		if err := os.WriteFile(filepath.Join(dir, "order.behavior.yaml"), []byte(behaviorForRefs), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "order.tract.yaml")
+	if err := os.WriteFile(path, []byte(contract), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func resolveRefs(t *testing.T, contract string, withBehavior bool) (Report, string) {
+	t.Helper()
+	path := writeRefFixture(t, contract, withBehavior)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := ContractReferences(path, b, NewResolver(filepath.Dir(path)))
+	if err != nil {
+		t.Fatalf("ContractReferences: %v", err)
+	}
+	return report, path
+}
+
+func TestResolvableReferenceHasNoFindings(t *testing.T) {
+	report, _ := resolveRefs(t, contractForRefs, true)
+	if len(report.Findings) != 0 {
+		t.Fatalf("want no findings, got %+v", report.Findings)
+	}
+}
+
+// The two failure shapes a typo can take send the reader to different files, so
+// they must not collapse into one "not found".
+func TestMissingFileAndMissingIDAreDifferentCodes(t *testing.T) {
+	missingFile, _ := resolveRefs(t, `spec: tract/0.1
+scope: order.process
+behavior_ref:
+  - nosuch.behavior.yaml#reject_unknown_item
+`, true)
+	missingID, _ := resolveRefs(t, `spec: tract/0.1
+scope: order.process
+behavior_ref:
+  - order.behavior.yaml#no_such_rule
+`, true)
+
+	if len(missingFile.Findings) != 1 || missingFile.Findings[0].Code != "behavior-ref-file" {
+		t.Fatalf("want one behavior-ref-file finding, got %+v", missingFile.Findings)
+	}
+	if len(missingID.Findings) != 1 || missingID.Findings[0].Code != "behavior-ref-missing" {
+		t.Fatalf("want one behavior-ref-missing finding, got %+v", missingID.Findings)
+	}
+	if missingFile.Findings[0].Code == missingID.Findings[0].Code {
+		t.Fatalf("both failures share the code %q", missingFile.Findings[0].Code)
+	}
+}
+
+// A behavior contract that exists but will not parse is a third shape: the
+// reference cannot be decided, and blaming a missing id would point at the
+// wrong cause.
+func TestUnreadableBehaviorContractIsItsOwnCode(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "order.behavior.yaml"), []byte("spec: [\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "order.tract.yaml")
+	if err := os.WriteFile(path, []byte(contractForRefs), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := ContractReferences(path, b, NewResolver(dir))
+	if err != nil {
+		t.Fatalf("ContractReferences: %v", err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Code != "behavior-ref-unreadable" {
+		t.Fatalf("want one behavior-ref-unreadable finding, got %+v", report.Findings)
+	}
+}
+
+// One bad reference must not hide the others: the same contract can carry four
+// mistakes, and a reviewer wants all four before fixing anything.
+func TestEveryBadReferenceIsReported(t *testing.T) {
+	report, _ := resolveRefs(t, `spec: tract/0.1
+scope: order.process
+behavior_ref:
+  - order.behavior.yaml#no_such_rule_a
+  - nosuch.behavior.yaml#whatever
+  - order.behavior.yaml
+  - order.behavior.yaml#no_such_rule_b
+`, true)
+	if len(report.Findings) != 4 {
+		t.Fatalf("want 4 findings, got %d: %+v", len(report.Findings), report.Findings)
+	}
+	for _, finding := range report.Findings {
+		if finding.Severity != Error {
+			t.Errorf("finding %+v is not an error", finding)
+		}
+		if !strings.Contains(finding.Message, "line ") {
+			t.Errorf("finding %q has no line number", finding.Message)
+		}
+	}
+}
+
+// The field is inert when absent: a contract without it yields nothing, which
+// is what keeps `tract lint` byte-identical to today.
+func TestContractWithoutReferencesHasNoFindings(t *testing.T) {
+	report, _ := resolveRefs(t, `spec: tract/0.1
+scope: order.process
+rules:
+  - id: reject_unknown_item
+    requires: [order.rejected]
+`, false)
+	if len(report.Findings) != 0 {
+		t.Fatalf("want no findings, got %+v", report.Findings)
+	}
+}
+
+func TestReferenceWithoutSeparatorIsAShapeError(t *testing.T) {
+	report, _ := resolveRefs(t, `spec: tract/0.1
+scope: order.process
+behavior_ref:
+  - order.behavior.yaml
+`, true)
+	if len(report.Findings) != 1 || report.Findings[0].Code != "behavior-ref-shape" {
+		t.Fatalf("want one behavior-ref-shape finding, got %+v", report.Findings)
+	}
+}
+
+func TestBehaviorRefMustBeAListOfStrings(t *testing.T) {
+	if _, err := ParseReferences("c.yaml", []byte("spec: tract/0.1\nbehavior_ref: order.behavior.yaml#x\n")); err == nil {
+		t.Fatal("a scalar behavior_ref was accepted")
+	}
+	if _, err := ParseReferences("c.yaml", []byte("spec: tract/0.1\nbehavior_ref:\n  - 42\n")); err == nil {
+		t.Fatal("a non-string entry was accepted")
 	}
 }

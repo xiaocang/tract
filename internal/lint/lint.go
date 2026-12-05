@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -46,6 +47,9 @@ func (f Finding) String() string {
 type Report struct {
 	Findings []Finding
 	Rules    int
+	// IDs lists every rule id the file defines, in file order. Reference
+	// resolution needs the ids themselves, not only how many there are.
+	IDs []string
 }
 
 // Errors counts error findings.
@@ -110,7 +114,25 @@ const (
 	BehaviorSpec = "tract-behavior/0.1"
 	maxWords     = 50
 	maxMust      = 2
+
+	// refSeparator splits one behavior_ref entry into file and rule id. It is a
+	// separator rather than a path syntax so the same entry reads the same way
+	// on every platform.
+	refSeparator = "#"
 )
+
+// Reference is one parsed behavior_ref entry.
+type Reference struct {
+	// File is the behavior contract path as written, relative to the directory
+	// that resolved it.
+	File string
+	// Rule is the behavior rule id, or empty when the entry named no rule.
+	Rule string
+	// Line is the 1-based line the entry appears on, for error output.
+	Line int
+	// Raw is the entry exactly as written, so a diagnostic can quote it.
+	Raw string
+}
 
 // File reads and lints one behavior contract.
 func File(path string) (Report, error) {
@@ -202,6 +224,7 @@ func Bytes(name string, b []byte) (Report, error) {
 				report.add(name, id, Error, "duplicate-id", "rule id is not unique; give each rule a distinct id")
 			}
 			seen[id] = true
+			report.IDs = append(report.IDs, id)
 		}
 
 		keys := make([]string, 0, len(rule))
@@ -298,6 +321,139 @@ func (r *Report) checkText(name, id, description string) {
 	if words := len(strings.Fields(description)); words > maxWords {
 		r.add(name, id, Warning, "long-rule", fmt.Sprintf("rule is longer than %d words; keep one commitment per rule", maxWords))
 	}
+}
+
+// ParseReferences reads the behavior_ref entries out of an executable contract.
+// It only inspects the node tree: the strict contract parser in the checker
+// package owns every executable-contract diagnostic, and lint must never turn a
+// malformed entry into a second opinion about whether that contract is valid.
+func ParseReferences(name string, b []byte) ([]Reference, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(b))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if len(document.Content) == 0 {
+		return nil, nil
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	node := mappingFields(root)["behavior_ref"]
+	if node == nil {
+		return nil, nil
+	}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
+		return nil, nil
+	}
+	if node.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("%s: field behavior_ref must be a list of \"<file>%s<id>\" strings (line %d)", name, refSeparator, node.Line)
+	}
+	refs := make([]Reference, 0, len(node.Content))
+	for _, item := range node.Content {
+		if item.Kind != yaml.ScalarNode || (item.Tag != "" && item.Tag != "!!str") {
+			return nil, fmt.Errorf("%s: field behavior_ref must contain only strings (line %d)", name, item.Line)
+		}
+		raw := item.Value
+		file, rule, _ := strings.Cut(raw, refSeparator)
+		refs = append(refs, Reference{File: strings.TrimSpace(file), Rule: strings.TrimSpace(rule), Line: item.Line, Raw: raw})
+	}
+	return refs, nil
+}
+
+// Resolver checks behavior_ref entries against the behavior contracts they
+// name. One Resolver per lint run: a behavior contract that many executable
+// contracts reference is read and parsed once.
+type Resolver struct {
+	dir   string
+	cache map[string]*target
+}
+
+// NewResolver roots relative references at dir, the directory of the contract
+// that carries them.
+func NewResolver(dir string) *Resolver {
+	return &Resolver{dir: dir, cache: map[string]*target{}}
+}
+
+// target caches one referenced behavior contract.
+type target struct {
+	ids     map[string]bool
+	missing bool
+	invalid string
+}
+
+// Resolve checks one reference and returns a finding code and message, or
+// empty strings when the reference holds. "The file does not exist", "the file
+// exists but will not parse" and "the file exists and the id is not in it" are
+// three different codes on purpose: they send the reader to different places,
+// and merging them into "not found" is how a refactor gets blamed on a typo.
+func (r *Resolver) Resolve(ref Reference) (code, message string) {
+	if ref.File == "" {
+		return "behavior-ref-shape", fmt.Sprintf("behavior_ref %q names no file; write %q", ref.Raw, "<behavior file>"+refSeparator+"<rule id>")
+	}
+	entry, seen := r.cache[ref.File]
+	if !seen {
+		entry = r.load(ref.File)
+		r.cache[ref.File] = entry
+	}
+	if entry.missing {
+		return "behavior-ref-file", fmt.Sprintf("behavior contract %q does not exist; behavior_ref %q points at no file", ref.File, ref.Raw)
+	}
+	if entry.invalid != "" {
+		return "behavior-ref-unreadable", fmt.Sprintf("behavior contract %q could not be read (%s); behavior_ref %q cannot be decided", ref.File, entry.invalid, ref.Raw)
+	}
+	if ref.Rule == "" {
+		return "behavior-ref-shape", fmt.Sprintf("behavior_ref %q names no rule id; write %q", ref.Raw, "<behavior file>"+refSeparator+"<rule id>")
+	}
+	if !entry.ids[ref.Rule] {
+		return "behavior-ref-missing", fmt.Sprintf("rule id %q is not defined in %q; behavior_ref %q points at no rule", ref.Rule, ref.File, ref.Raw)
+	}
+	return "", ""
+}
+
+func (r *Resolver) load(file string) *target {
+	entry := &target{}
+	path := file
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(r.dir, path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		entry.missing = true
+		return entry
+	}
+	report, lintErr := Bytes(file, b)
+	if lintErr != nil {
+		entry.invalid = lintErr.Error()
+		return entry
+	}
+	entry.ids = make(map[string]bool, len(report.IDs))
+	for _, id := range report.IDs {
+		entry.ids[id] = true
+	}
+	return entry
+}
+
+// ContractReferences resolves every behavior_ref entry of one executable
+// contract against the behavior contracts it names. A contract with no entries
+// yields no findings, which is what keeps a contract without the field
+// byte-identical to today.
+func ContractReferences(name string, b []byte, resolver *Resolver) (Report, error) {
+	refs, err := ParseReferences(name, b)
+	if err != nil {
+		return Report{}, err
+	}
+	report := Report{}
+	for _, ref := range refs {
+		if code, message := resolver.Resolve(ref); code != "" {
+			report.Findings = append(report.Findings, Finding{
+				File: name, Rule: ref.Rule, Severity: Error, Code: code,
+				Message: fmt.Sprintf("line %d: %s", ref.Line, message),
+			})
+		}
+	}
+	return report, nil
 }
 
 func mappingFields(node *yaml.Node) map[string]*yaml.Node {

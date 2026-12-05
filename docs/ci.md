@@ -81,6 +81,22 @@ implementation leakage such as a function name or `Redis`, more than two `MUST`
 clauses, or more than 50 words. It never calls a model, so the same input always
 produces the same output.
 
+The same command also checks the `behavior_ref` links an executable contract
+uses to point at the behavior rules it implements:
+
+```yaml
+- uses: xiaocang/tract/lint@v1
+  with:
+    contracts: 'contracts/orders.tract.yaml'
+```
+
+A contract that does not use the field is unaffected: `tract lint` keeps its
+current behavior byte for byte. A contract that does use it is a reference site,
+and every entry must resolve. A missing file (`behavior-ref-file`), a missing
+rule id (`behavior-ref-missing`) and a behavior contract that will not parse
+(`behavior-ref-unreadable`) are reported separately, and all bad entries are
+reported in one run.
+
 [`prompts/behavior-review.md`](../prompts/behavior-review.md) is the advisory
 counterpart for a coding agent: loophole hunting and a five-dimension rubric.
 Keep it out of CI; only the deterministic lint gates a merge.

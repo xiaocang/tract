@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/xiaocang/tract/checker"
 	"github.com/xiaocang/tract/internal/dialect"
 	"github.com/xiaocang/tract/internal/graph"
@@ -339,6 +341,43 @@ func parseGraphArgs(args []string) (*graphOptions, error) {
 	return out, nil
 }
 
+// hasBehaviorRef reports whether path is an executable contract that actually
+// carries behavior_ref entries.
+//
+// The narrower test matters: `tract lint` on an executable contract is a
+// pre-existing error path (it reports the spec and kind mistmatches), and a
+// contract that does not use the new field must keep that output byte for byte.
+// Only a contract that opts in is treated as a reference site, so the field
+// stays inert until someone writes it.
+func hasBehaviorRef(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		return false
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return false
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return false
+	}
+	spec, hasRef := "", false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		switch root.Content[i].Value {
+		case "spec":
+			spec = strings.TrimSpace(root.Content[i+1].Value)
+		case "behavior_ref":
+			hasRef = true
+		}
+	}
+	return hasRef && spec == checker.ContractSpec
+}
+
 func filterEvidence(ev *checker.Evidence, contractScope string, selectors map[string]struct{}) (*checker.Evidence, bool) {
 	active := contractScope != "" || len(selectors) > 0
 	if !active || ev == nil {
@@ -586,7 +625,37 @@ func lintCommand(args []string, output io.Writer, obs *stageObserver) (int, erro
 	}
 
 	var reports []lint.Report
+	// One resolver per directory, shared across the run: a behavior contract
+	// that many executable contracts reference is parsed once.
+	resolvers := map[string]*lint.Resolver{}
+	resolverFor := func(path string) *lint.Resolver {
+		dir := filepath.Dir(path)
+		resolver, ok := resolvers[dir]
+		if !ok {
+			resolver = lint.NewResolver(dir)
+			resolvers[dir] = resolver
+		}
+		return resolver
+	}
 	for _, path := range args {
+		// An executable contract carries behavior_ref entries instead of rules
+		// to lint, so the two file kinds take different paths. The kind is read
+		// from the document itself rather than the filename extension, because
+		// the filename is a convention.
+		if hasBehaviorRef(path) {
+			b, err := os.ReadFile(path)
+			obs.stage("tract.lint.parse", nil, err)
+			if err != nil {
+				return 3, err
+			}
+			report, err := lint.ContractReferences(path, b, resolverFor(path))
+			obs.stage("tract.lint.parse", nil, err)
+			if err != nil {
+				return 3, err
+			}
+			reports = append(reports, report)
+			continue
+		}
 		report, err := lint.File(path)
 		obs.stage("tract.lint.parse", nil, err)
 		if err != nil {

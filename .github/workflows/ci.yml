@@ -63,6 +63,30 @@ jobs:
       - uses: ./lint
         with:
           contracts: 'examples/*.behavior.yaml'
+      - name: Lint the behavior_ref references of the example contract
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/tract" ./cmd/tract
+          # Only a contract that carries behavior_ref is a reference site; every
+          # other executable contract keeps its historical (non-lintable) shape.
+          "$RUNNER_TEMP/tract" lint examples/order.tract.yaml
+      - name: Require a broken behavior_ref to fail lint
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/tract" ./cmd/tract
+          # The broken copy sits beside the real contract so its relative
+          # behavior_ref still resolves; a copy in another directory would
+          # report a missing file instead, which is a different failure.
+          sed 's|order.behavior.yaml#reject_unknown_item|order.behavior.yaml#no_such_rule|' \
+            examples/order.tract.yaml > examples/broken-ref.tract.yaml
+          trap 'rm -f examples/broken-ref.tract.yaml' EXIT
+          if "$RUNNER_TEMP/tract" lint examples/broken-ref.tract.yaml > "$RUNNER_TEMP/broken.log" 2>&1; then
+            echo "::error::tract lint accepted a behavior_ref that names no rule"
+            cat "$RUNNER_TEMP/broken.log"
+            exit 1
+          fi
+          grep -q 'behavior-ref-missing' "$RUNNER_TEMP/broken.log"
+          grep -q 'no_such_rule' "$RUNNER_TEMP/broken.log"
       - name: Write contradictory evidence
         run: sed 's/"name":"exit.zero"/"name":"exit.one"/' examples/self-check-all.jsonl > contradictory.jsonl
       - id: contradictory

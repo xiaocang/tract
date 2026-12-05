@@ -155,3 +155,51 @@ func TestCheckRejectsMalformedContractsWithExit3(t *testing.T) {
 		})
 	}
 }
+
+// behavior_ref is inert until someone writes it: an executable contract without
+// the field must keep producing exactly the lint output it produces today.
+func TestLintOnExecutableContractWithoutBehaviorRefIsUnchanged(t *testing.T) {
+	path := filepath.Join("..", "..", "examples", "self-check.tract.yaml")
+	var output bytes.Buffer
+	code, err := Run([]string{"lint", path}, &output)
+	if err != nil || code != 1 {
+		t.Fatalf("Run returned code %d, error %v; output %s", code, err, output.String())
+	}
+	// The findings an executable contract has always produced: two unknown root
+	// fields plus the spec and kind mismatches. The number is pinned so that a
+	// future change to reference handling cannot quietly rewrite this output.
+	if got := strings.Count(output.String(), "ERROR"); got != 4 {
+		t.Fatalf("want 4 findings, got %d: %s", got, output.String())
+	}
+	if strings.Contains(output.String(), "behavior-ref") {
+		t.Fatalf("a contract without behavior_ref produced a reference finding: %s", output.String())
+	}
+}
+
+func TestLintResolvesBehaviorRefsInExecutableContract(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "order.behavior.yaml"), []byte("spec: tract-behavior/0.1\nkind: behavior\nrules:\n  - id: reject_unknown_item\n    description: \"When an item is unknown, the service MUST reject it.\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	contract := filepath.Join(dir, "order.tract.yaml")
+	if err := os.WriteFile(contract, []byte("spec: tract/0.1\nscope: order.process\nbehavior_ref:\n  - order.behavior.yaml#no_such_rule\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	code, err := Run([]string{"lint", contract}, &output)
+	if err != nil || code != 1 {
+		t.Fatalf("Run returned code %d, error %v; output %s", code, err, output.String())
+	}
+	for _, want := range []string{"behavior-ref-missing", "no_such_rule", "order.behavior.yaml", "line 4"} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("output does not mention %q: %s", want, output.String())
+		}
+	}
+	// The contract is valid apart from the reference, so it must not also be
+	// reported as an unknown-field or spec-mismatch contract.
+	for _, unwanted := range []string{"unknown root field", "contract spec must be"} {
+		if strings.Contains(output.String(), unwanted) {
+			t.Errorf("output still reports %q: %s", unwanted, output.String())
+		}
+	}
+}
