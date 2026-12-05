@@ -67,13 +67,13 @@ runs:
         # A genuinely missing file keeps its old behaviour, so negative controls that
         # point at one absent path still work.
         if [ ! -f "$TRACT_EVIDENCE" ]; then
-          present=0
+          found=false
           # Word splitting is intended: it is how several paths are told apart.
           for candidate in $TRACT_EVIDENCE; do
-            if [ -f "$candidate" ]; then present=$((present + 1)); fi
+            if [ -f "$candidate" ]; then found=true; break; fi
           done
-          if [ "$present" -gt 0 ]; then
-            echo "::error::evidence '$TRACT_EVIDENCE' names $present files; this action takes exactly one evidence file" >&2
+          if [ "$found" = true ]; then
+            echo "::error::evidence '$TRACT_EVIDENCE' contains several paths; this action takes exactly one evidence file" >&2
             exit 3
           fi
         fi
