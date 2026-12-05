@@ -537,7 +537,10 @@ func writeGraph(path string, inputs []string, sources []graph.Input, view graph.
 			}
 		}
 	} else {
-		err = os.WriteFile(path, data, 0644)
+		err = os.MkdirAll(filepath.Dir(path), 0755)
+		if err == nil {
+			err = os.WriteFile(path, data, 0644)
+		}
 	}
 	obs.stage("tract.graph.write", nil, err)
 	return err

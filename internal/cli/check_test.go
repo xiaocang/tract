@@ -811,7 +811,7 @@ func TestCheckJSONWaitsForSVG(t *testing.T) {
 	dir := t.TempDir()
 	contract := writeFile(t, dir, "c.yaml", jsonContract)
 	evidence := writeFile(t, dir, "e.jsonl", jsonPass)
-	unwritable := filepath.Join(dir, "missing-dir", "report.svg")
+	unwritable := filepath.Join(contract, "report.svg")
 
 	var output bytes.Buffer
 	code, err := Run([]string{"check", contract, evidence, "--format", "json", "--svg", unwritable}, &output)
