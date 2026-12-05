@@ -18,6 +18,7 @@ Optional inputs mirror the CLI flags:
 | `dialect-dir` | `--dialect-dir` | Load or override dialects from your repository. |
 | `svg` | `--svg` | Write the report SVG, for example to upload as a build artifact. |
 | `format` | `--format` | Choose `text` (default) or `json` for the action log. |
+| `expect-exit-code` | | Require a particular check exit code, from `0` to `3`. |
 
 ```yaml
 - uses: xiaocang/tract@v1
@@ -36,6 +37,24 @@ The action builds the CLI from its own checkout and runs `tract check` in the
 caller workspace. Relative input paths therefore resolve against the calling
 repository, not the action. The step fails with the CLI's exit code: 1 for a
 failed verdict, 2 for insufficient evidence, 3 for invalid input.
+
+The action exposes `exit-code` and `verdict` outputs. To check that a negative
+control fails for the intended reason, set `expect-exit-code`:
+
+```yaml
+- id: negative-control
+  uses: xiaocang/tract@v1
+  with:
+    contract: contracts/service.tract.yaml
+    evidence: evidence/expected-failure.jsonl
+    expect-exit-code: '1'
+- run: echo "${{ steps.negative-control.outputs.verdict }}"
+```
+
+The step succeeds only when the actual code matches the expectation. The
+verdict is `PASS`, `FAIL`, `INSUF`, or `ERROR` for codes 0, 1, 2, or other
+codes respectively. Outputs describe the check itself; failures before the
+check starts do not produce them.
 
 For a completed check, the action also writes rule verdict counts, failed rule
 IDs, and missing close records to the GitHub step summary, including on failure
