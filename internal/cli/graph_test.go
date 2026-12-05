@@ -50,6 +50,30 @@ func TestGraphAndCheckSVG(t *testing.T) {
 	}
 }
 
+func TestGraphCreatesOutputDirectories(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "hello")
+	contract := filepath.Join(root, "hello.tract.yaml")
+	evidence := filepath.Join(root, "pass.jsonl")
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+		path string
+	}{
+		{"check", []string{"check", contract, evidence, "--svg"}, filepath.Join(dir, "check", "nested", "report.svg")},
+		{"graph", []string{"graph", evidence, "-o"}, filepath.Join(dir, "graph", "nested", "report.svg")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if code, err := Run(append(tc.args, tc.path), io.Discard); err != nil || code != 0 {
+				t.Fatalf("code=%d err=%v", code, err)
+			}
+			if info, err := os.Stat(tc.path); err != nil || info.Size() == 0 {
+				t.Fatalf("output missing or empty: %v", err)
+			}
+		})
+	}
+}
+
 func TestGraphRejectsInputAsOutput(t *testing.T) {
 	path := filepath.Join("..", "..", "examples", "hello", "pass.jsonl")
 	code, err := Run([]string{"graph", path, "-o", path}, io.Discard)

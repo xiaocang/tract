@@ -18,8 +18,8 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|json>]
-  tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] (-o alias: --output)
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|json>] [--src-hygiene <portable|strict>]
+  tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
 
 var Version = "dev"
@@ -71,6 +71,7 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	}
 	obs.rootData("has_svg", options.svgPath != "")
 	obs.rootData("has_dialect_dir", options.dialectDir != "")
+	obs.rootData("src_hygiene", string(options.srcHygiene))
 	obs.rootData("evidence_count", len(options.evidencePath))
 	// Dialect backfill is display-only, but a declared dialect and its anchors
 	// are still validated even when no SVG is written.
@@ -86,11 +87,20 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 		document = newCheckDocument(options.contractPath, len(options.evidencePath))
 	}
 	code, missingClosure := 0, 0
+	validated, err := loadHygieneEvidence(options.evidencePath, options.srcHygiene, output, obs)
+	if err != nil {
+		return 3, err
+	}
 	for index, path := range options.evidencePath {
-		evidence, err := checker.LoadEvidence(path)
-		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
-		if err != nil {
-			return 3, fmt.Errorf("evidence %s: %w", path, err)
+		var evidence *checker.Evidence
+		if validated != nil {
+			evidence = validated[index]
+		} else {
+			evidence, err = checker.LoadEvidence(path)
+			obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
+			if err != nil {
+				return 3, fmt.Errorf("evidence %s: %w", path, err)
+			}
 		}
 		report, err := checker.Check(spec, evidence)
 		if err != nil {
@@ -241,6 +251,7 @@ type graphOptions struct {
 	contractPath   string
 	dialectDir     string
 	proofOnly      bool
+	srcHygiene     srcHygieneMode
 }
 
 func parseGraphArgs(args []string) (*graphOptions, error) {
@@ -258,7 +269,7 @@ func parseGraphArgs(args []string) (*graphOptions, error) {
 		switch name {
 		case "-o", "--output":
 			canonical = "--output"
-		case "--view", "--scope", "--contract", "--dialect-dir", "--proof-only":
+		case "--view", "--scope", "--contract", "--dialect-dir", "--proof-only", "--src-hygiene":
 		default:
 			return nil, fmt.Errorf("unknown flag %q\n%s", name, usage)
 		}
@@ -304,6 +315,12 @@ func parseGraphArgs(args []string) (*graphOptions, error) {
 			out.contractPath = value
 		case "--dialect-dir":
 			out.dialectDir = value
+		case "--src-hygiene":
+			mode, err := parseSrcHygiene(value)
+			if err != nil {
+				return nil, fmt.Errorf("%w\n%s", err, usage)
+			}
+			out.srcHygiene = mode
 		}
 	}
 	if len(positional) == 0 {
@@ -423,11 +440,20 @@ func graphCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	}
 	inputs := make([]graph.Input, 0, len(options.evidencePaths))
 	loaded := make([][]*checker.Subtree, 0, len(options.evidencePaths))
+	validated, err := loadHygieneEvidence(options.evidencePaths, options.srcHygiene, output, obs)
+	if err != nil {
+		return 3, err
+	}
 	for index, path := range options.evidencePaths {
-		evidence, err := checker.LoadEvidence(path)
-		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
-		if err != nil {
-			return 3, fmt.Errorf("evidence %s: %w", path, err)
+		var evidence *checker.Evidence
+		if validated != nil {
+			evidence = validated[index]
+		} else {
+			evidence, err = checker.LoadEvidence(path)
+			obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
+			if err != nil {
+				return 3, fmt.Errorf("evidence %s: %w", path, err)
+			}
 		}
 		selected, filtered := filterEvidence(evidence, contractScope, options.scopeSelectors)
 		in := graph.Input{
@@ -537,7 +563,10 @@ func writeGraph(path string, inputs []string, sources []graph.Input, view graph.
 			}
 		}
 	} else {
-		err = os.WriteFile(path, data, 0644)
+		err = os.MkdirAll(filepath.Dir(path), 0755)
+		if err == nil {
+			err = os.WriteFile(path, data, 0644)
+		}
 	}
 	obs.stage("tract.graph.write", nil, err)
 	return err

@@ -18,6 +18,8 @@ Optional inputs mirror the CLI flags:
 | `dialect-dir` | `--dialect-dir` | Load or override dialects from your repository. |
 | `svg` | `--svg` | Write the report SVG, for example to upload as a build artifact. |
 | `format` | `--format` | Choose `text` (default) or `json` for the action log. |
+| `expect-exit-code` | | Require a particular check exit code, from `0` to `3`. |
+| `src-hygiene` | `--src-hygiene` | Gate the evidence before any verdict; `portable` or `strict`. |
 
 ```yaml
 - uses: xiaocang/tract@v1
@@ -36,6 +38,24 @@ The action builds the CLI from its own checkout and runs `tract check` in the
 caller workspace. Relative input paths therefore resolve against the calling
 repository, not the action. The step fails with the CLI's exit code: 1 for a
 failed verdict, 2 for insufficient evidence, 3 for invalid input.
+
+The action exposes `exit-code` and `verdict` outputs. To check that a negative
+control fails for the intended reason, set `expect-exit-code`:
+
+```yaml
+- id: negative-control
+  uses: xiaocang/tract@v1
+  with:
+    contract: contracts/service.tract.yaml
+    evidence: evidence/expected-failure.jsonl
+    expect-exit-code: '1'
+- run: echo "${{ steps.negative-control.outputs.verdict }}"
+```
+
+The step succeeds only when the actual code matches the expectation. The
+verdict is `PASS`, `FAIL`, `INSUF`, or `ERROR` for codes 0, 1, 2, or other
+codes respectively. Outputs describe the check itself; failures before the
+check starts do not produce them.
 
 For a completed check, the action also writes rule verdict counts, failed rule
 IDs, and missing close records to the GitHub step summary, including on failure
@@ -64,6 +84,35 @@ produces the same output.
 [`prompts/behavior-review.md`](../prompts/behavior-review.md) is the advisory
 counterpart for a coding agent: loophole hunting and a five-dimension rubric.
 Keep it out of CI; only the deterministic lint gates a merge.
+
+Evidence can also be gated before any verdict is computed, so a collector cannot
+ship machine-specific paths or silently drop the call site:
+
+```sh
+tract check contracts/service.tract.yaml evidence/*.jsonl --src-hygiene strict
+```
+
+The action exposes the same gate as the `src-hygiene` input, so a job only needs
+`src-hygiene: strict` instead of a hand-written path check.
+
+| Mode | `src.file` path rule | Every `emit` needs `src` |
+| --- | --- | --- |
+| `off` (default) | not checked | not checked |
+| `portable` | any non-empty `src.file` must be a repository-relative POSIX path | not checked |
+| `strict` | same as `portable` | `src.file` and `src.func` must be non-empty |
+
+A path is rejected when it starts with `/`, matches a Windows drive prefix,
+contains a backslash, carries a `.` or `..` segment, or has surrounding
+whitespace. The rules are string-only on purpose: `filepath.IsAbs` answers
+differently on each platform, and evidence has to be judged the same everywhere.
+`src.line` is not required in either mode, because the protocol allows a
+collector without debug symbols to omit it.
+
+Hygiene is an input gate, not a verdict. A violation exits `3`, lists every
+offending record with its JSONL line, and prints no verdict and writes no SVG, so
+a path leak can never be mistaken for a business `FAIL` or an `INSUF`. It also
+stays language-neutral: rules such as a C# `d__12.MoveNext` state-machine name or
+a repository-private path prefix belong in the collector's own tests, not here.
 
 ## Tract checks itself
 

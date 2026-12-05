@@ -76,6 +76,74 @@ jobs:
         run: |
           echo "::error::tract check accepted contradictory evidence"
           exit 1
+      - id: expected-fail
+        uses: ./
+        with:
+          contract: examples/hello/hello.tract.yaml
+          evidence: examples/hello/fail.jsonl
+          expect-exit-code: '1'
+      - id: expected-insuf
+        uses: ./
+        with:
+          contract: examples/hello/hello.tract.yaml
+          evidence: examples/hello/insuf.jsonl
+          expect-exit-code: '2'
+      - id: expected-error
+        uses: ./
+        with:
+          contract: missing-contract.yaml
+          evidence: examples/hello/pass.jsonl
+          expect-exit-code: '3'
+      - id: unexpected-insuf
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/hello/hello.tract.yaml
+          evidence: examples/hello/insuf.jsonl
+          expect-exit-code: '1'
+      - id: unexpected-error
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: missing-contract.yaml
+          evidence: examples/hello/pass.jsonl
+          expect-exit-code: '1'
+      - name: Verify exact exit codes and verdicts
+        env:
+          FAIL_RESULT: ${{ steps.expected-fail.outputs.exit-code }}:${{ steps.expected-fail.outputs.verdict }}
+          INSUF_RESULT: ${{ steps.expected-insuf.outputs.exit-code }}:${{ steps.expected-insuf.outputs.verdict }}
+          ERROR_RESULT: ${{ steps.expected-error.outputs.exit-code }}:${{ steps.expected-error.outputs.verdict }}
+          INSUF_OUTCOME: ${{ steps.unexpected-insuf.outcome }}
+          ERROR_OUTCOME: ${{ steps.unexpected-error.outcome }}
+        run: |
+          test "$FAIL_RESULT" = 1:FAIL
+          test "$INSUF_RESULT" = 2:INSUF
+          test "$ERROR_RESULT" = 3:ERROR
+          test "$INSUF_OUTCOME" = failure
+          test "$ERROR_OUTCOME" = failure
+
+      - id: hygiene-portable
+        uses: ./
+        with:
+          contract: examples/source/source.tract.yaml
+          evidence: examples/source/source.jsonl
+          src-hygiene: portable
+      - id: hygiene-strict
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: examples/source/source.tract.yaml
+          evidence: examples/source/source.jsonl
+          src-hygiene: strict
+      - name: Verify src-hygiene gates the evidence
+        env:
+          PORTABLE_OUTCOME: ${{ steps.hygiene-portable.outcome }}
+          STRICT_OUTCOME: ${{ steps.hygiene-strict.outcome }}
+          STRICT_CODE: ${{ steps.hygiene-strict.outputs.exit-code }}
+        run: |
+          test "$PORTABLE_OUTCOME" = success
+          test "$STRICT_OUTCOME" = failure
+          test "$STRICT_CODE" = 3
 
   schema:
     runs-on: ubuntu-latest

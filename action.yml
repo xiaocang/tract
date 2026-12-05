@@ -23,6 +23,21 @@ inputs:
     description: Check output format, text or json.
     required: false
     default: text
+  expect-exit-code:
+    description: Optional expected check exit code (0, 1, 2, or 3).
+    required: false
+    default: ''
+  src-hygiene:
+    description: Optional evidence hygiene gate, portable or strict. Passed as --src-hygiene.
+    required: false
+    default: ''
+outputs:
+  exit-code:
+    description: The exit code returned by tract check.
+    value: ${{ steps.check.outputs.exit-code }}
+  verdict:
+    description: PASS, FAIL, INSUF, or ERROR.
+    value: ${{ steps.check.outputs.verdict }}
 runs:
   using: composite
   steps:
@@ -31,6 +46,7 @@ runs:
         go-version-file: ${{ github.action_path }}/go.mod
         cache: 'false'
     - name: Check contract
+      id: check
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
@@ -40,6 +56,8 @@ runs:
         TRACT_DIALECT_DIR: ${{ inputs.dialect-dir }}
         TRACT_SVG: ${{ inputs.svg }}
         TRACT_FORMAT: ${{ inputs.format }}
+        TRACT_EXPECT_EXIT_CODE: ${{ inputs.expect-exit-code }}
+        TRACT_SRC_HYGIENE: ${{ inputs.src-hygiene }}
       run: |
         set -euo pipefail
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
@@ -49,11 +67,16 @@ runs:
         args=(check "$TRACT_CONTRACT" "$TRACT_EVIDENCE")
         if [ -n "$TRACT_DIALECT_DIR" ]; then args+=(--dialect-dir "$TRACT_DIALECT_DIR"); fi
         if [ -n "$TRACT_SVG" ]; then args+=(--svg "$TRACT_SVG"); fi
+        case "$TRACT_SRC_HYGIENE" in ''|portable|strict) ;; *) echo "::error::src-hygiene must be portable or strict" >&2; exit 3 ;; esac
+        if [ -n "$TRACT_SRC_HYGIENE" ]; then args+=(--src-hygiene "$TRACT_SRC_HYGIENE"); fi
         case "$TRACT_FORMAT" in text|json) ;; *) echo "::error::format must be text or json" >&2; exit 3 ;; esac
+        case "$TRACT_EXPECT_EXIT_CODE" in ''|0|1|2|3) ;; *) echo "::error::expect-exit-code must be 0, 1, 2, or 3" >&2; exit 3 ;; esac
         set +e
         "$work/tract" "${args[@]}" --format json > "$work/report.json"
         status=$?
         set -e
+        case "$status" in 0) verdict=PASS ;; 1) verdict=FAIL ;; 2) verdict=INSUF ;; *) verdict=ERROR ;; esac
+        printf 'exit-code=%s\nverdict=%s\n' "$status" "$verdict" >> "$GITHUB_OUTPUT"
         if [ "$status" -le 2 ]; then
           if [ "$TRACT_FORMAT" = json ]; then
             cat "$work/report.json"
@@ -63,5 +86,12 @@ runs:
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             node "$TRACT_ACTION_ROOT/scripts/check-summary.cjs" "$work/report.json" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not write tract summary" >&2
           fi
+        fi
+        if [ -n "$TRACT_EXPECT_EXIT_CODE" ]; then
+          if [ "$status" -ne "$TRACT_EXPECT_EXIT_CODE" ]; then
+            echo "::error::Expected tract exit code $TRACT_EXPECT_EXIT_CODE, got $status" >&2
+            exit 1
+          fi
+          exit 0
         fi
         exit "$status"
