@@ -123,6 +123,7 @@ syntax and semantics when it reads the contract.
 
 - [Copy-ready coding agent workflow](prompts/agent-workflow.md)
 - [Contract specification and verdicts](docs/spec.md)
+- [Authoring patterns](docs/patterns.md): one event with several fields or one per field, and what belongs in a dialect
 - [Evidence JSONL protocol](docs/evidence-protocol.md)
 - [Recording evidence from a test](examples/emitters/README.md) (Go, Python, TypeScript, C#, Lua)
 - [CI actions and contract linting](docs/ci.md)

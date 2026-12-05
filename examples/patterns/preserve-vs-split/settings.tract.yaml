@@ -1,0 +1,8 @@
+spec: tract/0.1
+scope: settings.save
+description: A save reports the settings it read; it must not change them.
+invariants:
+  - id: save_preserves_settings
+    preserve: [enabled, threshold]
+    from: settings.before
+    to: settings.after

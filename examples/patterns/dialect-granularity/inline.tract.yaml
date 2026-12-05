@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: settings.save
+invariants:
+  - id: save_is_quiet
+    when: "exists(settings.after)"
+    forbids: [settings.after.error]

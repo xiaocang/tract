@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("CollectorSmoke")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+b2e3816d33a1e7a6154365695ab28ee8b4bf3676")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+c170582a81a02b27ab7eb84f1c103b7c697b6707")]
 [assembly: System.Reflection.AssemblyProductAttribute("CollectorSmoke")]
 [assembly: System.Reflection.AssemblyTitleAttribute("CollectorSmoke")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

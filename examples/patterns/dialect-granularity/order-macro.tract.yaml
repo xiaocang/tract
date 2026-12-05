@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: order.process
+dialect: local
+invariants:
+  - id: order_is_quiet
+    save_is_quiet: {}
