@@ -1,0 +1,13 @@
+spec: tract/0.1
+scope: settings.save
+description: The same save, with each field recorded as its own event.
+facts:
+  enabled_before: {from: settings.enabled.before, path: value}
+  threshold_before: {from: settings.threshold.before, path: value}
+  enabled_after: {from: settings.enabled.after, path: value}
+  threshold_after: {from: settings.threshold.after, path: value}
+invariants:
+  - id: enabled_preserved
+    assert: "enabled_before == enabled_after"
+  - id: threshold_preserved
+    assert: "threshold_before == threshold_after"

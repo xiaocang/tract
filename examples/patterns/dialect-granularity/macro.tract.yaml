@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: settings.save
+dialect: local
+invariants:
+  - id: save_is_quiet
+    save_is_quiet: {}

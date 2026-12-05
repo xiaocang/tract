@@ -1,0 +1,5 @@
+{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"example","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"settings.save","kind":"scope"}
+{"type":"event","id":"b","trace_id":"t","scope_id":"s","seq":2,"name":"settings.before","kind":"emit","data":{"enabled":true,"threshold":5}}
+{"type":"event","id":"a","trace_id":"t","scope_id":"s","seq":3,"name":"settings.after","kind":"emit","data":{"enabled":true,"threshold":9}}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}

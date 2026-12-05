@@ -1,0 +1,7 @@
+name: local
+sugar_primitives:
+  save_is_quiet:
+    desugar_to: forbids
+    params: {}
+    template:
+      forbids: [settings.after.error]

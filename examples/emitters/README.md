@@ -109,6 +109,25 @@ The examples intentionally keep event data caller supplied. Avoid placing secret
 
 The CI smoke workflow runs these collectors from Go's test package, [pytest](https://github.com/pytest-dev/pytest), [Vitest](https://github.com/vitest-dev/vitest), [xUnit](https://github.com/xunit/xunit) and [Busted](https://github.com/lunarmodules/busted), then checks the generated evidence with tract. Third-party test-runner versions are pinned in the workflow and smoke project. This covers common test-runner call stacks without cloning full application repositories in every PR build.
 
+## Source locations
+
+Every collector writes `src.file`, `src.func` and `src.line` from the call stack, and the value
+should name the checkout, not the build machine:
+
+- **Relative POSIX paths.** A Windows separator becomes `/`, and a path under the checkout becomes
+  repository-relative. An absolute path is never written: it differs between a developer and CI, and
+  it leaks the machine layout. The checkout is found by walking up from the source file to the
+  directory holding `.git`, so a test runner that starts in an output directory still reports a path
+  relative to the repository. `TRACT_SRC_ROOT` overrides that when the source is not inside a git
+  checkout. A file outside the checkout reports an empty `src.file` rather than a `..` path, which a
+  hygiene gate rejects.
+- **The method, not the state machine.** An `async` method shows up as `<Outer>d__12.MoveNext`;
+  the collector reports `Outer`, which is what a reader recognizes and what survives the compiler
+  renumbering. A bare `d__12.MoveNext` names nothing findable, so it is left as it is.
+- **One event per observation.** `Snapshot(emit, name, fields...)` writes every field of one
+  observation as a single record. Splitting fields across records makes the next reader rebuild what
+  happened from timestamps.
+
 ## Limits worth knowing
 
 - One session per process: the collector truncates the file at startup, so give each test process its own `TRACT_EVIDENCE` path.
