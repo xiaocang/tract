@@ -21,6 +21,39 @@ func hygieneEvidence(srcJSON string) string {
 `
 }
 
+// Every message for a missing source field has to stay distinguishable from the
+// others: a reviewer or a CI control greps for one of them, and a message that is
+// a prefix of another answers for both.
+func TestHygieneMissingSourceMessagesAreDistinguishable(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"file", `{"func":"run","line":3}`, "emit event is missing src.file"},
+		{"func", `{"file":"dotnet/a.cs","line":3}`, "emit event is missing src.func"},
+		{"both", `{"line":3}`, "emit event is missing both src.file and src.func"},
+	}
+	messages := make([]string, 0, len(cases))
+	for _, tc := range cases {
+		code, err, output := runCheckWithHygiene(t, hygieneEvidence(tc.src), "strict")
+		if code != 3 || err == nil {
+			t.Fatalf("%s: expected a hygiene failure, got %d, %v", tc.name, code, err)
+		}
+		if !strings.Contains(output, tc.want) {
+			t.Fatalf("%s: missing %q in %q", tc.name, tc.want, output)
+		}
+		messages = append(messages, tc.want)
+	}
+	for i, a := range messages {
+		for j, b := range messages {
+			if i != j && strings.Contains(a, b) {
+				t.Fatalf("%q is a prefix of %q, so a caller cannot tell them apart", b, a)
+			}
+		}
+	}
+}
+
 func runCheckWithHygiene(t *testing.T, evidenceJSON, mode string) (int, error, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -201,11 +234,20 @@ func TestHygieneChecksAllInputsBeforeVerdict(t *testing.T) {
 			}
 			var output bytes.Buffer
 			code, err := Run(args, &output)
-			if code != 3 || err == nil || !strings.Contains(output.String(), "evidence hygiene error") {
+			if code != 3 || err == nil {
 				t.Fatalf("expected hygiene error, got %d, %v, %q", code, err, output.String())
 			}
-			if strings.Contains(output.String(), `"evidence"`) {
-				t.Fatalf("a rejected batch must not emit a JSON document: %q", output.String())
+			if command == "check-json" {
+				// A consumer parses stdout as a JSON document, so diagnostics go to
+				// stderr and the failure itself names the gate.
+				if output.String() != "" {
+					t.Fatalf("JSON mode must keep stdout free of diagnostics: %q", output.String())
+				}
+				if !strings.Contains(err.Error(), "evidence hygiene") {
+					t.Fatalf("failure does not name the hygiene gate: %v", err)
+				}
+			} else if !strings.Contains(output.String(), "evidence hygiene error") {
+				t.Fatalf("output does not identify the file: %q", output.String())
 			}
 			for _, verdict := range []string{"PASS", "FAIL", "INSUF"} {
 				if strings.Contains(output.String(), verdict) {
