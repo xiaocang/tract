@@ -18,8 +18,8 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|json>]
-  tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] (-o alias: --output)
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|json>] [--src-hygiene <portable|strict>]
+  tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
 
 var Version = "dev"
@@ -71,6 +71,7 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	}
 	obs.rootData("has_svg", options.svgPath != "")
 	obs.rootData("has_dialect_dir", options.dialectDir != "")
+	obs.rootData("src_hygiene", string(options.srcHygiene))
 	obs.rootData("evidence_count", len(options.evidencePath))
 	// Dialect backfill is display-only, but a declared dialect and its anchors
 	// are still validated even when no SVG is written.
@@ -91,6 +92,14 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
 		if err != nil {
 			return 3, fmt.Errorf("evidence %s: %w", path, err)
+		}
+		// Hygiene runs before the verdict: a record that breaks the requested
+		// path rules is a broken input, not a FAIL or an INSUF, so it returns
+		// the configuration-error code and prints no verdict for it.
+		if violations := validateEvidenceHygiene(evidence, options.srcHygiene, evidenceLineIndex(path)); len(violations) > 0 {
+			obs.stage("tract.evidence.hygiene", map[string]any{"index": index, "violations": len(violations)}, nil)
+			writeHygieneReport(output, path, violations)
+			return 3, fmt.Errorf("evidence hygiene: %d violation(s) in %s", len(violations), path)
 		}
 		report, err := checker.Check(spec, evidence)
 		if err != nil {
@@ -241,6 +250,7 @@ type graphOptions struct {
 	contractPath   string
 	dialectDir     string
 	proofOnly      bool
+	srcHygiene     srcHygieneMode
 }
 
 func parseGraphArgs(args []string) (*graphOptions, error) {
@@ -258,7 +268,7 @@ func parseGraphArgs(args []string) (*graphOptions, error) {
 		switch name {
 		case "-o", "--output":
 			canonical = "--output"
-		case "--view", "--scope", "--contract", "--dialect-dir", "--proof-only":
+		case "--view", "--scope", "--contract", "--dialect-dir", "--proof-only", "--src-hygiene":
 		default:
 			return nil, fmt.Errorf("unknown flag %q\n%s", name, usage)
 		}
@@ -304,6 +314,12 @@ func parseGraphArgs(args []string) (*graphOptions, error) {
 			out.contractPath = value
 		case "--dialect-dir":
 			out.dialectDir = value
+		case "--src-hygiene":
+			mode, err := parseSrcHygiene(value)
+			if err != nil {
+				return nil, fmt.Errorf("%w\n%s", err, usage)
+			}
+			out.srcHygiene = mode
 		}
 	}
 	if len(positional) == 0 {
@@ -428,6 +444,13 @@ func graphCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 		obs.stage("tract.evidence.load", map[string]any{"index": index}, err)
 		if err != nil {
 			return 3, fmt.Errorf("evidence %s: %w", path, err)
+		}
+		// A hygiene failure must not leave a graph behind: it returns before any
+		// SVG is rendered or written.
+		if violations := validateEvidenceHygiene(evidence, options.srcHygiene, evidenceLineIndex(path)); len(violations) > 0 {
+			obs.stage("tract.evidence.hygiene", map[string]any{"index": index, "violations": len(violations)}, nil)
+			writeHygieneReport(output, path, violations)
+			return 3, fmt.Errorf("evidence hygiene: %d violation(s) in %s", len(violations), path)
 		}
 		selected, filtered := filterEvidence(evidence, contractScope, options.scopeSelectors)
 		in := graph.Input{

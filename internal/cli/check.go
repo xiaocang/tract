@@ -27,6 +27,9 @@ type checkOptions struct {
 	// formatsJSON selects the machine-readable document instead of the human
 	// report. Both carry the same verdicts and return the same exit code.
 	formatsJSON bool
+	// srcHygiene gates the evidence file before any verdict is computed. It is
+	// a configuration error when it fails, never a rewritten PASS or FAIL.
+	srcHygiene srcHygieneMode
 }
 
 // parseCheckArgs accepts flags before, between or after the positional
@@ -44,7 +47,7 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
 		switch name {
-		case "--svg", "--dialect-dir", "--format":
+		case "--svg", "--dialect-dir", "--format", "--src-hygiene":
 		case "-o", "--output":
 			return nil, fmt.Errorf("unexpected flag %q; `tract check` writes SVG with --svg\n%s", name, usage)
 		default:
@@ -69,6 +72,12 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 			out.svgPath = value
 		case "--dialect-dir":
 			out.dialectDir = value
+		case "--src-hygiene":
+			mode, err := parseSrcHygiene(value)
+			if err != nil {
+				return nil, fmt.Errorf("%w\n%s", err, usage)
+			}
+			out.srcHygiene = mode
 		case "--format":
 			switch value {
 			case formatText:

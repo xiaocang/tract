@@ -65,6 +65,32 @@ produces the same output.
 counterpart for a coding agent: loophole hunting and a five-dimension rubric.
 Keep it out of CI; only the deterministic lint gates a merge.
 
+Evidence can also be gated before any verdict is computed, so a collector cannot
+ship machine-specific paths or silently drop the call site:
+
+```sh
+tract check contracts/service.tract.yaml evidence/*.jsonl --src-hygiene strict
+```
+
+| Mode | `src.file` path rule | Every `emit` needs `src` |
+| --- | --- | --- |
+| `off` (default) | not checked | not checked |
+| `portable` | any non-empty `src.file` must be a repository-relative POSIX path | not checked |
+| `strict` | same as `portable` | `src.file` and `src.func` must be non-empty |
+
+A path is rejected when it starts with `/`, matches a Windows drive prefix,
+contains a backslash, carries a `.` or `..` segment, or has surrounding
+whitespace. The rules are string-only on purpose: `filepath.IsAbs` answers
+differently on each platform, and evidence has to be judged the same everywhere.
+`src.line` is not required in either mode, because the protocol allows a
+collector without debug symbols to omit it.
+
+Hygiene is an input gate, not a verdict. A violation exits `3`, lists every
+offending record with its JSONL line, and prints no verdict and writes no SVG, so
+a path leak can never be mistaken for a business `FAIL` or an `INSUF`. It also
+stays language-neutral: rules such as a C# `d__12.MoveNext` state-machine name or
+a repository-private path prefix belong in the collector's own tests, not here.
+
 ## Tract checks itself
 
 [`examples/self-check`](../examples/self-check) is a living contract over tract's
