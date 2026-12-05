@@ -87,7 +87,13 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 		document = newCheckDocument(options.contractPath, len(options.evidencePath))
 	}
 	code, missingClosure := 0, 0
-	validated, err := loadHygieneEvidence(options.evidencePath, options.srcHygiene, output, obs)
+	// Hygiene diagnostics never reach the JSON document's stream: a consumer that
+	// parses stdout must still get either a document or nothing at all.
+	hygieneOutput := output
+	if options.formatsJSON {
+		hygieneOutput = os.Stderr
+	}
+	validated, err := loadHygieneEvidence(options.evidencePath, options.srcHygiene, hygieneOutput, obs)
 	if err != nil {
 		return 3, err
 	}

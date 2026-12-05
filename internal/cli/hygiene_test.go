@@ -201,11 +201,20 @@ func TestHygieneChecksAllInputsBeforeVerdict(t *testing.T) {
 			}
 			var output bytes.Buffer
 			code, err := Run(args, &output)
-			if code != 3 || err == nil || !strings.Contains(output.String(), "evidence hygiene error") {
+			if code != 3 || err == nil {
 				t.Fatalf("expected hygiene error, got %d, %v, %q", code, err, output.String())
 			}
-			if strings.Contains(output.String(), `"evidence"`) {
-				t.Fatalf("a rejected batch must not emit a JSON document: %q", output.String())
+			if command == "check-json" {
+				// A consumer parses stdout as a JSON document, so diagnostics go to
+				// stderr and the failure itself names the gate.
+				if output.String() != "" {
+					t.Fatalf("JSON mode must keep stdout free of diagnostics: %q", output.String())
+				}
+				if !strings.Contains(err.Error(), "evidence hygiene") {
+					t.Fatalf("failure does not name the hygiene gate: %v", err)
+				}
+			} else if !strings.Contains(output.String(), "evidence hygiene error") {
+				t.Fatalf("output does not identify the file: %q", output.String())
 			}
 			for _, verdict := range []string{"PASS", "FAIL", "INSUF"} {
 				if strings.Contains(output.String(), verdict) {
