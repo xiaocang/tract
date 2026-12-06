@@ -231,6 +231,8 @@ A declaration such as `facts: {order_total: {from: order.accepted, path: totals.
 
 Each declaration requires two strings, `from` and `path`. `from` is a non-blank event name matched verbatim. Each dot-separated `path` segment matches `[A-Za-z_][A-Za-z0-9_]*` and selects an object key. Fact names follow the rule ID grammar. The operator words, literal names, `it`, `err`, and built-in function names are reserved. Duplicate keys and YAML merge keys are invalid in the facts mapping and its declarations.
 
+The built-in names `min`, `max`, and `abs` are reserved for facts and predicates. Contracts that used these names before these functions were added must rename those declarations.
+
 A built-in function that takes an event name rejects an argument that exactly matches a declared fact name. For example, declaring `mode` makes `count(mode)` invalid. The restriction applies only to event-name arguments in expressions. `scope`, `from`, and `requires` still name events, `field(input, mode)` reads the field named `mode`, and `mode.sub` follows the ordinary dotted-path lookup below.
 
 A fact can read a single observation before closure. A missing source, a missing key, or a path through a non-object gives `unknown`. A repeated source gives `unknown` even when every occurrence agrees. A JSON `null` at the leaf is a known value. This three-valued result follows the ordinary Boolean rules: `true || ambiguous_fact` is still `true`, while `ambiguous_fact == 1` is `unknown`. Referencing a fact registers its exact source as a degraded-instrumentation dependency even when the event is absent (§4).
@@ -245,6 +247,9 @@ A bare dotted path uses the longest prefix that matches a recorded event name in
 | `any(event, predicate)` | Evaluates the predicate per occurrence with `it.data` and `it.err` bound to that occurrence. One `true` decides `true`. Otherwise a false result requires reliable closure, healthy instrumentation for the name, and no unknown predicate results. A closed, healthy empty set returns `false`. |
 | `followed_by(event, minimum)` | Inside `any`, counts occurrences of `event` with `seq` strictly greater than the bound occurrence's. The positive integer literal `minimum` is satisfied once enough occurrences are observed. With a shortfall, `false` requires reliable closure and healthy instrumentation for the name, otherwise `unknown`. |
 | `sum(event, path)` | Exact sum of the numeric field values. Requires reliable closure and healthy instrumentation for the name. The empty set sums to zero. Missing, null, or non-numeric fields yield `unknown`. |
+| `min(event, path)` | Exact minimum of the numeric field values. Requires reliable closure and healthy instrumentation for the name. An empty set or a missing, null, or non-numeric field yields `unknown`. |
+| `max(event, path)` | Exact maximum of the numeric field values. Requires reliable closure and healthy instrumentation for the name. An empty set or a missing, null, or non-numeric field yields `unknown`. |
+| `abs(value)` | Exact absolute value of a numeric expression. An unknown or non-numeric operand yields `unknown`. |
 | `contains(text, fragment)` | Case-sensitive substring test. An empty string fragment is valid. Missing, null, or non-string operands yield `unknown`. |
 | `failed(event, ...)` | Takes one or more event names and is exactly `any(e1, it.err != null) or any(e2, it.err != null) or ...`. An occurrence with a non-null `err` decides `true` before closure. Otherwise `false` requires reliable closure and healthy instrumentation for every name, else `unknown`. Each name registers as a degraded-instrumentation dependency. |
 

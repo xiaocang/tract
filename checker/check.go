@@ -201,10 +201,18 @@ func prepareFacts(bindings FactBindings) (map[string]factNode, error) {
 
 // reservedName reports whether a fact or predicate name would collide with an
 // operator, literal, binding or built-in function of the expression syntax.
+var builtinNames = map[string]bool{
+	"exists": true, "count": true, "field": true, "any": true,
+	"followed_by": true, "sum": true, "min": true, "max": true,
+	"abs": true, "contains": true, "failed": true,
+}
+
 func reservedName(name string) bool {
+	if builtinNames[name] {
+		return true
+	}
 	switch name {
-	case "and", "or", "not", "in", "true", "false", "null", "it", "err",
-		"exists", "count", "field", "any", "followed_by", "sum", "contains", "failed":
+	case "and", "or", "not", "in", "true", "false", "null", "it", "err":
 		return true
 	}
 	return false
@@ -1338,6 +1346,11 @@ func walkExprRefs(n node, refs *exprRefs, seenPreds map[string]bool) {
 	case sumNode:
 		refs.hasOccur = true
 		refs.staticEvents = append(refs.staticEvents, x.event)
+	case extremaNode:
+		refs.hasOccur = true
+		refs.staticEvents = append(refs.staticEvents, x.event)
+	case absNode:
+		walk(x.value)
 	case anyNode:
 		refs.hasOccur = true
 		refs.staticEvents = append(refs.staticEvents, x.event)
