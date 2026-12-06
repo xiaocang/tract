@@ -113,7 +113,7 @@ func TestTimelineForbiddenFlagsAndIncompleteClosure(t *testing.T) {
 	}
 }
 
-func TestTimelineFramesBindStatusToHoverAndFocus(t *testing.T) {
+func TestFrameHoverBindsStatusToTheOverviewFrames(t *testing.T) {
 	events := []*checker.Event{sourceEvent("a", "step", "root", "svc/a.go", "Do", 3)}
 	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
@@ -121,16 +121,51 @@ func TestTimelineFramesBindStatusToHoverAndFocus(t *testing.T) {
 	}
 	script := string(svg)
 	for _, want := range []string{
-		"node.addEventListener('mouseenter', () => { showEventStatus(event, label, record); });",
-		"node.addEventListener('focus', () => { showEventStatus(event, label, record); });",
-		"node.addEventListener('mouseleave', () => { setStatus(message, null); });",
-		"node.addEventListener('blur', () => { setStatus(message, null); });",
+		"el.addEventListener('mouseenter', () => { showFrameStatus(id); });",
+		"el.addEventListener('focus', () => { showFrameStatus(id); });",
+		"el.addEventListener('mouseleave', () => { setStatus(message, null); });",
+		"el.addEventListener('blur', () => { setStatus(message, null); });",
 	} {
 		if !strings.Contains(script, want) {
-			t.Fatalf("timeline frame lost %q", want)
+			t.Fatalf("icicle frame lost %q", want)
 		}
 	}
 	if strings.Contains(script, "innerHTML") {
-		t.Fatal("timeline status must be built with DOM APIs")
+		t.Fatal("frame status must be built with DOM APIs")
+	}
+}
+
+func TestOverviewHasNoDrilldownAndKeepsItsControls(t *testing.T) {
+	root := &checker.Event{ID: "root", Name: "run", Kind: "scope", Seq: 1}
+	spawn := &checker.Event{ID: "spawn", Name: "begin", Kind: "spawn", ParentID: "root", Seq: 2}
+	end := &checker.Event{ID: "end", Name: "finish", Kind: "emit", ParentID: "spawn", Seq: 3}
+	scope := &checker.Subtree{ScopeID: "s", Root: root, Events: []*checker.Event{root, spawn, end}, Close: &checker.Close{Complete: true}}
+	evidence := &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scope}}
+	contract := &checker.Contract{Spec: checker.ContractSpec, Scope: "run", Invariants: []checker.Invariant{{ID: "order", Precedes: []string{"begin", "finish"}}}}
+	report, err := checker.Check(contract, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err := Render([]Input{{Evidence: evidence, Report: report, Contract: contract}}, ViewEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(svg)
+	for _, gone := range []string{
+		`id="drawer"`, `drawer-bg`, `drawer-title`, `drawer-close`, `drawer-json`,
+		`id="timeline-view"`, `timeline-link`, `timeline-caption`, `timeline-ghost`,
+	} {
+		if strings.Contains(page, gone) {
+			t.Fatalf("removed drill-down markup came back: %q", gone)
+		}
+	}
+	for _, kept := range []string{
+		`id="overview"`, `id="footer"`, `id="status-source"`,
+		`id="controls-view-mode"`, `id="controls-label-mode"`, `id="search"`,
+		`id="reset"`, `class="rule-filter"`,
+	} {
+		if !strings.Contains(page, kept) {
+			t.Fatalf("the removal dropped an interaction it had to keep: %q", kept)
+		}
 	}
 }

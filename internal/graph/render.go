@@ -18,7 +18,6 @@ const (
 	overviewTop  = 104
 	frameHeight  = 20
 	rowStride    = 22
-	drawerHeight = 260
 )
 
 type graphModel struct {
@@ -414,7 +413,7 @@ func Render(inputs []Input, view View) ([]byte, error) {
 	}
 	fmt.Fprintf(&body, `<text id="controls-view-mode" class="control" tabindex="0" role="button" x="772" y="22" aria-label="Toggle graph view mode">View: %s</text>`, viewLabel)
 	body.WriteString(`<text id="controls-label-mode" class="control" tabindex="0" role="button" x="878" y="22" aria-label="Toggle frame label mode">Label: Event</text>`)
-	fmt.Fprintf(&body, `<foreignObject id="status-box" x="12" y="%d" width="976" height="%d"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to inspect</div><div class="status-line source-line" id="status-source"></div></div></foreignObject>`, statusTop, statusHeight)
+	fmt.Fprintf(&body, `<foreignObject id="status-box" x="12" y="%d" width="976" height="%d"><div xmlns="http://www.w3.org/1999/xhtml" id="status" class="status-bar"><div class="status-line" id="status-summary">Click a frame to zoom</div><div class="status-line source-line" id="status-source"></div></div></foreignObject>`, statusTop, statusHeight)
 	fmt.Fprintf(&body, `<line class="toolbar-divider" x1="12" y1="%d" x2="988" y2="%d"/>`, overviewTop-6, overviewTop-6)
 	body.WriteString(`</g>`)
 	body.WriteString(`<g id="overview" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">`)
@@ -422,13 +421,6 @@ func Render(inputs []Input, view View) ([]byte, error) {
 	body.WriteString(`</g>`)
 	fmt.Fprintf(&body, `<g id="footer" data-top="%d" data-bottom="%d" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">`, footerTop, footerBottom)
 	body.Write(footer.Bytes())
-	body.WriteString(`</g>`)
-	fmt.Fprintf(&body, `<g id="drawer" visibility="hidden" transform="translate(0, %d)" data-height="%d">`, height, drawerHeight)
-	fmt.Fprintf(&body, `<rect class="drawer-bg" x="12" y="0" width="976" height="%d" rx="4" fill="#ffffff" stroke="#d0d7de"/>`, drawerHeight)
-	body.WriteString(`<text id="drawer-title" class="drawer-title" x="24" y="22"></text>`)
-	body.WriteString(`<text id="drawer-close" class="control drawer-close" tabindex="0" role="button" x="940" y="22">Close</text>`)
-	body.WriteString(`<line class="drawer-divider" x1="12" y1="32" x2="988" y2="32" stroke="#d0d7de"/>`)
-	fmt.Fprintf(&body, `<foreignObject id="drawer-body" x="20" y="38" width="960" height="%d"><div xmlns="http://www.w3.org/1999/xhtml" id="drawer-json" class="drawer-content"></div></foreignObject>`, drawerHeight-48)
 	body.WriteString(`</g>`)
 	body.WriteString(`<script type="application/json" id="graph-data"><![CDATA[`)
 	body.Write(encoded)

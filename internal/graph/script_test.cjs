@@ -198,28 +198,6 @@ test("indexStrings collects nested strings so search can reach them", () => {
   assert.deepEqual(strings, ["plain"]);
 });
 
-test("pretty re-indents JSON without changing its value", () => {
-  const input = '{"a":1,"b":[1,2],"c":{"d":"x"}}';
-  const output = js.pretty(input);
-  assert.deepEqual(JSON.parse(output), JSON.parse(input));
-  assert.ok(output.split("\n").length > 1, "must actually add line breaks");
-});
-
-test("pretty leaves braces inside strings alone", () => {
-  const input = '{"a":"}{\\"[]"}';
-  assert.deepEqual(JSON.parse(js.pretty(input)), JSON.parse(input));
-});
-
-test("record picks the event a reference points at", () => {
-  const scope = { events: [{ json: "first" }, { json: "second" }], close: "end", root: 1 };
-  assert.equal(js.record(scope, 0).json, "first");
-  assert.equal(js.record(scope, 1).json, "second");
-  assert.equal(js.record(scope, 5), null);
-  assert.equal(js.record({ events: [], close: "end" }, -1).json, "end");
-  assert.equal(js.record({ events: [{ json: "root" }], root: 0 }, -1).json, "root");
-  assert.equal(js.record({ events: [] }, -1), null);
-});
-
 test("isCodeFrame keys on the synthetic call marker, not on kind", () => {
   assert.equal(js.isCodeFrame({ synthetic: "call" }), true);
   assert.equal(js.isCodeFrame({ kind: "emit" }), false);
@@ -334,7 +312,7 @@ test("applyFrameLabel keeps all parts when the whole label fits", () => {
 });
 
 test("the module exports the surface these tests drive", () => {
-  for (const name of ["fit", "fitLabel", "truncatePart", "applyFrameLabel", "pretty", "sourceText"]) {
+  for (const name of ["fit", "fitLabel", "truncatePart", "applyFrameLabel", "sourceText"]) {
     assert.equal(typeof js[name], "function", `${name} must be exported`);
   }
 });

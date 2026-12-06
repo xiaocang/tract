@@ -4,13 +4,10 @@
   const files = model.files || [];
   const overview = document.getElementById('overview');
   const footer = document.getElementById('footer');
-  const drawer = document.getElementById('drawer');
-  const title = document.getElementById('drawer-title');
   const statusSummary = document.getElementById('status-summary');
   const statusSource = document.getElementById('status-source');
   const viewControl = document.getElementById('controls-view-mode');
   const labelControl = document.getElementById('controls-label-mode');
-  const box = document.getElementById('drawer-json');
   const ns = 'http://www.w3.org/2000/svg';
   const html = 'http://www.w3.org/1999/xhtml';
   const originalHeight = Number(svg.getAttribute('viewBox').split(/\s+/)[3]);
@@ -49,11 +46,10 @@
     elements[id] = el;
     base[id] = { y: Number(el.querySelector('rect').getAttribute('y')) };
   }
-  let zoom = null, selected = null, timeline = null, timelineGroup = null;
-  let query = '', raw = '', page = 0, rows = [], picker = null, trigger = null;
-  let message = 'Click a frame to inspect';
+  let zoom = null, selected = null;
+  let query = '', trigger = null;
+  let message = 'Click a frame to zoom';
   let labelMode = 'Event';
-  let timelineLabels = [];
   let geometry = [];
   let filterControl, ruleFilterControl, hideControl, proofControl, verdict = '', ruleFilter = '', hidePass = false, proofOnly = false;
   function activate(el, action) {
@@ -485,7 +481,7 @@
     return [...groups.values()].sort((a, b) => b.count - a.count || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   }
   function updateMessage() {
-    if (!query) { message = 'Click a frame to inspect'; }
+    if (!query) { message = 'Click a frame to zoom'; }
     else {
       const matched = new Set();
       frames.forEach(frame => refs(frame).forEach(ref => { if (matches(frame, ref)) matched.add(`${frame.file}:${ref.scope}`); }));
@@ -505,118 +501,9 @@
     const share = fmtNum(weight(frame)), self = fmtNum(visibleRefs.reduce((sum, ref) => sum + ref.self, 0));
     return `${name(frame)} ${frame.kind} · weight ${share} · ${total ? (100 * weight(frame) / total).toFixed(2) : '0'}% · self ${self} · ${scopeIDs.size} scopes · ${events.length} events · event errors ${count(2)} · close errors ${scopes.filter(scope => scope.closeError).length} · incomplete ${scopes.filter(scope => scope.incomplete).length} · ${countVerdict('FAIL')} FAIL/${countVerdict('INSUF')} INSUF/${countVerdict('PASS')} PASS/${countVerdict('unrated')} unrated · violations ${count(4)}${elements[id].dataset.unresolved ? ' · unresolved' : ''}${query ? ` · matched ${matched}/${scopeIDs.size} scopes` : ''}`;
   }
-  function pretty(input) {
-    let output = '', depth = 0, quoted = false, escaped = false;
-    for (let i = 0; i < input.length; i++) {
-      const c = input[i];
-      if (quoted) { output += c; if (escaped) escaped = false; else if (c === '\\') escaped = true; else if (c === '"') quoted = false; continue; }
-      if (c === '"') { quoted = true; output += c; }
-      else if (c === '{' || c === '[') { output += c; depth++; if (input[i + 1] !== '}' && input[i + 1] !== ']') output += '\n' + '  '.repeat(depth); }
-      else if (c === '}' || c === ']') { depth--; if (input[i - 1] !== '{' && input[i - 1] !== '[') output += '\n' + '  '.repeat(depth); output += c; }
-      else if (c === ',') output += ',\n' + '  '.repeat(depth);
-      else if (c === ':') output += ': ';
-      else output += c;
-    }
-    return output;
-  }
-  function button(label, action) {
-    const el = document.createElementNS(html, 'button'); el.type = 'button'; el.textContent = label;
-    el.className = 'drawer-button';
-    el.addEventListener('click', action); return el;
-  }
-  function copy() { if (raw) navigator.clipboard?.writeText(pretty(raw)); }
-  function record(scope, index) {
-    if (index >= 0) return scope.events[index] || null;
-    if (scope.close) return { json: scope.close };
-    if (scope.root >= 0) return scope.events[scope.root] || null;
-    return null;
-  }
-  function stackRow(index, frame) {
-    const row = document.createElementNS(html, 'div');
-    row.className = 'call-stack-row';
-    row.append(span('call-stack-index', `#${index}`));
-    const func = frame?.func || '';
-    const file = frame?.file || '';
-    const line = frame?.line > 0 ? frame.line : 0;
-    const loc = file ? (line > 0 ? `${file}:${line}` : file) : (line > 0 ? `line ${line}` : '');
-    if (!func && !loc) {
-      row.append(document.createTextNode(' '), span('call-stack-unknown', 'Unknown location'));
-      return row;
-    }
-    if (func) row.append(document.createTextNode(' '), span('call-stack-func', func));
-    if (loc) row.append(document.createTextNode(' '), span('call-stack-loc', loc));
-    return row;
-  }
-  function stackSection(src) {
-    const callers = src?.stack || [];
-    if (!callers.length && !src?.stack_truncated) return null;
-    const section = document.createElementNS(html, 'div');
-    section.className = 'call-stack';
-    const heading = document.createElementNS(html, 'div');
-    heading.className = 'call-stack-title';
-    heading.textContent = 'Call Stack';
-    section.append(heading);
-    const list = document.createElementNS(html, 'div');
-    list.className = 'call-stack-list';
-    list.append(stackRow(0, src));
-    callers.forEach((caller, i) => list.append(stackRow(i + 1, caller)));
-    section.append(list);
-    if (src.stack_truncated) {
-      const truncated = document.createElementNS(html, 'div');
-      truncated.className = 'call-stack-truncated';
-      truncated.textContent = 'Stack truncated';
-      section.append(truncated);
-    }
-    return section;
-  }
-  function showRecord(entry) {
-    raw = entry?.json || '';
-    const stackEl = stackSection(entry?.src);
-    if (timeline) {
-      const stackHost = box.querySelector('#timeline-stack');
-      if (stackHost) stackHost.replaceChildren(...(stackEl ? [stackEl] : []));
-      const pre = box.querySelector('#timeline-json');
-      if (pre) pre.textContent = raw ? pretty(raw) : 'No record to inspect';
-      return;
-    }
-    box.replaceChildren();
-    if (stackEl) box.append(stackEl);
-    const pre = document.createElementNS(html, 'pre'); pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; pre.textContent = raw ? pretty(raw) : 'No record to inspect';
-    box.append(pre, button('Copy JSON', copy), button('Back to occurrences', () => { raw = ''; showPage(); }));
-  }
-  function pagination(count, render) {
-    const previous = button('Previous', () => { page--; render(); }); previous.disabled = page === 0;
-    const next = button('Next', () => { page++; render(); }); next.disabled = (page + 1) * 25 >= count;
-    box.append(previous, document.createTextNode(` Page ${page + 1} · ${count} occurrences `), next);
-  }
-  function showPage() {
-    raw = ''; box.replaceChildren();
-    if (!rows.length) { box.textContent = 'No scopes match the filter'; return; }
-    pagination(rows.length, showPage);
-    const frame = frames[selected], code = isCodeFrame(frame);
-    for (const { ref, scope } of rows.slice(page * 25, page * 25 + 25)) {
-      const event = ref.event >= 0 ? JSON.parse(scope.events[ref.event].json) : null;
-      const root = scope.root >= 0 ? JSON.parse(scope.events[scope.root].json) : null;
-      const src = ref.event >= 0 ? scope.events[ref.event].src : null;
-      const test = typeof root?.data?.test === 'string' ? ` · ${root.data.test}` : '';
-      const origin = code ? stackLabel(frame, ref.line) : sourceSummary(src);
-      const row = document.createElementNS(html, 'div');
-      if (code) row.style.overflowWrap = 'anywhere';
-      row.textContent = `${scope.id} · ${scope.trace}${test}${event ? ` · ${event.id}` : ''}${origin ? ` · ${origin}` : ''}${query && matches(frame, ref) ? ' · match' : ''} `;
-      row.append(button('Inspect', () => showRecord(record(scope, ref.event))), button('Open scope', e => openTimeline(scope, ref.event, '', e.currentTarget)));
-      box.append(row);
-    }
-  }
-  function showDrawer() { drawer.setAttribute('visibility', 'visible'); resize(); }
-  function closeDrawer() { if (timeline) leaveTimeline(); drawer.setAttribute('visibility', 'hidden'); raw = ''; selected = null; picker = null; layout(); resize(); }
   function resize() {
-    const contentBottom = timeline ? timeline.bottom : currentFooterBottom;
-    const open = drawer.getAttribute('visibility') !== 'hidden';
-    const drawerTop = Math.max(Number(svg.dataset.overviewTop || 104), contentBottom + 20);
-    if (open) drawer.setAttribute('transform', `translate(0 ${drawerTop})`);
-    const height = open ? drawerTop + Number(drawer.dataset.height) : currentOverviewHeight;
-    svg.setAttribute('height', height); svg.setAttribute('viewBox', `0 0 1000 ${height}`);
-    const background = svg.querySelector('.background'); if (background) background.setAttribute('height', height);
+    svg.setAttribute('height', currentOverviewHeight); svg.setAttribute('viewBox', `0 0 1000 ${currentOverviewHeight}`);
+    const background = svg.querySelector('.background'); if (background) background.setAttribute('height', currentOverviewHeight);
   }
   function showFrameStatus(id) {
     const frame = frames[id];
@@ -650,129 +537,15 @@
   function cycleLabelMode() {
     labelMode = labelMode === 'Event' ? 'Signature' : 'Event';
     if (labelControl) labelControl.textContent = `Label: ${labelMode}`;
-    if (timeline) timelineLabels.forEach(update => update()); else relabel();
+    relabel();
   }
   function openFrame(id, source) {
-    leaveTimeline(); picker = null; raw = ''; selected = id; zoom = id; page = 0; trigger = source || elements[id];
-    const frame = frames[id], file = files[frame.file];
-    rows = refs(frame).map(ref => ({ ref, scope: file.scopes[ref.scope] })).sort((a, b) => a.ref.scope - b.ref.scope || a.ref.event - b.ref.event);
-    title.textContent = fit(summary(id), 860); title.setAttribute('aria-label', summary(id));
-    showPage(); showDrawer(); layout(); showFrameStatus(id);
-  }
-  function leaveTimeline() {
-    if (timelineGroup) timelineGroup.remove(); timelineGroup = null; timeline = null; raw = '';
-    overview.style.display = ''; footer.style.display = '';
+    selected = id; zoom = id; trigger = source || elements[id];
+    layout(); showFrameStatus(id);
   }
   function svgNode(tag, attrs = {}) { const el = document.createElementNS(ns, tag); for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value); return el; }
-  // Timeline frames are single events, so the status line shows that event and
-  // its merged (native or anchor backfilled) source instead of a frame summary.
-  function showEventStatus(event, label, record) {
-    const src = event.src || {};
-    const entry = { func: src.func || '', file: src.file || '', line: src.line || 0, count: 1 };
-    const card = entry.func ? sourceCard([entry], 0, []) : entry.file ? sourceCard([], 0, [entry]) : null;
-    setStatus(`${label} ${record.kind || ''}${event.seq ? ` · seq ${event.seq}` : ''}`.trim(), card);
-  }
-  function timelineLabel(event, data) {
-    const prefix = event.seq ? `${event.seq} ` : '';
-    const name = data.name || '(unnamed event)';
-    const func = event.src && event.src.func;
-    if (labelMode === 'Signature' && func) return prefix + func;
-    return prefix + name;
-  }
-  function timelineRootLabel(event, data, scope) {
-    const func = event.src && event.src.func;
-    if (labelMode === 'Signature' && func) return func;
-    return `${data.name || '(unnamed event)'} · ${data.kind || 'scope'} · ${scope.id}`;
-  }
-  function drawTimeline(scope, selectedRule) {
-    if (timeline) timeline.rule = selectedRule;
-    if (timelineGroup) timelineGroup.remove();
-    const group = svgNode('g', { id: 'timeline-view', 'font-family': 'ui-monospace,monospace', 'font-size': '11' });
-    svg.insertBefore(group, footer);
-    const links = scope.links || [], captions = links.filter(link => link.rule && link.rule === selectedRule && link.caption);
-    const rootY = Number(svg.dataset.overviewTop || 104), eventTop = rootY + 22 + (links.some(link => link.rule) ? Math.max(24, captions.length * 16 + 8) : 0);
-    const allNonRoot = (scope.events || []).map((event, index) => ({ event, index })).filter(item => item.index !== scope.root);
-    const events = proofOnly ? allNonRoot.filter(item => Boolean(item.event.flags & 8)) : allNonRoot;
-    const ghostSlots = scope.incomplete ? 1 : 0, slotWidth = 976 / Math.max(1, allNonRoot.length + ghostSlots), points = new Map();
-    let bottom = rootY + 20;
-    timelineLabels = [];
-    function frame(event, index, x, y, width, labelOf) {
-      let label = labelOf();
-      const record = JSON.parse(event.json), node = svgNode('g', { class: 'flame-frame timeline-frame', tabindex: '0', role: 'button', 'data-event-index': index, 'aria-label': `${label} ${record.kind || ''}` });
-      if (event.flags & 1) node.setAttribute('data-unresolved', 'true');
-      node.append(svgNode('rect', { x, y, width, height: 20 }));
-      node.style.setProperty('--seed', nameSeed(record.name || '(unnamed event)'));
-      node.style.setProperty('--depth', Math.min(event.slot ? event.slot[2] + 1 : 0, 6));
-      node.classList.toggle('plain', timeline.plain);
-      colorFrame(node, scope.verdict, 1, Boolean(event.flags & 4));
-      node.classList.toggle('incomplete', scope.incomplete);
-      const text = svgNode('text', { class: 'frame-label', x: x + 4, y: y + 14 });
-      node.append(text); group.append(node); fitLabel(text, label, width);
-      const tip = svgNode('title'); tip.textContent = label; node.append(tip);
-      timelineLabels.push(() => {
-        label = labelOf();
-        fitLabel(text, label, width); tip.textContent = label;
-        node.setAttribute('aria-label', `${label} ${record.kind || ''}`);
-      });
-      node.addEventListener('mouseenter', () => { showEventStatus(event, label, record); });
-      node.addEventListener('focus', () => { showEventStatus(event, label, record); });
-      node.addEventListener('mouseleave', () => { setStatus(message, null); });
-      node.addEventListener('blur', () => { setStatus(message, null); });
-      activate(node, () => showRecord(event)); points.set(index, { x: x + width / 2, y: y + 10 }); bottom = Math.max(bottom, y + 20);
-    }
-    if (scope.root >= 0) { const event = scope.events[scope.root], data = JSON.parse(event.json); frame(event, scope.root, 12, rootY, 976, () => timelineRootLabel(event, data, scope)); }
-    events.forEach(({ event, index }) => { const slot = event.slot || [0, 0, 0], data = JSON.parse(event.json); frame(event, index, 12 + slot[0] * slotWidth, eventTop + slot[2] * 22, (slot[1] - slot[0] + 1) * slotWidth, () => timelineLabel(event, data)); });
-    if (ghostSlots) { group.append(svgNode('rect', { class: 'timeline-ghost', x: 12 + events.length * slotWidth, y: eventTop, width: slotWidth, height: 20, fill: '#FFF1C2', stroke: '#BF8700', 'stroke-dasharray': '4 2' })); bottom = Math.max(bottom, eventTop + 20); }
-    links.forEach(link => {
-      if (link.rule && link.rule !== selectedRule) return;
-      const from = points.get(link.from), to = points.get(link.to); if (!from || !to) return;
-      let cx = (from.x + to.x) / 2; if (from.x === to.x) cx = Math.max(12, Math.min(988, cx + (cx < 500 ? 64 : -64)));
-      const cy = Math.max(rootY + 20, Math.min(from.y, to.y) - 14);
-      const kindClass = link.rule ? (link.status === 'FAIL' ? 'status-fail' : link.status === 'INSUF' ? 'status-insuf' : 'status-pass') : 'async';
-      const path = svgNode('path', { class: `timeline-link ${kindClass}`, d: `M ${from.x} ${from.y} Q ${cx} ${cy} ${to.x} ${to.y}`, 'marker-end': 'url(#rule-arrow)' });
-      group.append(path);
-      if (link.rule && link.caption) {
-        const text = svgNode('text', { class: `timeline-caption ${kindClass}`, x: 16, y: rootY + 36 + captions.indexOf(link) * 16 });
-        group.append(text); fitLabel(text, link.caption, 968);
-        const tip = svgNode('title'); tip.textContent = link.caption; text.append(tip);
-      }
-    });
-    timelineGroup = group; timeline.bottom = bottom; resize();
-  }
-  function showPicker() {
-    raw = ''; box.replaceChildren(); title.textContent = fit(`${picker.rule} · ${picker.scopes.length} eligible scopes`, 860);
-    pagination(picker.scopes.length, showPicker);
-    picker.scopes.slice(page * 25, page * 25 + 25).forEach(scope => box.append(button(`Open scope ${scope.id}`, e => openTimeline(scope, -1, picker.rule, e.currentTarget))));
-  }
-  function openTimeline(scope, index = -1, rule = '', source = null) {
-    const returnFocus = source || document.activeElement;
-    const returnIndex = returnFocus?.parentNode ? [...box.querySelectorAll('button')].indexOf(returnFocus) : -1;
-    const plain = selected !== null && elements[selected].classList.contains('plain');
-    leaveTimeline(); timeline = { scope, plain, bottom: 70, returnFocus, returnIndex };
-    overview.style.display = 'none'; footer.style.display = 'none';
-    title.textContent = fit(`Scope ${scope.id} · ${scope.verdict || 'unrated'}`, 860);
-    const back = button('Back to graph', () => {
-      const focus = timeline.returnFocus, returnIndex = timeline.returnIndex; leaveTimeline();
-      if (picker) { showPicker(); showDrawer(); } else if (selected !== null) { title.textContent = fit(summary(selected), 860); showPage(); showDrawer(); } else closeDrawer();
-      layout(); resize();
-      const replacement = returnIndex >= 0 ? box.querySelectorAll('button')[returnIndex] : null;
-      if (focus?.isConnected) focus.focus(); else if (replacement) replacement.focus(); else if (trigger?.isConnected) trigger.focus();
-    });
-    box.replaceChildren(back);
-    const selector = document.createElementNS(html, 'select'); selector.className = 'control-select'; selector.setAttribute('aria-label', 'Rule overlay');
-    function option(label, value) { const el = document.createElementNS(html, 'option'); el.value = value; el.textContent = label; selector.append(el); }
-    option('No rule overlay', ''); [...new Set((scope.links || []).filter(link => link.rule).map(link => link.rule))].forEach(id => option(id, id));
-    selector.value = rule; selector.addEventListener('change', () => drawTimeline(scope, selector.value)); box.append(selector);
-    if (scope.root >= 0) box.append(button('Scope root', () => showRecord(scope.events[scope.root])));
-    if (scope.close) box.append(button('Close record', () => showRecord({ json: scope.close }))); else box.append(document.createTextNode(' No close record '));
-    if (scope.ghost) { const ghost = document.createElementNS(html, 'div'); ghost.textContent = scope.ghost; box.append(ghost); }
-    const stack = document.createElementNS(html, 'div'); stack.id = 'timeline-stack';
-    const pre = document.createElementNS(html, 'pre'); pre.id = 'timeline-json'; pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; box.append(stack, pre, button('Copy JSON', copy));
-    showRecord(record(scope, index)); drawTimeline(scope, rule); showDrawer(); setStatus(`Scope ${scope.id} timeline`, null);
-    back.focus();
-  }
   function reset() {
-    const focus = trigger; leaveTimeline(); zoom = null; query = ''; closeDrawer();
+    const focus = trigger; zoom = null; query = '';
     verdict = ''; ruleFilter = ''; hidePass = false; proofOnly = false;
     if (ruleFilterControl) ruleFilterControl.value = '';
     syncFilterControls();
@@ -785,7 +558,7 @@
   const zoomOut = control('Zoom out', 694, () => {
     const previous = zoom;
     zoom = null;
-    closeDrawer(); updateMessage();
+    updateMessage();
     elements[previous]?.focus();
   });
   function bindFrame(el, id) {
@@ -879,7 +652,7 @@
   }
   function switchView(nextView) {
     if (nextView === activeView) return;
-    leaveTimeline(); zoom = null; selected = null; picker = null; raw = ''; closeDrawer();
+    zoom = null; selected = null;
     for (const el of viewState[activeView].elements) if (el) el.style.display = 'none';
     activeView = nextView;
     const state = viewState[activeView];
@@ -898,14 +671,13 @@
   }
   activate(document.getElementById('search'), () => {
     const value = window.prompt('Search frames and evidence', query); if (value === null) return;
-    const next = value.toLowerCase(); if (next !== query) { query = next; leaveTimeline(); zoom = null; closeDrawer(); }
+    const next = value.toLowerCase(); if (next !== query) { query = next; zoom = null; }
     layout(); updateMessage(); resize();
   });
   activate(document.getElementById('reset'), reset);
   activate(document.getElementById('theme'), () => svg.classList.toggle('dark'));
   if (viewControl) activate(viewControl, () => switchView(activeView === 'events' ? 'stack' : 'events'));
   if (labelControl) activate(labelControl, cycleLabelMode);
-  activate(document.getElementById('drawer-close'), closeDrawer);
   function syncFilterControls() {
     if (!filterControl) return;
     filterControl.value = verdict;
@@ -938,7 +710,7 @@
       option.value = value; option.textContent = value || 'All scopes'; filterControl.append(option);
     }
     verdictHost.append(filterControl); document.getElementById('controls').append(verdictHost);
-    function changed() { leaveTimeline(); zoom = null; closeDrawer(); layout(); updateMessage(); syncFilterControls(); }
+    function changed() { zoom = null; layout(); updateMessage(); syncFilterControls(); }
     ruleFilterControl.addEventListener('change', () => { ruleFilter = ruleFilterControl.value; if (ruleFilter && !verdict) verdict = 'PASS'; changed(); });
     filterControl.addEventListener('change', () => { verdict = filterControl.value; hidePass = false; changed(); });
     hideControl = control('Hide PASS', 528, () => { hidePass = !hidePass; ruleFilter = ''; verdict = ''; ruleFilterControl.value = ''; changed(); });
@@ -946,16 +718,14 @@
     syncFilterControls();
   }
   document.querySelectorAll('.rule-filter').forEach(el => activate(el, () => {
-    const file = files[Number(el.dataset.file)], rule = el.dataset.rule;
-    const scopes = file.scopes.filter(scope => visible(file, scope) && (scope.links || []).some(link => link.rule === rule));
-    leaveTimeline(); zoom = null; closeDrawer(); layout(); trigger = el;
-    if (!scopes.length) { message = 'No unambiguous event relationships available'; setStatus(message, null); return; }
-    picker = { rule, scopes }; page = 0; showPicker(); showDrawer(); message = `${scopes.length} eligible scopes for ${rule}`; setStatus(message, null);
+    const rule = el.dataset.rule;
+    trigger = el;
+    ruleFilterControl.value = rule;
+    ruleFilterControl.dispatchEvent(new Event('change'));
   }));
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); reset(); }
     else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); document.getElementById('search').dispatchEvent(new MouseEvent('click')); }
-    else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && raw && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) copy();
   });
   layout();
 
@@ -966,7 +736,7 @@
   if (typeof module !== 'undefined') {
     module.exports = {
       visible, isCodeFrame, name, nameSeed, fit, signatureText, stackLabelParts, stackLabel,
-      commonStackLine, indexStrings, sourceText, baseName, shortFile, sourceSummary, pretty, record,
+      commonStackLine, indexStrings, sourceText, baseName, shortFile, sourceSummary,
       fitLabel, truncatePart, applyFrameLabel,
     };
   }
