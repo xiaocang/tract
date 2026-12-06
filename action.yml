@@ -38,10 +38,22 @@ outputs:
   verdict:
     description: PASS, FAIL, INSUF, or ERROR.
     value: ${{ steps.check.outputs.verdict }}
+  runner-path:
+    description: Whether tract was downloaded or built from source.
+    value: ${{ steps.prepare.outputs.runner-path }}
 runs:
   using: composite
   steps:
+    - name: Select tract executable
+      id: prepare
+      shell: bash
+      env:
+        TRACT_ACTION_ROOT: ${{ github.action_path }}
+        TRACT_ACTION_REF: ${{ github.action_ref }}
+        TRACT_ACTION_REPOSITORY: ${{ github.action_repository }}
+      run: bash "$TRACT_ACTION_ROOT/scripts/prepare-action-tract.sh"
     - uses: actions/setup-go@v5
+      if: steps.prepare.outputs.runner-path == 'build'
       with:
         go-version-file: ${{ github.action_path }}/go.mod
         cache: 'false'
@@ -58,6 +70,8 @@ runs:
         TRACT_FORMAT: ${{ inputs.format }}
         TRACT_EXPECT_EXIT_CODE: ${{ inputs.expect-exit-code }}
         TRACT_SRC_HYGIENE: ${{ inputs.src-hygiene }}
+        TRACT_RUNNER_PATH: ${{ steps.prepare.outputs.runner-path }}
+        TRACT_DOWNLOADED_BINARY: ${{ steps.prepare.outputs.binary }}
       run: |
         set -euo pipefail
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
@@ -79,7 +93,11 @@ runs:
         fi
         work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
         trap 'rm -rf -- "$work"' EXIT
-        bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"
+        if [ "$TRACT_RUNNER_PATH" = download ]; then
+          cp "$TRACT_DOWNLOADED_BINARY" "$work/tract"
+        else
+          bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"
+        fi
         args=(check "$TRACT_CONTRACT" "$TRACT_EVIDENCE")
         if [ -n "$TRACT_DIALECT_DIR" ]; then args+=(--dialect-dir "$TRACT_DIALECT_DIR"); fi
         if [ -n "$TRACT_SVG" ]; then args+=(--svg "$TRACT_SVG"); fi

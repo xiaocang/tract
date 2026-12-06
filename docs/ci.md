@@ -34,8 +34,15 @@ Optional inputs mirror the CLI flags:
     path: ${{ runner.temp }}/report.svg
 ```
 
-The action builds the CLI from its own checkout and runs `tract check` in the
-caller workspace. Relative input paths therefore resolve against the calling
+For exact `vX.Y.Z` release refs such as `@v1.0.0`, the action attempts to download the
+corresponding release archive, verifies its checksum and checks the binary's
+reported version. A missing archive falls back to building from the action
+checkout. Moving tags such as `@v1`, branches, and local actions also build
+from source. A checksum or version mismatch fails the step. The `runner-path`
+output is `download` or `build`. Checksums and reported versions do not prove
+that a movable tag still points to the commit used to build the archive.
+
+The action runs `tract check` in the caller workspace. Relative input paths therefore resolve against the calling
 repository, not the action. The step fails with the CLI's exit code: 1 for a
 failed verdict, 2 for insufficient evidence, 3 for invalid input.
 

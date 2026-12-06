@@ -22,6 +22,8 @@ jobs:
         run: node --test scripts/check-summary.test.cjs
       - name: Check the graph script
         run: node --test internal/graph/script_test.cjs
+      - name: Check release selection and verification
+        run: bash scripts/prepare-action-tract.test.sh
 
   action:
     runs-on: ubuntu-latest
@@ -34,10 +36,16 @@ jobs:
         run: go test ./internal/cli -run TestSelfCheckSamples -count=1
         env:
           TRACT_WRITE_SELF_CHECK_EVIDENCE: "1"
-      - uses: ./
+      - id: local-action
+        uses: ./
         with:
           contract: examples/self-check.tract.yaml
           evidence: examples/self-check-all.jsonl
+      - name: Verify local action builds from source
+        shell: bash
+        env:
+          RUNNER_PATH: ${{ steps.local-action.outputs.runner-path }}
+        run: test "$RUNNER_PATH" = build
       - name: Check the source example with a built-in dialect
         uses: ./
         with:
