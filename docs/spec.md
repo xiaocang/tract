@@ -61,7 +61,7 @@ An executable contract is a single YAML mapping document with unique, known keys
 | `rules` | Optional sequence of decision rules. |
 | `invariants` | Optional sequence of independent checks. |
 | `dialect` | Optional runtime dialect name (§3.3). Sugar invariants are expanded before the checks above apply. |
-| `anchors` | Optional mapping of event name to anchor signature string. Requires `dialect` and takes no part in verdicts. |
+| `anchors` | Optional compatibility mapping of event name to anchor signature string; see [Appendix A](#appendix-a-source-anchors-compatibility). A native `event.src` is the main path. |
 | `behavior_ref` | Optional list of `"<behavior file>#<rule id>"` references to the behavior rules this contract implements. Takes no part in verdicts; `tract lint` verifies every reference resolves. |
 
 At least one rule or invariant is required. Their IDs share one namespace and must match `^[a-z][a-z0-9_]*$`.
@@ -104,7 +104,7 @@ A dialect describes a runtime or execution model, not a programming language or 
 | Dialect key | Meaning |
 | --- | --- |
 | `sugar_primitives` | Named sugar invariants and the kernel primitive each one expands to. |
-| `anchor_pattern` | Optional source anchor regular expression. Omitting it inherits `^(?P<file>.+?)::(?P<func>.+?)(?::(?P<line>[0-9]+))?$`. |
+| `anchor_pattern` | Optional source anchor regular expression, used only by the compatibility path in [Appendix A](#appendix-a-source-anchors-compatibility). |
 | `default_timing` | Display-only producer metadata. It never reaches the checker. |
 
 A dialect can never change the verdict rules. It cannot add a primitive, and `desugar_to` must name one of the eight kernel primitives in §3.2. A contract that declares `dialect` has its sugar invariants expanded into those primitives, and the expanded document must still pass every rule in §3.2.
@@ -125,9 +125,9 @@ invariants:
 
 That invariant is exactly equivalent to `async_from: service.worker.request` with `target: service.worker.response`. Sugar is an authoring convenience inside one runtime; the kernel remains the only thing that decides a verdict. A sugar name may not reuse a kernel key (`id`, `when`, `requires`, `forbids`, `precedes`, `preserve`, `from`, `to`, `count`, `bound`, `on_error`, `async_from`, `target`, `assert`), and a sugar may not expand into another sugar.
 
-`anchors` maps an event name to a source signature parsed with the dialect's `anchor_pattern`, for example `src/edge/rate_limit.go::(*RateLimiter).Allow:84`. Anchors and `event.src` are display overlays: they never reach `checker.Check`, never change a verdict, a weight or a fold key. A native `event.src` always wins; an anchor only fills the fields the evidence left empty, and an anchor that does not match the pattern is ignored rather than failed.
+Source traceability is carried by a native `event.src` on each emitted event, and `--src-hygiene` enforces it: `portable` rejects absolute paths, backslashes and `.`/`..` segments, and `strict` additionally requires every `emit` event to name its source. Contracts written before `event.src` existed may map event names to signatures with `anchors`; that mapping is a compatibility path kept in [Appendix A](#appendix-a-source-anchors-compatibility) and does not change how a contract is written today.
 
-A contract and a dialect file are each exactly one YAML document. A second document is a contract or configuration error (exit code `3`) rather than silently ignored, including when the desugar pass re-encodes the contract. `dialect` and every anchor value must be strings: `dialect: 123` or `anchors: { work: true }` is rejected instead of being coerced to text. `anchors` needs a `dialect`, and the JSON Schema and the checker both reject `anchors` without one, even when the mapping is empty.
+A contract and a dialect file are each exactly one YAML document. A second document is a contract or configuration error (exit code `3`) rather than silently ignored, including when the desugar pass re-encodes the contract. `dialect` must be a string: `dialect: 123` is rejected instead of being coerced to text. Anchor value typing and the `anchors`-requires-`dialect` rule stay in [Appendix A](#appendix-a-source-anchors-compatibility), where they remain normative.
 
 `behavior_ref` links an executable contract to the prose it implements without letting the prose decide anything. Each entry names a behavior contract file and one rule id in it, separated by `#`, resolved relative to the executable contract. `tract check` and `tract graph` ignore the field entirely: the same contract and evidence produce the same exit code, the same verdicts and the same `--format json` document with or without it. `tract lint` is the only reader, and it is strict in three distinct ways, because a typo in an early path and a renamed rule send the reader to different files:
 
@@ -139,7 +139,7 @@ A contract and a dialect file are each exactly one YAML document. A second docum
 
 Every bad entry in a contract is reported in one run rather than stopping at the first, so one edit fixes them all. The behavior contract is the only authority for rule ids: an executable contract may only reference ids, never define them.
 
-The [source example](../examples/source/source.tract.yaml) is a `service` contract with anchors, checked against evidence that carries a native `src` in one scope and only partial metadata in the other. The [order example](../examples/order.tract.yaml) carries a `behavior_ref` pointing at [order.behavior.yaml](../examples/order.behavior.yaml).
+The [source example](../examples/source/source.tract.yaml) is a `service` contract checked against evidence whose emitted events carry a native `src`. A contract that instead uses the compatibility mapping from [Appendix A](#appendix-a-source-anchors-compatibility) is shown in the [anchors example](../examples/source/anchors.tract.yaml). The [order example](../examples/order.tract.yaml) carries a `behavior_ref` pointing at [order.behavior.yaml](../examples/order.behavior.yaml).
 
 ## 4. Evaluation and verdicts
 
@@ -289,4 +289,16 @@ The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands wri
 
 The exit codes are the same in both formats, so a script can branch on the code and read the document only when it needs to know which rule and which scope to look at. Every exit code `3` case writes no document: a usage error, an invalid contract, unreadable evidence, or a failed `--svg` write reports on stderr instead. The document is only written once the whole command has succeeded, so its root `code` is always the exit code the process returns.
 
-`tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect` or `anchors` is loaded and validated even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
+`tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect`, and any `anchors` it validates, is loaded even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
+
+## Appendix A. Source anchors (compatibility)
+
+This appendix is normative. It records the `anchors` and `anchor_pattern` mechanism, which remains supported so that contracts written before native `event.src` keep running unchanged. A new contract should carry a native `event.src` on each emitted event and rely on `tract check --src-hygiene` (§6) instead of reaching for anchors.
+
+`anchors` maps an event name to a source signature parsed with the dialect's `anchor_pattern`, for example `src/edge/rate_limit.go::(*RateLimiter).Allow:84`. Anchors and `event.src` are display overlays: they never reach `checker.Check`, never change a verdict, a weight or a fold key. A native `event.src` always wins; an anchor only fills the fields the evidence left empty, and an anchor that does not match the pattern is ignored rather than failed.
+
+Omitting `anchor_pattern` in a dialect inherits `^(?P<file>.+?)::(?P<func>.+?)(?::(?P<line>[0-9]+))?$`.
+
+Every anchor value must be a string: `anchors: { work: true }` is rejected instead of being coerced to text. `anchors` needs a `dialect`, and the JSON Schema and the checker both reject `anchors` without one, even when the mapping is empty.
+
+`anchors` is an overlay, not a checker input: dropping every anchor from a contract may change what the SVG displays but never changes an exit code, a verdict or a `--format json` document.
