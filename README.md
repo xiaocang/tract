@@ -71,7 +71,7 @@ frame with white text marks an observed forbidden event. Unrated branches
 use stable blue-gray shades derived from the event name.
 
 Open an SVG in a browser for interactive event and stack views. Search with
-`/`, reset with `Esc`, and select a frame to inspect its evidence. See
+`/`, reset with `Esc`, and select a frame to zoom into it. See
 [dialects and sugar](docs/spec.md#33-dialects-and-sugar) for contract helpers.
 
 ```text
