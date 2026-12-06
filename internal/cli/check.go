@@ -200,6 +200,15 @@ func annotateRuleLine(data []byte, err error) error {
 	seen := map[string]location{}
 	for index := 0; index+1 < len(root.Content); index += 2 {
 		key, value := root.Content[index], root.Content[index+1]
+		if (key.Value == "facts" || key.Value == "predicates") && value.Kind == yaml.MappingNode {
+			kind := strings.TrimSuffix(key.Value, "s")
+			for field := 0; field+1 < len(value.Content); field += 2 {
+				name := value.Content[field]
+				if strings.HasPrefix(err.Error(), fmt.Sprintf("%s name %q is reserved", kind, name.Value)) {
+					return fmt.Errorf("line %d: %w", name.Line, err)
+				}
+			}
+		}
 		kind := ""
 		switch key.Value {
 		case "rules":

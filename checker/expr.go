@@ -380,6 +380,50 @@ func (n sumNode) eval(c *evalCtx) (any, resolve) {
 	return total, resolveFound
 }
 
+type extremaNode struct {
+	op    string
+	event string
+	path  []string
+}
+
+func (n extremaNode) eval(c *evalCtx) (any, resolve) {
+	if c == nil || c.sub == nil || !c.sub.Closed() || c.degraded[n.event] {
+		return nil, resolveMissing
+	}
+	var result *big.Rat
+	for _, event := range c.named(n.event) {
+		value, status := walk(event.Data, n.path)
+		if status != resolveFound {
+			return nil, resolveMissing
+		}
+		number, ok := numeric(value)
+		if !ok {
+			return nil, resolveMissing
+		}
+		if result == nil || (n.op == "min" && number.Cmp(result) < 0) || (n.op == "max" && number.Cmp(result) > 0) {
+			result = number
+		}
+	}
+	if result == nil {
+		return nil, resolveMissing
+	}
+	return result, resolveFound
+}
+
+type absNode struct{ value node }
+
+func (n absNode) eval(c *evalCtx) (any, resolve) {
+	value, status := n.value.eval(c)
+	if status != resolveFound {
+		return nil, status
+	}
+	number, ok := numeric(value)
+	if !ok {
+		return nil, resolveMissing
+	}
+	return new(big.Rat).Abs(number), resolveFound
+}
+
 type containsNode struct {
 	text, fragment node
 }
@@ -935,7 +979,7 @@ func (p *parser) parsePrimary() (node, error) {
 				return existsNode{evName}, nil
 			}
 			return countNode{evName}, nil
-		case "field", "sum":
+		case "field", "sum", "min", "max":
 			p.next()
 			if _, err := p.expect(tokLParen, "'('"); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
@@ -958,7 +1002,23 @@ func (p *parser) parsePrimary() (node, error) {
 			if name == "field" {
 				return fieldNode{event: evName, path: segs}, nil
 			}
-			return sumNode{event: evName, path: segs}, nil
+			if name == "sum" {
+				return sumNode{event: evName, path: segs}, nil
+			}
+			return extremaNode{op: name, event: evName, path: segs}, nil
+		case "abs":
+			p.next()
+			if _, err := p.expect(tokLParen, "'('"); err != nil {
+				return nil, fmt.Errorf("abs: %w", err)
+			}
+			value, err := p.parseOr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(tokRParen, "')'"); err != nil {
+				return nil, fmt.Errorf("abs: %w", err)
+			}
+			return absNode{value: value}, nil
 		case "any":
 			p.next()
 			if _, err := p.expect(tokLParen, "'('"); err != nil {
@@ -1170,6 +1230,8 @@ func validateExprBindings(n node, allowErr, inAny bool) error {
 		return validateExprBindings(x.pred, allowErr, true)
 	case predicateNode:
 		return nil // validated as a scope-level expression when it was compiled
+	case absNode:
+		return validateExprBindings(x.value, allowErr, inAny)
 	case notNode:
 		return validateExprBindings(x.x, allowErr, inAny)
 	case andNode:
@@ -1212,6 +1274,10 @@ func describeNode(n node) string {
 		return fmt.Sprintf("field(%s, %s)", x.event, strings.Join(x.path, "."))
 	case sumNode:
 		return fmt.Sprintf("sum(%s, %s)", x.event, strings.Join(x.path, "."))
+	case extremaNode:
+		return fmt.Sprintf("%s(%s, %s)", x.op, x.event, strings.Join(x.path, "."))
+	case absNode:
+		return "abs(...)"
 	case anyNode:
 		return fmt.Sprintf("any(%s, ...)", x.event)
 	case followedByNode:
