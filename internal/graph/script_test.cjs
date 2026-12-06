@@ -102,6 +102,29 @@ globalThis.MouseEvent = globalThis.Event;
 
 const js = require(path.join(__dirname, "script.js"));
 
+test("source aggregation follows surviving references and mixed lines", () => {
+  const frame = { sources: [
+    { func: "run", file: "a.go" },
+    { file: "b.go" },
+    { func: "other", file: "c.go" },
+  ] };
+  const refs = [
+    { event: 0, source: 1, sourceLine: 7 },
+    { event: 1, source: 1, sourceLine: 9 },
+    { event: 2, source: 2, sourceLine: 4 },
+    { event: 3 },
+    { event: 4, source: 3, sourceLine: 3 },
+    { event: -1 },
+  ];
+  const all = js.aggregateSources(frame, refs);
+  assert.deepEqual(all.signatures.map(({ func, line, count }) => [func, line, count]), [["run", 0, 2], ["other", 3, 1]]);
+  assert.deepEqual(all.files.map(({ file, line, count }) => [file, line, count]), [["b.go", 4, 1]]);
+  assert.equal(all.unannotated, 2);
+  const filtered = js.aggregateSources(frame, [refs[0], refs[2]]);
+  assert.deepEqual(filtered.signatures.map(({ func, line, count }) => [func, line, count]), [["run", 7, 1]]);
+  assert.equal(filtered.unannotated, 1);
+});
+
 // --- pure string and structure helpers -------------------------------------
 
 test("fit truncates to the width it is given and marks the cut", () => {
