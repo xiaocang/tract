@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: order.flow
+description: Compatibility backfill for historical evidence, using the built-in `service` dialect.
+dialect: service
+# Anchors fill missing source metadata for display; native event.src wins.
+# native_pay uses svc/native_pay.go instead of the pay.submit anchor below.
+anchors:
+  cart.open: "svc/cart.go::Cart.Open:22"
+  pay.submit: "svc/anchored_pay.go::(*Pay).SubmitFromAnchor:84"
+  order.flow: "svc/order.go::(*Order).Run:10"
+invariants:
+  - id: rate_cap
+    when: "exists(pay.submit)"
+    count: pay.submit
+    bound: "<= 1"
