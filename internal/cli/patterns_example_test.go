@@ -14,6 +14,7 @@ func TestPatternExamplesMatchTheDocumentedVerdicts(t *testing.T) {
 	root := filepath.Join("..", "..", "examples", "patterns")
 	cases := []struct {
 		name    string
+		dir     string
 		args    []string
 		code    int
 		outputs []string
@@ -43,6 +44,41 @@ func TestPatternExamplesMatchTheDocumentedVerdicts(t *testing.T) {
 			outputs: []string{`assert "threshold_before == threshold_after" could not be evaluated`},
 		},
 		{
+			name:    "sampled measurements inside the bound pass",
+			dir:     "sampled-measurements",
+			args:    []string{"check", "jitter.tract.yaml", "frames-ok.jsonl"},
+			code:    0,
+			outputs: []string{"PASS height_jitter_within_2px"},
+		},
+		{
+			name:    "a shrinking frame fails the two-sided bound",
+			dir:     "sampled-measurements",
+			args:    []string{"check", "jitter.tract.yaml", "frames-shrank.jsonl"},
+			code:    1,
+			outputs: []string{"FAIL height_jitter_within_2px", "evaluated to false"},
+		},
+		{
+			name:    "no samples is insufficient, not zero",
+			dir:     "sampled-measurements",
+			args:    []string{"check", "jitter.tract.yaml", "frames-no-samples.jsonl"},
+			code:    2,
+			outputs: []string{"INSUF height_jitter_within_2px", "could not be evaluated"},
+		},
+		{
+			name:    "a sample without the measured field is insufficient",
+			dir:     "sampled-measurements",
+			args:    []string{"check", "jitter.tract.yaml", "frames-missing-field.jsonl"},
+			code:    2,
+			outputs: []string{"INSUF height_jitter_within_2px", "could not be evaluated"},
+		},
+		{
+			name:    "a one-sided bound passes the same shrinking frames",
+			dir:     "sampled-measurements",
+			args:    []string{"check", "max-only.tract.yaml", "frames-shrank.jsonl"},
+			code:    0,
+			outputs: []string{"PASS height_growth_within_2px"},
+		},
+		{
 			name:    "a zero-parameter macro checks another contract's events",
 			args:    []string{"check", "order-macro.tract.yaml", "error.jsonl", "--dialect-dir", "local"},
 			code:    1,
@@ -54,6 +90,9 @@ func TestPatternExamplesMatchTheDocumentedVerdicts(t *testing.T) {
 			dir := filepath.Join(root, "preserve-vs-split")
 			if strings.Contains(tc.args[1], "macro") {
 				dir = filepath.Join(root, "dialect-granularity")
+			}
+			if tc.dir != "" {
+				dir = filepath.Join(root, tc.dir)
 			}
 			args := append([]string(nil), tc.args...)
 			args[1] = filepath.Join(dir, args[1])

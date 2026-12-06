@@ -1,0 +1,4 @@
+{"type": "meta", "spec": "tract-evidence/0.1", "run_id": "frames-missing-field", "sdk": "example/0.1", "ts": 0}
+{"type": "event", "id": "window.session", "trace_id": "t_jitter", "scope_id": "window.session", "seq": 1, "name": "window.session", "kind": "scope"}
+{"type": "event", "id": "frame2", "parent_id": "window.session", "trace_id": "t_jitter", "scope_id": "window.session", "seq": 2, "name": "window.frame", "kind": "emit", "data": {"height_px": 320}}
+{"type": "close", "trace_id": "t_jitter", "scope_id": "window.session", "complete": true, "pending_async": 0}
