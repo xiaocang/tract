@@ -139,7 +139,7 @@ A contract and a dialect file are each exactly one YAML document. A second docum
 
 Every bad entry in a contract is reported in one run rather than stopping at the first, so one edit fixes them all. The behavior contract is the only authority for rule ids: an executable contract may only reference ids, never define them.
 
-The [source example](../examples/source/source.tract.yaml) is a `service` contract checked against evidence whose emitted events carry a native `src`. The same example also shows the compatibility mapping from [Appendix A](#appendix-a-source-anchors-compatibility) backfilling a scope whose evidence carries only partial metadata. The [order example](../examples/order.tract.yaml) carries a `behavior_ref` pointing at [order.behavior.yaml](../examples/order.behavior.yaml).
+The [source example](../examples/source/source.tract.yaml) is a `service` contract checked against evidence whose emitted events carry a native `src`. A contract that instead uses the compatibility mapping from [Appendix A](#appendix-a-source-anchors-compatibility) is shown in the [anchors example](../examples/source/anchors.tract.yaml). The [order example](../examples/order.tract.yaml) carries a `behavior_ref` pointing at [order.behavior.yaml](../examples/order.behavior.yaml).
 
 ## 4. Evaluation and verdicts
 
