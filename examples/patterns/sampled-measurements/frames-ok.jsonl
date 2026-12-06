@@ -1,0 +1,6 @@
+{"type": "meta", "spec": "tract-evidence/0.1", "run_id": "frames-ok", "sdk": "example/0.1", "ts": 0}
+{"type": "event", "id": "window.session", "trace_id": "t_jitter", "scope_id": "window.session", "seq": 1, "name": "window.session", "kind": "scope"}
+{"type": "event", "id": "frame2", "parent_id": "window.session", "trace_id": "t_jitter", "scope_id": "window.session", "seq": 2, "name": "window.frame", "kind": "emit", "data": {"height_delta": 2}}
+{"type": "event", "id": "frame3", "parent_id": "window.session", "trace_id": "t_jitter", "scope_id": "window.session", "seq": 3, "name": "window.frame", "kind": "emit", "data": {"height_delta": -1}}
+{"type": "event", "id": "frame4", "parent_id": "window.session", "trace_id": "t_jitter", "scope_id": "window.session", "seq": 4, "name": "window.frame", "kind": "emit", "data": {"height_delta": 0}}
+{"type": "close", "trace_id": "t_jitter", "scope_id": "window.session", "complete": true, "pending_async": 0}

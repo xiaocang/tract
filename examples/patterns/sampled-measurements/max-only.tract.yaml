@@ -1,0 +1,5 @@
+spec: tract/0.1
+scope: window.session
+invariants:
+  - id: height_growth_within_2px
+    assert: "max(window.frame, height_delta) <= 2"
