@@ -24,6 +24,15 @@ func LoadContract(path string) (*Contract, error) {
 // the CLI has desugared a dialect contract, every unknown key, unknown primitive
 // and unknown sugar name still fails here.
 func ParseContract(b []byte) (*Contract, error) {
+	expanded, lines, err := ExpandInvariantGroups(b)
+	if err != nil {
+		return nil, err
+	}
+	contract, err := parseContract(expanded)
+	return contract, RemapContractLines(err, lines)
+}
+
+func parseContract(b []byte) (*Contract, error) {
 	if err := checkContractMetaTypes(b); err != nil {
 		return nil, err
 	}
