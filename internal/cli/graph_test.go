@@ -464,7 +464,7 @@ func TestGraphContractModeAnchorsAndProofOnly(t *testing.T) {
 	// Built-in anchor example resolves anchored_pay to (*Pay).SubmitFromAnchor.
 	srcRoot := filepath.Join("..", "..", "examples", "source")
 	buf.Reset()
-	code, err = Run([]string{"graph", filepath.Join(srcRoot, "source.jsonl"), "--contract", filepath.Join(srcRoot, "source.tract.yaml"), "-o", "-"}, &buf)
+	code, err = Run([]string{"graph", filepath.Join(srcRoot, "anchors.jsonl"), "--contract", filepath.Join(srcRoot, "anchors.tract.yaml"), "-o", "-"}, &buf)
 	if code != 0 || err != nil {
 		t.Fatalf("graph source example: code=%d err=%v", code, err)
 	}

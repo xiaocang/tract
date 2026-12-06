@@ -40,6 +40,12 @@ jobs:
         with:
           contract: examples/source/source.tract.yaml
           evidence: examples/source/source.jsonl
+          src-hygiene: strict
+      - name: Check historical source anchor compatibility
+        uses: ./
+        with:
+          contract: examples/source/anchors.tract.yaml
+          evidence: examples/source/anchors.jsonl
       - name: Check tract's own pipeline
         uses: ./
         with:
@@ -175,15 +181,15 @@ jobs:
       - id: hygiene-portable
         uses: ./
         with:
-          contract: examples/source/source.tract.yaml
-          evidence: examples/source/source.jsonl
+          contract: examples/source/anchors.tract.yaml
+          evidence: examples/source/anchors.jsonl
           src-hygiene: portable
       - id: hygiene-strict
         uses: ./
         continue-on-error: true
         with:
-          contract: examples/source/source.tract.yaml
-          evidence: examples/source/source.jsonl
+          contract: examples/source/anchors.tract.yaml
+          evidence: examples/source/anchors.jsonl
           src-hygiene: strict
       - id: hygiene-nonportable
         uses: ./
@@ -215,8 +221,8 @@ jobs:
           "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
             examples/source/source-nonportable.jsonl --src-hygiene portable > "$RUNNER_TEMP/portable.log" 2>&1
           portable=$?
-          "$RUNNER_TEMP/tract" check examples/source/source.tract.yaml \
-            examples/source/source.jsonl --src-hygiene strict > "$RUNNER_TEMP/strict.log" 2>&1
+          "$RUNNER_TEMP/tract" check examples/source/anchors.tract.yaml \
+            examples/source/anchors.jsonl --src-hygiene strict > "$RUNNER_TEMP/strict.log" 2>&1
           strict=$?
           set -e
           test "$portable" -eq 3

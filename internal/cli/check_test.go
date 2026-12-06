@@ -569,8 +569,8 @@ func ptr(v int64) *int64 { return &v }
 func TestSourceExampleRunsAndRenders(t *testing.T) {
 	root := filepath.Join("..", "..", "examples", "source")
 	output := filepath.Join(t.TempDir(), "source.svg")
-	contract := filepath.Join(root, "source.tract.yaml")
-	evidence := filepath.Join(root, "source.jsonl")
+	contract := filepath.Join(root, "anchors.tract.yaml")
+	evidence := filepath.Join(root, "anchors.jsonl")
 	if code, err := Run([]string{"check", contract, evidence, "--svg", output}, io.Discard); err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v", code, err)
 	}

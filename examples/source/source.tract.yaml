@@ -1,17 +1,8 @@
 # yaml-language-server: $schema=../../schema/tract-0.1.schema.json
 spec: tract/0.1
 scope: order.flow
-description: Source metadata and anchor backfill, using the built-in `service` dialect.
+description: Native source metadata, using the built-in `service` dialect.
 dialect: service
-# Display-only. A native event.src always wins; these only fill what older
-# evidence left empty, so an anchor that stops matching is never a failure.
-#
-# native_pay.native src points at svc/native_pay.go and the anchor at
-# svc/anchored_pay.go, so the SVG shows which side actually won.
-anchors:
-  cart.open: "svc/cart.go::Cart.Open:22"
-  pay.submit: "svc/anchored_pay.go::(*Pay).SubmitFromAnchor:84"
-  order.flow: "svc/order.go::(*Order).Run:10"
 invariants:
   - id: rate_cap
     when: "exists(pay.submit)"
