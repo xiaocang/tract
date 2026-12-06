@@ -958,4 +958,16 @@
     else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && raw && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) copy();
   });
   layout();
+
+  // Test seam. The file is embedded verbatim by //go:embed and runs as a
+  // browser IIFE, so this export is inert there: `module` is undefined in a
+  // browser. node:test imports the same file and drives these functions
+  // directly, which is the only way to cover them without testing a copy.
+  if (typeof module !== 'undefined') {
+    module.exports = {
+      visible, isCodeFrame, name, nameSeed, fit, signatureText, stackLabelParts, stackLabel,
+      commonStackLine, indexStrings, sourceText, baseName, shortFile, sourceSummary, pretty, record,
+      fitLabel, truncatePart, applyFrameLabel,
+    };
+  }
 })();
