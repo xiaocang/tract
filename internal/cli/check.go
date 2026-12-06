@@ -155,7 +155,12 @@ func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contrac
 			return nil, nil, err
 		}
 	}
-	result, err := dialect.Desugar(data, set)
+	expanded, lines, err := checker.ExpandInvariantGroups(data)
+	if err != nil {
+		obs.stage("tract.contract.parse", nil, err)
+		return nil, nil, err
+	}
+	result, err := dialect.Desugar(expanded, set)
 	if needs {
 		count := 0
 		if result != nil {
@@ -164,7 +169,7 @@ func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contrac
 		obs.stage("tract.dialect.desugar", map[string]any{"desugared_count": count}, err)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, checker.RemapContractLines(err, lines)
 	}
 	if early != nil {
 		return early, result.Dialect, nil
@@ -172,6 +177,7 @@ func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contrac
 	contract, err := checker.ParseContract(result.Data)
 	obs.stage("tract.contract.parse", nil, err)
 	if err != nil {
+		err = checker.RemapContractLines(err, lines)
 		err = annotateRuleLine(data, err)
 		return nil, result.Dialect, err
 	}
@@ -204,7 +210,26 @@ func annotateRuleLine(data []byte, err error) error {
 		if kind == "" || value.Kind != yaml.SequenceNode {
 			continue
 		}
-		for _, item := range value.Content {
+		items := value.Content
+		if kind == "invariant" {
+			items = nil
+			for _, item := range value.Content {
+				group := false
+				if item.Kind == yaml.MappingNode {
+					for field := 0; field+1 < len(item.Content); field += 2 {
+						if item.Content[field].Value == "rules" && item.Content[field+1].Kind == yaml.SequenceNode {
+							items = append(items, item.Content[field+1].Content...)
+							group = true
+							break
+						}
+					}
+				}
+				if !group {
+					items = append(items, item)
+				}
+			}
+		}
+		for _, item := range items {
 			if item.Kind != yaml.MappingNode {
 				continue
 			}

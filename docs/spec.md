@@ -76,6 +76,24 @@ A rule has a required `id` and a non-blank `when` expression. It must specify `r
 
 ### 3.2. Invariants
 
+Invariants that share a condition may be grouped under a single `when`:
+
+```yaml
+invariants:
+  - when: "exists(pay.submit)"
+    rules:
+      - id: one_payment
+        count: pay.submit
+        bound: "<= 1"
+      - id: no_refund
+        forbids: [pay.refund]
+```
+
+Each entry under `rules` is an independent invariant with the group's condition.
+A group has exactly `when` and a nonempty `rules` list. Nested groups and
+`when` on a grouped invariant are rejected. Groups are expanded before dialect
+sugar, so grouped invariants may use either kernel primitives or dialect sugar.
+
 An invariant has a required `id`, an optional `when` expression, and exactly one primitive. Unknown keys (including YAML merge key `<<`), duplicate keys, explicit nulls, blank scalars, empty sequences, and operands outside the selected primitive are invalid.
 
 | Primitive | Operands | What it checks |

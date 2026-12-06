@@ -46,6 +46,12 @@ jobs:
         with:
           contract: examples/source/anchors.tract.yaml
           evidence: examples/source/anchors.jsonl
+      - name: Check grouped source invariants
+        uses: ./
+        with:
+          contract: examples/source/grouped.tract.yaml
+          evidence: examples/source/source.jsonl
+          src-hygiene: strict
       - name: Check tract's own pipeline
         uses: ./
         with:

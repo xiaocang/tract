@@ -64,7 +64,10 @@
     "invariants": {
       "type": ["array", "null"],
       "items": {
-        "$ref": "#/$defs/invariantOrSugar"
+        "anyOf": [
+          { "$ref": "#/$defs/invariantOrSugar" },
+          { "$ref": "#/$defs/invariantGroup" }
+        ]
       },
       "description": "Kernel invariants, or dialect sugar objects when dialect is set."
     },
@@ -109,7 +112,21 @@
         "properties": {
           "invariants": {
             "items": {
-              "$ref": "#/$defs/invariant"
+              "anyOf": [
+                { "$ref": "#/$defs/invariant" },
+                {
+                  "allOf": [
+                    { "$ref": "#/$defs/invariantGroup" },
+                    {
+                      "properties": {
+                        "rules": {
+                          "items": { "$ref": "#/$defs/invariant" }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
             }
           },
           "anchors": false
@@ -142,6 +159,29 @@
     }
   ],
   "$defs": {
+    "invariantGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["when", "rules"],
+      "properties": {
+        "when": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": ".*\\S.*"
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [
+              { "$ref": "#/$defs/invariantOrSugar" },
+              { "not": { "required": ["when"] } },
+              { "not": { "required": ["rules"] } }
+            ]
+          }
+        }
+      }
+    },
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
@@ -282,6 +322,10 @@
     "sugar": {
       "type": "object",
       "description": "Dialect sugar block such as rpc_lineage. tract check validates the key and parameters against the dialect declaration.",
+      "not": {
+        "required": ["rules"],
+        "properties": { "rules": { "type": "array" } }
+      },
       "required": [
         "id"
       ],

@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: order.flow
+description: Source evidence with grouped invariants.
+dialect: service
+invariants:
+  - when: "exists(pay.submit)"
+    rules:
+      - id: rate_cap
+        count: pay.submit
+        bound: "<= 1"
+      - id: no_refund
+        forbids: [pay.refund]
