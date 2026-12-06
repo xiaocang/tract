@@ -109,7 +109,11 @@ rules:
 A bare name that matches a declared predicate stands for its expression; a bare
 name that matches nothing declared is read as an event name, so `when: clean_run`
 with no such predicate waits on an event of that name and reports `INSUF` naming
-it. Declare the predicate rather than relying on that interpretation.
+it. Declare the predicate rather than relying on that interpretation. A bare name
+that happens to be an event present in the evidence is worse than that: the
+condition then holds wherever the event occurs, so the rule keeps deciding and
+nothing in the output suggests the name was meant as a predicate. Write event
+names where an event is meant and predicates where a condition is meant.
 
 An invariant has a required `id`, an optional `when` expression, and exactly one primitive. Unknown keys (including YAML merge key `<<`), duplicate keys, explicit nulls, blank scalars, empty sequences, and operands outside the selected primitive are invalid.
 
