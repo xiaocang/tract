@@ -127,7 +127,7 @@ That invariant is exactly equivalent to `async_from: service.worker.request` wit
 
 Source traceability is carried by a native `event.src` on each emitted event, and `--src-hygiene` enforces it: `portable` rejects absolute paths, backslashes and `.`/`..` segments, and `strict` additionally requires every `emit` event to name its source. Contracts written before `event.src` existed may map event names to signatures with `anchors`; that mapping is a compatibility path kept in [Appendix A](#appendix-a-source-anchors-compatibility) and does not change how a contract is written today.
 
-A contract and a dialect file are each exactly one YAML document. A second document is a contract or configuration error (exit code `3`) rather than silently ignored, including when the desugar pass re-encodes the contract. `dialect` must be a string: `dialect: 123` is rejected instead of being coerced to text. Anchor value typing and the `anchors`-requires-`dialect` rule live in [Appendix A](#appendix-a-source-anchors-compatibility); they remain normative.
+A contract and a dialect file are each exactly one YAML document. A second document is a contract or configuration error (exit code `3`) rather than silently ignored, including when the desugar pass re-encodes the contract. `dialect` must be a string: `dialect: 123` is rejected instead of being coerced to text. Anchor value typing and the `anchors`-requires-`dialect` rule stay in [Appendix A](#appendix-a-source-anchors-compatibility), where they remain normative.
 
 `behavior_ref` links an executable contract to the prose it implements without letting the prose decide anything. Each entry names a behavior contract file and one rule id in it, separated by `#`, resolved relative to the executable contract. `tract check` and `tract graph` ignore the field entirely: the same contract and evidence produce the same exit code, the same verdicts and the same `--format json` document with or without it. `tract lint` is the only reader, and it is strict in three distinct ways, because a typo in an early path and a renamed rule send the reader to different files:
 
@@ -299,6 +299,6 @@ This appendix is normative. It records the `anchors` and `anchor_pattern` mechan
 
 Omitting `anchor_pattern` in a dialect inherits `^(?P<file>.+?)::(?P<func>.+?)(?::(?P<line>[0-9]+))?$`.
 
-`dialect` and every anchor value must be strings: `anchors: { work: true }` is rejected instead of being coerced to text. `anchors` needs a `dialect`, and the JSON Schema and the checker both reject `anchors` without one, even when the mapping is empty.
+Every anchor value must be a string: `anchors: { work: true }` is rejected instead of being coerced to text. `anchors` needs a `dialect`, and the JSON Schema and the checker both reject `anchors` without one, even when the mapping is empty.
 
 `anchors` is an overlay, not a checker input: dropping every anchor from a contract may change what the SVG displays but never changes an exit code, a verdict or a `--format json` document.
