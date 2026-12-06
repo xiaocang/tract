@@ -66,6 +66,7 @@ type graphFrame struct {
 	Ordinal         int             `json:"ordinal,omitempty"`
 	Children        []int           `json:"children"`
 	Refs            []frameRefJSON  `json:"refs"`
+	Sources         []signatureKey  `json:"sources,omitempty"`
 	Signatures      []signatureJSON `json:"signatures,omitempty"`
 	Files           []fileJSON      `json:"files,omitempty"`
 	Unannotated     int             `json:"unannotated,omitempty"`
@@ -90,12 +91,14 @@ type signatureJSON struct {
 }
 
 type frameRefJSON struct {
-	Scope  int     `json:"scope"`
-	Event  int     `json:"event"`
-	Caller int     `json:"caller,omitempty"`
-	Line   int64   `json:"line,string,omitempty"`
-	Weight float64 `json:"weight"`
-	Self   float64 `json:"self"`
+	Scope      int     `json:"scope"`
+	Event      int     `json:"event"`
+	Caller     int     `json:"caller,omitempty"`
+	Line       int64   `json:"line,string,omitempty"`
+	Weight     float64 `json:"weight"`
+	Self       float64 `json:"self"`
+	Source     int     `json:"source,omitempty"`
+	SourceLine int64   `json:"sourceLine,omitempty"`
 }
 
 func reportRules(report *checker.Report) []checker.Verdict {
@@ -204,7 +207,37 @@ func buildGraph(inputs []Input, view View) (*graphModel, error) {
 			model.Files[fileIndex].AltRoots = append(model.Files[fileIndex].AltRoots, assignFrameTo(&model.AltFrames, nil, fileIndex, -1, root))
 		}
 	}
+	populateFrameSources(model.Frames, model.Files)
+	populateFrameSources(model.AltFrames, model.Files)
 	return model, nil
+}
+
+func populateFrameSources(frames []graphFrame, files []graphFile) {
+	for frameIndex := range frames {
+		frame := &frames[frameIndex]
+		indexes := make(map[signatureKey]int)
+		for refIndex := range frame.Refs {
+			ref := &frame.Refs[refIndex]
+			if ref.Event < 0 {
+				continue
+			}
+			src := files[frame.File].Scopes[ref.Scope].Events[ref.Event].Src
+			if src == nil || (src.Func == "" && src.File == "") {
+				continue
+			}
+			key := signatureKey{Func: src.Func, File: src.File}
+			index := indexes[key]
+			if index == 0 {
+				frame.Sources = append(frame.Sources, key)
+				index = len(frame.Sources)
+				indexes[key] = index
+			}
+			ref.Source = index
+			if src.Line != nil && *src.Line > 0 {
+				ref.SourceLine = *src.Line
+			}
+		}
+	}
 }
 
 func assignFrameTo(dst *[]graphFrame, nodeIDs map[*flameNode]int, file, parent int, node *flameNode) int {

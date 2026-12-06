@@ -86,40 +86,35 @@
     }
     return refs(frame).reduce((sum, ref) => sum + ref.weight, 0);
   }
-  // frameSignatures is the same (func, file) distribution the Go side computes,
-  // but restricted to the refs that survive the active Verdict / Rule / Hide
-  // PASS filter, so search and Hover never report a signature that only occurs
-  // in a hidden scope. The cache is reset whenever a filter can change refs().
-  let signatureCache = new WeakMap();
-  function invalidateSignatures() { signatureCache = new WeakMap(); }
   function isCodeFrame(frame) {
     return frame.synthetic === 'call';
   }
   function refEvent(frame, ref) {
     return files[frame.file].scopes[ref.scope].events[ref.event];
   }
-  function frameSignatures(frame) {
-    const cached = signatureCache.get(frame);
-    if (cached) return cached;
+  function aggregateSources(frame, visibleRefs) {
     const groups = new Map();
     let unannotated = 0;
-    for (const ref of refs(frame)) {
+    for (const ref of visibleRefs) {
       if (ref.event < 0) continue;
-      const src = refEvent(frame, ref).src;
-      if (!src || !src.func) { unannotated++; continue; }
-      const key = `${src.func}\u0000${src.file || ''}`;
+      const src = (frame.sources || [])[ref.source - 1];
+      if (!src || !src.func) unannotated++;
+      if (!src) continue;
+      const key = ref.source;
       let entry = groups.get(key);
-      if (!entry) { entry = { func: src.func, file: src.file || '', line: 0, count: 0, mixed: false }; groups.set(key, entry); }
+      if (!entry) { entry = { func: src.func || '', file: src.file || '', line: 0, count: 0, mixed: false }; groups.set(key, entry); }
       entry.count++;
-      if (src.line > 0) {
-        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
-        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
+      if (ref.sourceLine > 0) {
+        if (entry.line === 0 && !entry.mixed) entry.line = ref.sourceLine;
+        else if (entry.line !== ref.sourceLine) { entry.line = 0; entry.mixed = true; }
       } else { entry.line = 0; entry.mixed = true; }
     }
     const order = (a, b) => b.count - a.count || (a.func < b.func ? -1 : a.func > b.func ? 1 : 0) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
-    const result = { signatures: [...groups.values()].sort(order), unannotated };
-    signatureCache.set(frame, result);
-    return result;
+    const entries = [...groups.values()];
+    return { signatures: entries.filter(entry => entry.func).sort(order), files: entries.filter(entry => !entry.func).sort(order), unannotated };
+  }
+  function frameSignatures(frame) {
+    return aggregateSources(frame, refs(frame));
   }
   function name(frame) {
     const label = frame.name || '(unnamed event)';
@@ -304,7 +299,6 @@
     }
   }
   function layout() {
-    invalidateSignatures();
     zoomOut.style.display = zoom === null ? 'none' : '';
     const boxes = new Map();
     files.forEach(file => {
@@ -460,25 +454,10 @@
     // naming a count that carries no location.
     return card.childNodes.length ? card : null;
   }
-  // File-only distribution: Go aggregates it for the whole frame; it is only
-  // rebuilt here when a Verdict / Rule / Hide PASS filter hides some refs.
   function frameFiles(frame) {
     const visibleRefs = refs(frame);
     if (visibleRefs.length === (frame.refs || []).length) return frame.files || [];
-    const groups = new Map();
-    for (const ref of visibleRefs) {
-      if (ref.event < 0) continue;
-      const src = refEvent(frame, ref).src;
-      if (!src || !src.file || src.func) continue;
-      let entry = groups.get(src.file);
-      if (!entry) { entry = { file: src.file, line: 0, count: 0, mixed: false }; groups.set(src.file, entry); }
-      entry.count++;
-      if (src.line > 0) {
-        if (entry.line === 0 && !entry.mixed) entry.line = src.line;
-        else if (entry.line !== src.line) { entry.line = 0; entry.mixed = true; }
-      } else { entry.line = 0; entry.mixed = true; }
-    }
-    return [...groups.values()].sort((a, b) => b.count - a.count || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    return aggregateSources(frame, visibleRefs).files;
   }
   function updateMessage() {
     if (!query) { message = 'Click a frame to zoom'; }
@@ -736,7 +715,7 @@
   if (typeof module !== 'undefined') {
     module.exports = {
       visible, isCodeFrame, name, nameSeed, fit, signatureText, stackLabelParts, stackLabel,
-      commonStackLine, indexStrings, sourceText, baseName, shortFile, sourceSummary,
+      commonStackLine, indexStrings, sourceText, baseName, shortFile, sourceSummary, aggregateSources,
       fitLabel, truncatePart, applyFrameLabel,
     };
   }
