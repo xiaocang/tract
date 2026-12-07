@@ -47,7 +47,7 @@
     base[id] = { y: Number(el.querySelector('rect').getAttribute('y')) };
   }
   let zoom = null, selected = null;
-  let query = '', trigger = null;
+  let query = '', trigger = null, triggerId = null;
   let message = 'Click a frame to zoom';
   let labelMode = 'Event';
   let geometry = [];
@@ -524,7 +524,7 @@
     relabel();
   }
   function openFrame(id, source) {
-    selected = id; zoom = id; trigger = source || elements[id];
+    selected = id; zoom = id; trigger = source || elements[id]; triggerId = id;
     layout(); showFrameStatus(id);
   }
   function svgNode(tag, attrs = {}) { const el = document.createElementNS(ns, tag); for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value); return el; }
@@ -534,7 +534,15 @@
     if (ruleFilterControl) ruleFilterControl.value = '';
     syncFilterControls();
     layout(); updateMessage(); resize();
-    if (focus?.isConnected && focus.getAttribute('visibility') !== 'hidden' && focus.style.display !== 'none') focus.focus(); else document.getElementById('reset').focus();
+    if (focus?.isConnected && focus.getAttribute('visibility') !== 'hidden' && focus.style.display !== 'none') {
+      focus.focus();
+      // Reset clears the status slot, and the only thing that refills it is a
+      // hover or focus event. After a keyboard reset the frame already holds
+      // focus, so no event fires and the slot stays empty; after a click on
+      // Reset the focus move may not fire one either. Refill it explicitly for
+      // the frame that was zoomed instead of depending on an event.
+      if (triggerId !== null && elements[triggerId] === focus) showFrameStatus(triggerId);
+    } else document.getElementById('reset').focus();
   }
   function control(text, x, action) {
     const el = svgNode('text', { class: 'control', tabindex: '0', role: 'button', x, y: 22 }); el.textContent = text; document.getElementById('controls').append(el); activate(el, action); return el;
