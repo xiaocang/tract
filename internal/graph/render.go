@@ -56,35 +56,23 @@ type graphScope struct {
 }
 
 type graphFrame struct {
-	File            int             `json:"file"`
-	Parent          int             `json:"parent"`
-	Name            string          `json:"name"`
-	Kind            string          `json:"kind"`
-	Synthetic       string          `json:"synthetic"`
-	Unresolved      bool            `json:"unresolved,omitempty"`
-	Location        *signatureKey   `json:"location,omitempty"`
-	Ordinal         int             `json:"ordinal,omitempty"`
-	Children        []int           `json:"children"`
-	Refs            []frameRefJSON  `json:"refs"`
-	Sources         []signatureKey  `json:"sources,omitempty"`
-	Signatures      []signatureJSON `json:"signatures,omitempty"`
-	Files           []fileJSON      `json:"files,omitempty"`
-	Unannotated     int             `json:"unannotated,omitempty"`
-	ExtraSignatures int             `json:"extraSignatures,omitempty"`
+	File       int            `json:"file"`
+	Parent     int            `json:"parent"`
+	Name       string         `json:"name"`
+	Kind       string         `json:"kind"`
+	Synthetic  string         `json:"synthetic"`
+	Unresolved bool           `json:"unresolved,omitempty"`
+	Location   *signatureKey  `json:"location,omitempty"`
+	Ordinal    int            `json:"ordinal,omitempty"`
+	Children   []int          `json:"children"`
+	Refs       []frameRefJSON `json:"refs"`
+	Sources    []signatureKey `json:"sources,omitempty"`
+	Files      []fileJSON     `json:"files,omitempty"`
 }
 
 // fileJSON is one file of a frame's file-only distribution (events that carry a
 // file but no func). Line follows the same unique-positive-line rule.
 type fileJSON struct {
-	File  string `json:"file"`
-	Line  int64  `json:"line,omitempty"`
-	Count int    `json:"count"`
-}
-
-// signatureJSON is one (func, file) entry of a frame's signature distribution.
-// Line is only set when every event in the group shares one positive line.
-type signatureJSON struct {
-	Func  string `json:"func"`
 	File  string `json:"file"`
 	Line  int64  `json:"line,omitempty"`
 	Count int    `json:"count"`
@@ -265,16 +253,9 @@ func assignFrameTo(dst *[]graphFrame, nodeIDs map[*flameNode]int, file, parent i
 	for _, ref := range node.refs {
 		frame.Refs = append(frame.Refs, frameRefJSON{Scope: ref.scope, Event: ref.event, Caller: ref.caller, Line: ref.line, Weight: ref.weight, Self: ref.self})
 	}
-	for _, entry := range node.signatureList() {
-		frame.Signatures = append(frame.Signatures, signatureJSON{Func: entry.Key.Func, File: entry.Key.File, Line: entry.Line, Count: entry.Count})
-	}
 	for _, entry := range node.fileList() {
 		frame.Files = append(frame.Files, fileJSON{File: entry.File, Line: entry.Line, Count: entry.Count})
 	}
-	if extra := len(frame.Signatures) - 1; extra > 0 {
-		frame.ExtraSignatures = extra
-	}
-	frame.Unannotated = node.unannotated
 	*dst = append(*dst, frame)
 	if nodeIDs != nil {
 		nodeIDs[node] = id

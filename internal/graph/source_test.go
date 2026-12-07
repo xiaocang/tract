@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -37,6 +38,26 @@ func frameByName(model *graphModel, name string) *graphFrame {
 	return nil
 }
 
+// flameNodeFor returns the node behind a model frame. The frame payload no
+// longer carries counts the graph script recomputes, so aggregation rules are
+// asserted on the node instead.
+func flameNodeFor(t *testing.T, model *graphModel, match func(graphFrame) bool) *flameNode {
+	t.Helper()
+	for index := range model.Frames {
+		if !match(model.Frames[index]) {
+			continue
+		}
+		for node, id := range model.NodeIDs {
+			if id == index {
+				return node
+			}
+		}
+		t.Fatalf("frame %q has no node", model.Frames[index].Name)
+	}
+	t.Fatal("frame missing")
+	return nil
+}
+
 func TestFrameSignaturesAggregateByFuncAndFileIgnoringLine(t *testing.T) {
 	events := []*checker.Event{
 		sourceEvent("a", "store.incr", "root", "redis.go", "RedisStore.Incr", 10),
@@ -57,25 +78,35 @@ func TestFrameSignaturesAggregateByFuncAndFileIgnoringLine(t *testing.T) {
 	if len(frame.Refs) != 5 {
 		t.Fatalf("fold key changed: refs=%d", len(frame.Refs))
 	}
-	if len(frame.Signatures) != 2 {
-		t.Fatalf("signatures=%+v", frame.Signatures)
+	// The frame payload no longer carries the signature distribution: the graph
+	// script recomputes it from the per-reference sources. The aggregation rule
+	// itself still decides what the script can show, so it is asserted on the
+	// node that feeds both.
+	node := newFlameNode("store.incr", "emit", "", nil)
+	ten, fortyFour, seven := int64(10), int64(44), int64(7)
+	node.recordSignature(&checker.Source{File: "redis.go", Func: "RedisStore.Incr", Line: &ten})
+	node.recordSignature(&checker.Source{File: "redis.go", Func: "RedisStore.Incr", Line: &fortyFour})
+	node.recordSignature(&checker.Source{File: "local.go", Func: "LocalStore.Incr", Line: &seven})
+	node.recordSignature(&checker.Source{File: "local.go"})
+	node.recordSignature(nil)
+
+	list := node.signatureList()
+	if len(list) != 2 {
+		t.Fatalf("signatures=%+v", list)
 	}
-	redis := frame.Signatures[0]
-	if redis.Func != "RedisStore.Incr" || redis.Count != 2 {
+	redis := list[0]
+	if redis.Key.Func != "RedisStore.Incr" || redis.Count != 2 {
 		t.Fatalf("primary signature=%+v", redis)
 	}
-	if redis.Line != 0 || redis.File != "redis.go" {
+	if redis.Line != 0 || redis.Key.File != "redis.go" {
 		t.Fatalf("two different lines in one (func, file) group should show only the file: %+v", redis)
 	}
-	local := frame.Signatures[1]
-	if local.Func != "LocalStore.Incr" || local.Line != 7 || local.File != "local.go" {
+	local := list[1]
+	if local.Key.Func != "LocalStore.Incr" || local.Line != 7 || local.Key.File != "local.go" {
 		t.Fatalf("unique line lost: %+v", local)
 	}
-	if frame.ExtraSignatures != 1 {
-		t.Fatalf("extraSignatures=%d", frame.ExtraSignatures)
-	}
-	if frame.Unannotated != 2 {
-		t.Fatalf("unannotated=%d (a file-only event must not become a signature)", frame.Unannotated)
+	if node.unannotated != 2 {
+		t.Fatalf("unannotated=%d (a file-only event must not become a signature)", node.unannotated)
 	}
 }
 
@@ -89,12 +120,17 @@ func TestFrameSignaturesOrderByCountFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame := frameByName(model, "x")
-	if frame.Signatures[0].Func != "alpha" || frame.Signatures[0].Count != 2 {
-		t.Fatalf("primary signature=%+v", frame.Signatures[0])
+	if frame := frameByName(model, "x"); frame == nil {
+		t.Fatal("frame missing")
 	}
-	if frame.ExtraSignatures != 1 {
-		t.Fatalf("extraSignatures=%d", frame.ExtraSignatures)
+	one, two := int64(1), int64(2)
+	node := newFlameNode("x", "emit", "", nil)
+	node.recordSignature(&checker.Source{File: "z.go", Func: "zeta", Line: &one})
+	node.recordSignature(&checker.Source{File: "a.go", Func: "alpha", Line: &one})
+	node.recordSignature(&checker.Source{File: "a.go", Func: "alpha", Line: &two})
+	list := node.signatureList()
+	if len(list) != 2 || list[0].Key.Func != "alpha" || list[0].Count != 2 {
+		t.Fatalf("primary signature=%+v", list)
 	}
 }
 
@@ -108,9 +144,17 @@ func TestFrameSignaturesTieBreakIsDeterministic(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		frame := frameByName(model, "x")
-		if len(frame.Signatures) != 2 || frame.Signatures[0].Func != "alpha" || frame.Signatures[1].Func != "zeta" {
-			t.Fatalf("input order %v produced %+v", order, frame.Signatures)
+		if frame := frameByName(model, "x"); frame == nil {
+			t.Fatal("frame missing")
+		}
+		node := newFlameNode("x", "emit", "", nil)
+		for _, fn := range order {
+			line := int64(1)
+			node.recordSignature(&checker.Source{File: fn + ".go", Func: fn, Line: &line})
+		}
+		list := node.signatureList()
+		if len(list) != 2 || list[0].Key.Func != "alpha" || list[1].Key.Func != "zeta" {
+			t.Fatalf("input order %v produced %+v", order, list)
 		}
 	}
 }
@@ -123,15 +167,18 @@ func TestSyntheticNodesAreNotUnannotated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unresolved := frameByName(model, "(unresolved)")
-	if unresolved == nil {
+	if frameByName(model, "(unresolved)") == nil {
 		t.Fatal("unresolved frame missing")
 	}
-	if unresolved.Unannotated != 0 {
-		t.Fatalf("synthetic container counted as unannotated: %d", unresolved.Unannotated)
+	unresolved := flameNodeFor(t, model, func(f graphFrame) bool { return f.Name == "(unresolved)" })
+	if unresolved.unannotated != 0 {
+		t.Fatalf("synthetic container counted as unannotated: %d", unresolved.unannotated)
 	}
-	orphan := frameByName(model, "orphan")
-	if orphan == nil || orphan.Unannotated != 1 {
+	if frameByName(model, "orphan") == nil {
+		t.Fatal("orphan frame missing")
+	}
+	orphan := flameNodeFor(t, model, func(f graphFrame) bool { return f.Name == "orphan" })
+	if orphan.unannotated != 1 {
 		t.Fatalf("real child under a synthetic node must still count: %+v", orphan)
 	}
 }
@@ -339,12 +386,11 @@ func TestFileOnlyFramesAggregateFilesInGo(t *testing.T) {
 		sourceEvent("e", "x", "root", "svc/b.go", "", 3),
 		sourceEvent("f", "x", "root", "svc/c.go", "Fn", 9),
 	}
-	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
+	model, err := buildGraph([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := readGraphModel(t, svg)
-	frame := frameByName(&model, "x")
+	frame := frameByName(model, "x")
 	if frame == nil {
 		t.Fatal("frame missing")
 	}
@@ -357,8 +403,8 @@ func TestFileOnlyFramesAggregateFilesInGo(t *testing.T) {
 	if second := frame.Files[1]; second.File != "svc/a.go" || second.Count != 2 || second.Line != 5 {
 		t.Fatalf("a uniform line must be kept: %+v", second)
 	}
-	if frame.Unannotated != 5 {
-		t.Fatalf("unannotated=%d", frame.Unannotated)
+	if node := flameNodeFor(t, model, func(f graphFrame) bool { return f.Name == "x" }); node.unannotated != 5 {
+		t.Fatalf("unannotated=%d", node.unannotated)
 	}
 }
 
@@ -432,10 +478,67 @@ func TestRootlessSyntheticNodeIsNotUnannotated(t *testing.T) {
 	if rootless == nil || real == nil {
 		t.Fatalf("frames missing: rootless=%v real=%v", rootless, real)
 	}
-	if rootless.Unannotated != 0 {
-		t.Fatalf("rootless container counted as unannotated: %d", rootless.Unannotated)
+	rootlessNode := flameNodeFor(t, model, func(f graphFrame) bool { return f.Synthetic == "rootless" })
+	if rootlessNode.unannotated != 0 {
+		t.Fatalf("rootless container counted as unannotated: %d", rootlessNode.unannotated)
 	}
-	if real.Unannotated != 0 || len(real.Signatures) != 1 {
-		t.Fatalf("real child must be counted normally: %+v", real)
+	realNode := flameNodeFor(t, model, func(f graphFrame) bool { return f.Name == "step" })
+	if realNode.unannotated != 0 || len(realNode.signatureList()) != 1 {
+		t.Fatalf("real child must be counted normally: %+v", realNode.signatureList())
 	}
+}
+
+// The graph script recomputes the signature distribution from the per-reference
+// sources, so the frame payload must not ship it a second time. This keeps the
+// duplicate out of every report instead of re-measuring it in each review.
+func TestFramePayloadCarriesNoRecomputedDistribution(t *testing.T) {
+	events := []*checker.Event{
+		sourceEvent("a", "x", "root", "svc/a.go", "A.Run", 1),
+		sourceEvent("b", "x", "root", "svc/a.go", "B.Run", 2),
+		sourceEvent("c", "x", "root", "svc/b.go", "", 3),
+	}
+	svg, err := Render([]Input{{Evidence: &checker.Evidence{Meta: &checker.Meta{}, Subtrees: []*checker.Subtree{scopeWith(events...)}}}}, ViewEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := graphDataSegment(t, string(svg))
+	var model struct {
+		Frames []map[string]json.RawMessage `json:"frames"`
+	}
+	if err := json.Unmarshal([]byte(payload), &model); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.Frames) == 0 {
+		t.Fatal("no frames")
+	}
+	dead := []string{"signatures", "extraSignatures", "unannotated"}
+	withSources := 0
+	for _, frame := range model.Frames {
+		for _, key := range dead {
+			if _, ok := frame[key]; ok {
+				t.Fatalf("frame %q still ships %q; the script recomputes it from sources", string(frame["name"]), key)
+			}
+		}
+		if _, ok := frame["sources"]; ok {
+			withSources++
+		}
+	}
+	if withSources == 0 {
+		t.Fatal("no frame carries sources, which the script reads")
+	}
+}
+
+func graphDataSegment(t *testing.T, svg string) string {
+	t.Helper()
+	const open = `<script type="application/json" id="graph-data"><![CDATA[`
+	start := strings.Index(svg, open)
+	if start < 0 {
+		t.Fatal("graph-data segment missing")
+	}
+	rest := svg[start+len(open):]
+	end := strings.Index(rest, "]]></script>")
+	if end < 0 {
+		t.Fatal("graph-data segment not terminated")
+	}
+	return rest[:end]
 }
