@@ -1,0 +1,13 @@
+name: Check an expected input error
+on: [push]
+jobs:
+  negative-control:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: xiaocang/tract@v1
+        with:
+          contract: missing-contract.yaml
+          evidence: examples/hello/pass.jsonl
+          expect-exit-code: '3'
+          expect-stderr: 'contract missing-contract.yaml'

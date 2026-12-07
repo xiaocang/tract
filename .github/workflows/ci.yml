@@ -141,6 +141,31 @@ jobs:
           contract: missing-contract.yaml
           evidence: examples/hello/pass.jsonl
           expect-exit-code: '3'
+      - id: expected-stderr
+        uses: ./
+        with:
+          contract: missing-contract.yaml
+          evidence: examples/hello/pass.jsonl
+          expect-exit-code: '3'
+          expect-stderr: 'contract missing-contract.yaml'
+      - id: unexpected-stderr
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: missing-contract.yaml
+          evidence: examples/hello/pass.jsonl
+          expect-exit-code: '3'
+          expect-stderr: 'a different error'
+      - id: multiline-stderr
+        uses: ./
+        continue-on-error: true
+        with:
+          contract: missing-contract.yaml
+          evidence: examples/hello/pass.jsonl
+          expect-exit-code: '3'
+          expect-stderr: |-
+            contract missing-contract.yaml
+            NOT PRESENT
       - id: unexpected-insuf
         uses: ./
         continue-on-error: true
@@ -162,12 +187,16 @@ jobs:
           ERROR_RESULT: ${{ steps.expected-error.outputs.exit-code }}:${{ steps.expected-error.outputs.verdict }}
           INSUF_OUTCOME: ${{ steps.unexpected-insuf.outcome }}
           ERROR_OUTCOME: ${{ steps.unexpected-error.outcome }}
+          STDERR_OUTCOME: ${{ steps.unexpected-stderr.outcome }}
+          MULTILINE_STDERR_OUTCOME: ${{ steps.multiline-stderr.outcome }}
         run: |
           test "$FAIL_RESULT" = 1:FAIL
           test "$INSUF_RESULT" = 2:INSUF
           test "$ERROR_RESULT" = 3:ERROR
           test "$INSUF_OUTCOME" = failure
           test "$ERROR_OUTCOME" = failure
+          test "$STDERR_OUTCOME" = failure
+          test "$MULTILINE_STDERR_OUTCOME" = failure
 
       - name: Pass two evidence paths in one input
         id: evidence-multi
