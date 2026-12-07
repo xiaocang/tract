@@ -27,6 +27,10 @@ inputs:
     description: Optional expected check exit code (0, 1, 2, or 3).
     required: false
     default: ''
+  expect-stderr:
+    description: Optional literal substring required in the check's standard error.
+    required: false
+    default: ''
   src-hygiene:
     description: Optional evidence hygiene gate, portable or strict. Passed as --src-hygiene.
     required: false
@@ -69,6 +73,7 @@ runs:
         TRACT_SVG: ${{ inputs.svg }}
         TRACT_FORMAT: ${{ inputs.format }}
         TRACT_EXPECT_EXIT_CODE: ${{ inputs.expect-exit-code }}
+        TRACT_EXPECT_STDERR: ${{ inputs.expect-stderr }}
         TRACT_SRC_HYGIENE: ${{ inputs.src-hygiene }}
         TRACT_RUNNER_PATH: ${{ steps.prepare.outputs.runner-path }}
         TRACT_DOWNLOADED_BINARY: ${{ steps.prepare.outputs.binary }}
@@ -106,9 +111,10 @@ runs:
         case "$TRACT_FORMAT" in text|json) ;; *) echo "::error::format must be text or json" >&2; exit 3 ;; esac
         case "$TRACT_EXPECT_EXIT_CODE" in ''|0|1|2|3) ;; *) echo "::error::expect-exit-code must be 0, 1, 2, or 3" >&2; exit 3 ;; esac
         set +e
-        "$work/tract" "${args[@]}" --format json > "$work/report.json"
+        "$work/tract" "${args[@]}" --format json > "$work/report.json" 2> "$work/stderr"
         status=$?
         set -e
+        cat "$work/stderr" >&2
         case "$status" in 0) verdict=PASS ;; 1) verdict=FAIL ;; 2) verdict=INSUF ;; *) verdict=ERROR ;; esac
         printf 'exit-code=%s\nverdict=%s\n' "$status" "$verdict" >> "$GITHUB_OUTPUT"
         if [ "$status" -le 2 ]; then
@@ -120,6 +126,10 @@ runs:
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             node "$TRACT_ACTION_ROOT/scripts/check-summary.cjs" "$work/report.json" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not write tract summary" >&2
           fi
+        fi
+        if [ -n "$TRACT_EXPECT_STDERR" ] && ! grep -Fq -- "$TRACT_EXPECT_STDERR" "$work/stderr"; then
+          echo "::error::Expected text was not found in tract stderr" >&2
+          exit 1
         fi
         if [ -n "$TRACT_EXPECT_EXIT_CODE" ]; then
           if [ "$status" -ne "$TRACT_EXPECT_EXIT_CODE" ]; then
