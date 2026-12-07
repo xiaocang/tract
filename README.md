@@ -119,6 +119,24 @@ The schema enables completion and structural diagnostics in compatible YAML
 editors. Adjust the path to match your contract's location. tract checks expression
 syntax and semantics when it reads the contract.
 
+## Use it in CI
+
+A workflow step runs the composite action with a contract and a recorded
+evidence file:
+
+```yaml
+- uses: xiaocang/tract@vX.Y.Z
+  with:
+    contract: path/to/contract.tract.yaml
+    evidence: path/to/evidence.jsonl
+```
+
+Replace `vX.Y.Z` with the exact release you pin. **Pin an exact release tag to
+use the prebuilt binary**: the moving `@v1` tag, branch refs, and local paths
+build from source instead, which needs Go on the runner and is slower. See
+[CI actions and contract linting](docs/ci.md) for inputs, outputs, and the
+verification rules.
+
 ## Learn more
 
 - [Copy-ready coding agent workflow](prompts/agent-workflow.md)

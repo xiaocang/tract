@@ -4,6 +4,14 @@
 This repository ships a composite action at its root, so a workflow can use it
 by tag (the moving major tag `@v1` or an exact release such as `@v1.0.0`).
 
+**The prebuilt binary path needs a pinned release tag.** The action downloads and
+verifies a published release archive only when the ref is an exact `vX.Y.Z`
+release. The moving `@v1` tag, branch refs, and local action paths always build
+from source: they need Go on the runner, they are slower, and the resulting
+binary reports `dev` as its version. Releases published before download support
+landed have no download path at all, so pinning one of them still builds from
+source.
+
 ```yaml
 - uses: xiaocang/tract@v1
   with:
