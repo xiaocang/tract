@@ -541,7 +541,8 @@
       // focus, so no event fires and the slot stays empty; after a click on
       // Reset the focus move may not fire one either. Refill it explicitly for
       // the frame that was zoomed instead of depending on an event.
-      if (triggerId !== null && elements[triggerId] === focus) showFrameStatus(triggerId);
+      const refill = triggerId; triggerId = null;
+      if (refill !== null && elements[refill] === focus) showFrameStatus(refill);
     } else document.getElementById('reset').focus();
   }
   function control(text, x, action) {
