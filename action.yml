@@ -28,7 +28,7 @@ inputs:
     required: false
     default: ''
   expect-stderr:
-    description: Optional literal substring required in the check's standard error.
+    description: Optional single-line literal substring required in the check's standard error.
     required: false
     default: ''
   src-hygiene:
@@ -110,6 +110,7 @@ runs:
         if [ -n "$TRACT_SRC_HYGIENE" ]; then args+=(--src-hygiene "$TRACT_SRC_HYGIENE"); fi
         case "$TRACT_FORMAT" in text|json) ;; *) echo "::error::format must be text or json" >&2; exit 3 ;; esac
         case "$TRACT_EXPECT_EXIT_CODE" in ''|0|1|2|3) ;; *) echo "::error::expect-exit-code must be 0, 1, 2, or 3" >&2; exit 3 ;; esac
+        case "$TRACT_EXPECT_STDERR" in *$'\n'*|*$'\r'*) echo "::error::expect-stderr must be a single line" >&2; exit 3 ;; esac
         set +e
         "$work/tract" "${args[@]}" --format json > "$work/report.json" 2> "$work/stderr"
         status=$?

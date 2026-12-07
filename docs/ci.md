@@ -27,7 +27,7 @@ Optional inputs mirror the CLI flags:
 | `svg` | `--svg` | Write the report SVG, for example to upload as a build artifact. |
 | `format` | `--format` | Choose `text` (default) or `json` for the action log. |
 | `expect-exit-code` | | Require a particular check exit code, from `0` to `3`. |
-| `expect-stderr` | | Require a literal, case-sensitive substring in the check's standard error. |
+| `expect-stderr` | | Require a single-line, literal, case-sensitive substring in the check's standard error. |
 | `src-hygiene` | `--src-hygiene` | Gate the evidence before any verdict; `portable` or `strict`. |
 
 ```yaml
@@ -74,7 +74,8 @@ codes respectively. Outputs describe the check itself; failures before the
 check starts do not produce them.
 
 Use `expect-stderr` with an expected error code to check the reason too. It
-matches literal text, not a regular expression. A mismatch fails the step even
+matches literal text, not a regular expression; newline and carriage return
+characters are rejected. A mismatch fails the step even
 when the exit code matches. Without `expect-exit-code`, the original exit code
 still determines whether the step succeeds.
 
