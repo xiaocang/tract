@@ -328,6 +328,11 @@
     overview.querySelectorAll('.file-empty').forEach(el => {
       el.style.display = files[Number(el.dataset.file)].roots.length ? 'none' : 'inline';
     });
+    // The verdict and rule filters remove frames from the layout, so a file
+    // that filters out completely leaves no visible trace and needs this
+    // placeholder. Search behaves differently on purpose: it only dims
+    // non-matching frames and reports the hit count in the status line, so an
+    // empty search keeps the placeholder hidden instead of saying it twice.
     overview.querySelectorAll('.file-empty-filter').forEach(el => {
       const file = files[Number(el.dataset.file)];
       el.textContent = activeView === 'stack' ? 'No call stacks match the filter' : 'No scopes match the filter';
