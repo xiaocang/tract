@@ -591,14 +591,15 @@ func constantValue(fields map[string]map[string]any, scopes map[string]struct{},
 // the same depth with a `→` connector; only forks and ended scopes open a new
 // level. trailing counts trimmed events shown as the level's last child.
 func renderMerged(output io.Writer, nodes []*mergedNode, prefix string, sources map[graph.SourceKey]*checker.Source, reasons map[string]string, trailing int) {
+	// A level stays open while any later node is a fork or an ended scope, so
+	// resolve that once from the right: a long run of step nodes would otherwise
+	// rescan the rest of the level for every node it prints.
+	openAfter := make([]bool, len(nodes)+1)
+	for i := len(nodes) - 1; i >= 0; i-- {
+		openAfter[i] = openAfter[i+1] || !nodes[i].step
+	}
 	for i, node := range nodes {
-		open := trailing > 0
-		for _, later := range nodes[i+1:] {
-			if open {
-				break
-			}
-			open = !later.step
-		}
+		open := trailing > 0 || openAfter[i+1]
 		connector, childPrefix := "`- ", prefix+"   "
 		if open {
 			connector, childPrefix = "|- ", prefix+"|  "

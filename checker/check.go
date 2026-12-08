@@ -1215,12 +1215,13 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 	if len(triggers) == 0 {
 		return nil, insufs, false, trace.appendRefs(nil, "when")
 	}
+	refSet := newEventRefSet(nil)
 	for _, t := range triggers {
-		refs = append(refs, EventRef{ID: t.ID, Name: t.Name, Role: "error"})
+		refSet.add(t, "error")
 		for _, name := range inv.requires {
 			for _, e := range sub.named(name) {
 				if e.Seq > t.Seq {
-					refs = appendEventRef(refs, e, "required")
+					refSet.add(e, "required")
 				}
 			}
 			if !hasAfter(sub, name, t.Seq) {
@@ -1235,7 +1236,7 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 		for _, name := range inv.forbids {
 			for _, e := range sub.named(name) {
 				if e.Seq > t.Seq {
-					refs = appendEventRef(refs, e, "forbidden")
+					refSet.add(e, "forbidden")
 				}
 			}
 			if hasAfter(sub, name, t.Seq) {
@@ -1247,7 +1248,7 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 			}
 		}
 	}
-	return fails, insufs, true, trace.appendRefs(refs, "when")
+	return fails, insufs, true, trace.appendRefs(refSet.refs, "when")
 }
 
 func resolveLabel(st resolve) string {
@@ -1514,13 +1515,40 @@ func eventRefs(events []*Event, role string) []EventRef {
 	return out
 }
 
-func appendEventRef(refs []EventRef, event *Event, role string) []EventRef {
-	for _, ref := range refs {
-		if ref.ID == event.ID && ref.Role == role {
-			return refs
+// eventRefSet collects outcome references in evidence order and skips repeats
+// in constant time. An on_error invariant walks every trigger/follow-up pair it
+// can see, so a linear duplicate scan made reference collection cubic in the
+// number of events one scope names.
+type eventRefSet struct {
+	refs []EventRef
+	seen map[EventRef]struct{}
+}
+
+func newEventRefSet(refs []EventRef) *eventRefSet {
+	set := &eventRefSet{refs: refs}
+	if len(refs) > 0 {
+		set.seen = make(map[EventRef]struct{}, len(refs))
+		for _, ref := range refs {
+			set.seen[ref] = struct{}{}
 		}
 	}
-	return append(refs, EventRef{ID: event.ID, Name: event.Name, Role: role})
+	return set
+}
+
+// add appends event unless this role already names it.
+func (set *eventRefSet) add(event *Event, role string) {
+	if event == nil {
+		return
+	}
+	ref := EventRef{ID: event.ID, Name: event.Name, Role: role}
+	if set.seen == nil {
+		set.seen = make(map[EventRef]struct{}, 8)
+	}
+	if _, ok := set.seen[ref]; ok {
+		return
+	}
+	set.seen[ref] = struct{}{}
+	set.refs = append(set.refs, ref)
 }
 
 // firstNamed is eventRefs for one event name, or nil when the event is absent.
@@ -1556,19 +1584,21 @@ func invariantEventRefs(inv preparedInvariant, sub *Subtree, status Status) []Ev
 				spawns[e.ID] = e
 			}
 		}
+		refSet := newEventRefSet(out)
 		for _, e := range sub.named(inv.target) {
 			spawn := spawns[e.ParentID]
 			if status == Fail && spawn != nil {
 				continue
 			}
 			if spawn != nil {
-				out = appendEventRef(out, spawn, "spawn")
+				refSet.add(spawn, "spawn")
 			}
-			out = appendEventRef(out, e, "target")
+			refSet.add(e, "target")
 			if status == Fail {
 				break
 			}
 		}
+		out = refSet.refs
 	case primRequires:
 		for _, name := range inv.requires {
 			out = append(out, firstNamed(sub, name, "required")...)
