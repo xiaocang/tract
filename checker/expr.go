@@ -86,14 +86,63 @@ type evalCtx struct {
 	sub      *Subtree
 	idx      *subtreeIndex
 	err      map[string]any // err object of the event an on_error prerequisite refers to
+	errEvent *Event         // event supplying err in an on_error filter
 	it       *Event         // bound occurrence inside an any(...) predicate
 	degraded map[string]bool
 	preds    map[string]predicateResult // per-scope memo; nil disables memoization
+	trace    *exprTrace
 }
 
 type predicateResult struct {
-	v  bool
-	st resolve
+	v      bool
+	st     resolve
+	events []*Event
+}
+
+// exprTrace keeps each event once, in the order it was referenced.
+// A tentative any candidate can be rolled back without affecting its caller.
+type exprTrace struct {
+	events []*Event
+	seen   map[string]bool
+}
+
+func (t *exprTrace) add(events ...*Event) {
+	if t == nil || len(events) == 0 {
+		return
+	}
+	if t.seen == nil {
+		t.seen = make(map[string]bool)
+	}
+	for _, e := range events {
+		if e.ID != "" && !t.seen[e.ID] {
+			t.seen[e.ID] = true
+			t.events = append(t.events, e)
+		}
+	}
+}
+
+func (t *exprTrace) mark() int {
+	if t == nil {
+		return 0
+	}
+	return len(t.events)
+}
+
+func (t *exprTrace) rollback(mark int) {
+	if t == nil {
+		return
+	}
+	for _, e := range t.events[mark:] {
+		delete(t.seen, e.ID)
+	}
+	t.events = t.events[:mark]
+}
+
+func (t *exprTrace) appendRefs(refs []EventRef, role string) []EventRef {
+	for _, e := range t.events {
+		refs = append(refs, EventRef{ID: e.ID, Name: e.Name, Role: role})
+	}
+	return refs
 }
 
 func (c *evalCtx) named(name string) []*Event {
@@ -120,6 +169,7 @@ func (n factNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	events := c.named(n.event)
+	c.trace.add(events...)
 	switch len(events) {
 	case 0:
 		return nil, resolveMissing
@@ -143,14 +193,21 @@ func (n predicateNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	if r, ok := c.preds[n.name]; ok {
+		c.trace.add(r.events...)
 		return predicateValue(r)
 	}
+	var trace exprTrace
 	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds}
-	v, st := evalBool(n.expr, &scope)
-	if c.preds != nil {
-		c.preds[n.name] = predicateResult{v: v, st: st}
+	if c.trace != nil {
+		scope.trace = &trace
 	}
-	return predicateValue(predicateResult{v: v, st: st})
+	v, st := evalBool(n.expr, &scope)
+	r := predicateResult{v: v, st: st, events: trace.events}
+	if c.preds != nil {
+		c.preds[n.name] = r
+	}
+	c.trace.add(r.events...)
+	return predicateValue(r)
 }
 
 func predicateValue(r predicateResult) (any, resolve) {
@@ -266,7 +323,8 @@ func (n addNode) eval(c *evalCtx) (any, resolve) {
 type existsNode struct{ name string }
 
 func (n existsNode) eval(c *evalCtx) (any, resolve) {
-	if len(c.named(n.name)) > 0 {
+	if events := c.named(n.name); len(events) > 0 {
+		c.trace.add(events...)
 		return true, resolveFound
 	}
 	if !c.sub.Closed() || c.degraded[n.name] {
@@ -281,7 +339,9 @@ func (n countNode) eval(c *evalCtx) (any, resolve) {
 	if !c.sub.Closed() || c.degraded[n.name] {
 		return nil, resolveMissing
 	}
-	return json.Number(strconv.Itoa(len(c.named(n.name)))), resolveFound
+	events := c.named(n.name)
+	c.trace.add(events...)
+	return json.Number(strconv.Itoa(len(events))), resolveFound
 }
 
 type fieldNode struct {
@@ -297,7 +357,7 @@ func (n fieldNode) eval(c *evalCtx) (any, resolve) {
 	if len(events) == 0 {
 		return nil, resolveMissing
 	}
-	return agreedField(events, n.path)
+	return agreedField(events, n.path, c.trace)
 }
 
 type anyNode struct {
@@ -312,13 +372,16 @@ func (n anyNode) eval(c *evalCtx) (any, resolve) {
 	events := c.named(n.event)
 	hadMissing := false
 	hadAmbiguous := false
+	child := *c
+	mark := c.trace.mark()
 	for _, e := range events {
-		child := *c
+		c.trace.add(e)
 		child.it = e
 		ok, st := evalBool(n.pred, &child)
 		if st == resolveFound && ok {
 			return true, resolveFound
 		}
+		c.trace.rollback(mark)
 		if st == resolveAmbiguous {
 			hadAmbiguous = true
 		} else if st == resolveMissing {
@@ -347,9 +410,12 @@ func (n followedByNode) eval(c *evalCtx) (any, resolve) {
 	first := sort.Search(len(events), func(i int) bool {
 		return events[i].Seq > c.it.Seq
 	})
-	if len(events)-first >= n.min {
+	events = events[first:]
+	if len(events) >= n.min {
+		c.trace.add(events[:n.min]...)
 		return true, resolveFound
 	}
+	c.trace.add(events...)
 	if !c.sub.Closed() || c.degraded[n.event] {
 		return nil, resolveMissing
 	}
@@ -367,6 +433,7 @@ func (n sumNode) eval(c *evalCtx) (any, resolve) {
 	}
 	total := new(big.Rat)
 	for _, e := range c.named(n.event) {
+		c.trace.add(e)
 		v, st := walk(e.Data, n.path)
 		if st != resolveFound {
 			return nil, resolveMissing
@@ -392,6 +459,7 @@ func (n extremaNode) eval(c *evalCtx) (any, resolve) {
 	}
 	var result *big.Rat
 	for _, event := range c.named(n.event) {
+		c.trace.add(event)
 		value, status := walk(event.Data, n.path)
 		if status != resolveFound {
 			return nil, resolveMissing
@@ -1339,6 +1407,9 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 		if c.err == nil {
 			return nil, resolveMissing
 		}
+		if c.errEvent != nil {
+			c.trace.add(c.errEvent)
+		}
 		if len(n.segs) == 1 {
 			return c.err, resolveFound
 		}
@@ -1355,10 +1426,11 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 			return nil, resolveMissing
 		}
 		if cut == len(n.segs) {
+			c.trace.add(events...)
 			// The whole path is an event name; its presence is the value.
 			return true, resolveFound
 		}
-		return agreedField(events, n.segs[cut:])
+		return agreedField(events, n.segs[cut:], c.trace)
 	}
 	return nil, resolveMissing
 }
@@ -1367,10 +1439,11 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 // same event name occurs more than once with different values, the field has no
 // single meaning for the run and the answer is ambiguous rather than "whatever
 // the last event said".
-func agreedField(events []*Event, path []string) (any, resolve) {
+func agreedField(events []*Event, path []string, trace *exprTrace) (any, resolve) {
 	var first any
 	haveFirst := false
 	for i, e := range events {
+		trace.add(e)
 		v, st := walk(e.Data, path)
 		if st != resolveFound {
 			if len(events) == 1 {

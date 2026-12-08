@@ -101,6 +101,49 @@ type Violation struct {
 	Reason  string `json:"reason"`
 }
 
+// EventRef identifies one recorded event and its role in the check. The
+// expression roles "when" and "assert" provide context for that expression,
+// including when its result is false or unknown.
+type EventRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// State is the per-scope half of a verdict that Status cannot express: a scope
+// where `when` is false, or where an earlier branch won under hit_policy:
+// first, was not checked at all. Reporting it as PASS would claim a check that
+// never ran.
+type State string
+
+const (
+	// StateEvaluated means the primitive ran in this scope; Status is set.
+	StateEvaluated State = "evaluated"
+	// StateNotMatched means the scope's `when` evaluated to false.
+	StateNotMatched State = "not_matched"
+	// StatePreempted means an earlier branch was selected and this condition
+	// was true or could not be evaluated.
+	StatePreempted State = "preempted"
+	// StateUnevaluable means the evidence could not decide whether `when`
+	// held, or an earlier rule's condition could not be evaluated.
+	StateUnevaluable State = "unevaluable"
+)
+
+// ScopeOutcome is one rule's or invariant's result in one selected scope.
+// Status is empty unless State is StateEvaluated.
+type ScopeOutcome struct {
+	ScopeID string `json:"scope_id"`
+	TraceID string `json:"trace_id,omitempty"`
+	State   State  `json:"state"`
+	Status  Status `json:"status,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	// Events lists referenced occurrences in this scope, with their roles.
+	Events []EventRef `json:"events,omitempty"`
+	// PolicyViolation records a scope-wide hit-policy conflict independently
+	// of whether this particular branch was evaluated or matched.
+	PolicyViolation *Violation `json:"policy_violation,omitempty"`
+}
+
 // Verdict is the result for one rule or invariant.
 type Verdict struct {
 	ID      string `json:"id"`
@@ -113,6 +156,9 @@ type Verdict struct {
 	// Violations lists every scope that broke this check, with the reason
 	// recorded for that scope. TraceID and ScopeID name the first one.
 	Violations []Violation `json:"violations,omitempty"`
+
+	// Scopes records this check's result in every selected scope, in scope order.
+	Scopes []ScopeOutcome `json:"scopes,omitempty"`
 }
 
 // Report is the whole run.

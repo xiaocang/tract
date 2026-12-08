@@ -15,6 +15,7 @@ import (
 
 const (
 	formatText = "text"
+	formatTree = "tree"
 	formatJSON = "json"
 )
 
@@ -28,6 +29,9 @@ type checkOptions struct {
 	// formatsJSON selects the machine-readable document instead of the human
 	// report. Both carry the same verdicts and return the same exit code.
 	formatsJSON bool
+	// formatsTree selects the human verdicts plus the observed event tree
+	// instead of the plain verdict list.
+	formatsTree bool
 	// srcHygiene gates the evidence file before any verdict is computed. It is
 	// a configuration error when it fails, never a rewritten PASS or FAIL.
 	srcHygiene srcHygieneMode
@@ -90,11 +94,13 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 		case "--format":
 			switch value {
 			case formatText:
-				out.formatsJSON = false
+				out.formatsJSON, out.formatsTree = false, false
+			case formatTree:
+				out.formatsJSON, out.formatsTree = false, true
 			case formatJSON:
-				out.formatsJSON = true
+				out.formatsJSON, out.formatsTree = true, false
 			default:
-				return nil, fmt.Errorf("invalid format %q (want text or json)\n%s", value, usage)
+				return nil, fmt.Errorf("invalid format %q (want text, tree or json)\n%s", value, usage)
 			}
 		}
 	}
