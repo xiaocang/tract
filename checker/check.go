@@ -886,9 +886,11 @@ func evalWithRefs(expr node, ctx evalCtx, out *ScopeOutcome, role string) (bool,
 }
 
 // hasAfter reports whether the named event occurred strictly after seq.
-func hasAfter(sub *Subtree, name string, after int64) bool {
-	for _, e := range sub.named(name) {
-		if e.Seq > after {
+// hasAfter reports whether events, already a scope's events under one name in
+// sequence order, holds one after seq.
+func hasAfter(events []*Event, seq int64) bool {
+	for _, e := range events {
+		if e.Seq > seq {
 			return true
 		}
 	}
@@ -1188,10 +1190,13 @@ func parseBound(s string) (string, int, error) {
 }
 
 func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool) (fails []Violation, insufs []string, exercised bool, refs []EventRef) {
+	if idx == nil {
+		idx = newSubtreeIndex(sub)
+	}
 	var triggers []*Event
 	var trace exprTrace
 	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace}
-	for _, e := range sub.named(inv.onError) {
+	for _, e := range idx.byName[inv.onError] {
 		if e.Err == nil {
 			continue
 		}
@@ -1219,12 +1224,13 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 	for _, t := range triggers {
 		refSet.add(t, "error")
 		for _, name := range inv.requires {
-			for _, e := range sub.named(name) {
+			named := idx.byName[name]
+			for _, e := range named {
 				if e.Seq > t.Seq {
 					refSet.add(e, "required")
 				}
 			}
-			if !hasAfter(sub, name, t.Seq) {
+			if !hasAfter(named, t.Seq) {
 				v := violation(sub, "scope %s: %q failed with an error but %q never followed", sub.ScopeID, inv.onError, name)
 				if why := absenceUncertain(sub, name, degraded); why != "" {
 					insufs = append(insufs, v.Reason+"; "+why)
@@ -1234,12 +1240,13 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 			}
 		}
 		for _, name := range inv.forbids {
-			for _, e := range sub.named(name) {
+			named := idx.byName[name]
+			for _, e := range named {
 				if e.Seq > t.Seq {
 					refSet.add(e, "forbidden")
 				}
 			}
-			if hasAfter(sub, name, t.Seq) {
+			if hasAfter(named, t.Seq) {
 				fails = append(fails, violation(sub, "scope %s: %q failed with an error but forbidden %q followed",
 					sub.ScopeID, inv.onError, name))
 			} else if !sub.Closed() {
