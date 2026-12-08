@@ -1,0 +1,48 @@
+name: Verify release download path
+
+# The Release workflow publishes per-platform tarballs on a vX.Y.Z tag. The action
+# only takes the download path for an exact vX.Y.Z ref, so a green release run does
+# not by itself prove that consumers get the published artifacts instead of a build.
+# This job runs the published tag as a consumer would and fails unless the action
+# reports that it downloaded the release.
+#
+# Keep the `uses:` ref on a literal tag: GitHub does not accept expressions there, so
+# bump it in the same pull request that bumps the release line.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: "Published release tag being verified; must match the uses ref below"
+        required: true
+        default: v1.2.0
+
+permissions:
+  contents: read
+
+jobs:
+  download-path:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the caller workspace
+        uses: actions/checkout@v4
+
+      - name: Run the published action as a consumer
+        id: tract
+        uses: xiaocang/tract@v1.2.0
+        with:
+          contract: examples/order.tract.yaml
+          evidence: examples/order-all.jsonl
+
+      - name: Require the published release to be used
+        env:
+          RUNNER_PATH: ${{ steps.tract.outputs.runner-path }}
+          TRACT_VERSION: ${{ steps.tract.outputs.version }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          set -euo pipefail
+          echo "release-tag=$RELEASE_TAG runner-path=$RUNNER_PATH version=$TRACT_VERSION"
+          if [ "$RUNNER_PATH" != "download" ]; then
+            echo "::error::expected runner-path=download, got '$RUNNER_PATH' (the action built from source instead of using the published release)"
+            exit 1
+          fi
