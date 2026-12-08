@@ -193,6 +193,10 @@ A reliable close record and healthy instrumentation for the event name are requi
 
 A verdict that references a degraded event becomes `INSUF` unless a failure has already been established. This includes primitive operands and exact event names in `exists`, `count`, `field`, `sum`, `any`, and `followed_by`. Bare dotted paths contribute the event prefixes resolved against the selected scopes. Checks that need reliable evidence to establish a failure, such as a missing required event or `async_from`, apply that requirement before deciding the verdict.
 
+The checker records an outcome for each selected scope. `evaluated` carries a `PASS`, `FAIL`, or `INSUF` status; `not_matched`, `unevaluable`, and `preempted` carry no status. A false condition is `not_matched`; an unknown condition is `unevaluable`; under `first`, a condition that is true or unknown after an earlier match is `preempted`. For `on_error`, a scope with no matching error is `not_matched`, or `unevaluable` if a filter could not be decided and no trigger matched. An aggregate verdict can differ from an individual outcome, including when a uniqueness conflict fails all decision rules. Degraded dependencies downgrade evaluated outcomes unless that scope already failed.
+
+Outcome event references identify evidence read while deciding each scope. Named primitive operands contribute their own roles; expression reads carry `when` and `assert`, even when the expression was false or unresolved. For `on_error`, a matched error trigger carries `error` and the filter's reads carry `when`, so one event can carry both; eligible follow-ups carry their own roles. For `async_from`, they identify linked spawns and targets on a pass or the failing target on a failure. Per-scope outcomes and their references are serialized in the `tract-check/0.1` document as described in section 6.
+
 If `payment.attempt` is degraded and never appears in the selected scopes, the bare path in `payment.attempt.status == 503 || other.ok` cannot register that dependency. With `other.ok` true, the expression can support a `PASS`. Using `field(payment.attempt, status)` in the same expression registers the exact event name and makes the otherwise passing verdict `INSUF`. Use explicit functions such as `field` and `exists` when the dependency must be tracked even without an observed event.
 
 The contract's `scope` selector is not itself a dependency. Listing the scope root's name in `meta.degraded` does not downgrade a verdict that only reads other event names, because a scope root that was recorded is still evidence that the scope ran. If a rule or invariant names the scope root as an operand, or reads it through `exists` or `field`, that reference makes the degraded name count. To downgrade an otherwise passing verdict when the producer reports degraded scope capture, explicitly reference the scope root, for example with `exists(order.process)`.
@@ -283,6 +287,7 @@ go build -o tract ./cmd/tract
 | `3` | Invalid contract or evidence, file I/O error, or CLI usage error. | Malformed YAML, duplicate keys, multiple YAML documents, file I/O error, or CLI usage error. |
 
 The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands write human-readable reports by default. The `check` report includes `missing_closure`, which counts selected scopes that lack a `close` record. The human layout and diagnostic wording are outside the stable CLI contract.
+`tract check --format tree` renders one merged event tree for the selected scopes. Each scope keeps only the events an effective check referenced plus their ancestors; a scope with no references keeps its whole tree. The retained events are inserted as one stream in recorded `seq` order, so steps keep their actual order, and scopes fold together on event name, kind, and error presence: a shared next step merges, a differing one becomes a fork. A linear chain reads as `a → b → c`, and a step that every scope of its predecessor also took stays at the same depth behind `→`; only a fork or a scope ending there indents further. Each event shows its name, a non-`emit` kind such as `(scope)`, an `err` marker, the worst status, and the number of scopes it stands for. Indented notes list the fields all those scopes agree on (`data` and `err`) and `refs` as `check(role+role)`, merging one check's roles and putting failing checks first. Every failing scope that ends at a node reports its own `reason` there. A fork labels its edges with the checks only that branch ran and the field that separates the most branches; a value that both same-named alternatives share is left off, since the `err` marker and their notes already separate them. Notes wrap at 80 columns with a hanging indent that keeps the tree guides. Trimmed events collapse into a `... N more event(s)` last child, and checks that never ran in a selected scope are listed under `uncovered:`. The tree is display-only: verdicts, exit codes and the `--format json` document are unchanged.
 
 `tract check --format json` writes one machine-readable document instead. Automation should prefer it over parsing the text:
 
@@ -313,6 +318,20 @@ The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands wri
               "trace_id": "trace-2",
               "reason": "scope checkout_b: required event \"exit.zero\" never appeared"
             }
+          ],
+          "scopes": [
+            {
+              "scope_id": "checkout_a",
+              "trace_id": "trace-1",
+              "state": "not_matched"
+            },
+            {
+              "scope_id": "checkout_b",
+              "trace_id": "trace-2",
+              "state": "evaluated",
+              "status": "FAIL",
+              "reason": "scope checkout_b: required event \"exit.zero\" never appeared"
+            }
           ]
         }
       ]
@@ -330,10 +349,14 @@ The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands wri
 | `evidence[].code` | That file's own exit code; `code` at the root is the most severe across files. |
 | `rules[].scope_id`, `rules[].trace_id` | The first scope that broke the check, not the first selected scope. Absent when nothing broke it. |
 | `rules[].violations` | Every scope that broke the check, each with the reason recorded for that scope. Present only on `FAIL`. |
+| `rules[].scopes` | This rule's or invariant's result in every selected scope, in contract order. Omitted when no scope was considered. See `state` below. |
+| `rules[].scopes[].state` | `evaluated` (the primitive ran; `status` is set), `not_matched` (`when` was readable and false, or the branch was preempted but does not apply), `preempted` (`when` held or could not be decided after `hit_policy: first` selected an earlier branch), or `unevaluable` (the evidence could not decide `when`). Every state but `evaluated` is an unchecked scope, not a pass. |
+| `rules[].scopes[].policy_violation` | A scope-wide hit-policy conflict, with its scope, trace, and reason. It is present on every rule affected by a `unique` conflict, including rules whose `when` did not match. |
+| `rules[].scopes[].events` | Event references with a `role`: `when` and `assert` identify evidence read during expression evaluation; `required`, `forbidden`, `count`, `before`, `after`, `from`, `to`, `spawn`, `target`, and `error` identify primitive operands. A successful `any` records its first matching occurrence and evidence read by that match. References are context, not an assertion that an event caused a violation. Missing events have no reference. |
 
-The exit codes are the same in both formats, so a script can branch on the code and read the document only when it needs to know which rule and which scope to look at. Every exit code `3` case writes no document: a usage error, an invalid contract, unreadable evidence, or a failed `--svg` write reports on stderr instead. The document is only written once the whole command has succeeded, so its root `code` is always the exit code the process returns.
+The exit codes are the same in every format, so a script can branch on the code and read the document only when it needs to know which rule and which scope to look at. Every exit code `3` case writes no document: a usage error, an invalid contract, unreadable evidence, or a failed `--svg` write reports on stderr instead. The document is only written once the whole command has succeeded, so its root `code` is always the exit code the process returns.
 
-`tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect`, and any `anchors` it validates, is loaded even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
+`tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|tree|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect`, and any `anchors` it validates, is loaded even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
 
 ## Appendix A. Source anchors (compatibility)
 

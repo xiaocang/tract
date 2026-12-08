@@ -839,3 +839,453 @@ func TestCheckJSONWaitsForSVG(t *testing.T) {
 		t.Fatalf("svg not written: %v", err)
 	}
 }
+
+const treeEvidence = `{"type":"meta","spec":"tract-evidence/0.1","run_id":"flow","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"order.flow","kind":"scope"}
+{"type":"event","id":"open","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"cart.open","kind":"emit","src":{"file":"web/cart.ts","line":12,"func":"Cart.open"}}
+{"type":"event","id":"pay","parent_id":"s","trace_id":"t","scope_id":"s","seq":3,"name":"pay.submit","kind":"emit","src":{"file":"web/pay.ts","line":30,"func":"Pay.submit"},"data":{"amount":12}}
+{"type":"event","id":"noise","parent_id":"s","trace_id":"t","scope_id":"s","seq":4,"name":"debug.ping","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`
+
+func TestTreeFormatShowsReferencedPaths(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: order.flow
+invariants:
+  - id: has_pay
+    when: "exists(pay.submit)"
+    requires: [pay.submit]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", treeEvidence)
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format=tree"}, &output)
+	if err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	for _, want := range []string{
+		"PASS has_pay",
+		"order.flow (scope) → pay.submit  Pay.submit · web/pay.ts:30",
+		"data: amount=12",
+		"refs: has_pay(when+required)",
+		"`- ... 2 more event(s)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("tree output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "cart.open") || strings.Contains(out, "debug.ping") {
+		t.Fatalf("unreferenced events were not pruned:\n%s", out)
+	}
+}
+
+func TestTreeFormatKeepsFullTreeWithoutReferences(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: order.flow
+invariants:
+  - id: skipped
+    when: "false"
+    requires: [pay.submit]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", treeEvidence)
+	var output bytes.Buffer
+	code, err := Run([]string{"check", "--format", "tree", contract, evidence}, &output)
+	if err != nil || code != 2 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	for _, want := range []string{"order.flow (scope) → cart.open → pay.submit  Pay.submit · web/pay.ts:30", "→  debug.ping", "uncovered: 1 check(s)", "- skipped  when: false"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("tree output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "more event(s)") {
+		t.Fatalf("unreferenced scope should keep its whole tree:\n%s", out)
+	}
+}
+
+func TestTreeFormatScopeStatusIncludesUnevaluable(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: has_done
+    requires: [done]
+  - id: unknown
+    when: "missing.field == 1"
+    requires: [done]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"d","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output)
+	if err != nil || code != 2 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	if !strings.Contains(out, "`- work (scope) → done  INSUF") {
+		t.Fatalf("node status must reduce unreadable checks to INSUF:\n%s", out)
+	}
+	for _, want := range []string{"PASS has_done", "INSUF unknown", "- unknown  when: missing.field == 1", "reason: scope s: when \"missing.field == 1\" could not be evaluated"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("tree output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTreeFormatCountsPrunedRoots(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: has_done
+    requires: [done]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"done","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"done","kind":"emit"}
+{"type":"event","id":"c1","parent_id":"late","trace_id":"t","scope_id":"s","seq":3,"name":"orphan.first","kind":"emit"}
+{"type":"event","id":"late","trace_id":"t","scope_id":"s","seq":4,"name":"late.parent","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	if code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output); err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	if !strings.Contains(out, "`- ... 2 more event(s)") {
+		t.Fatalf("pruned root subtrees were dropped without a count:\n%s", out)
+	}
+	for _, name := range []string{"orphan.first", "late.parent"} {
+		if strings.Contains(out, name) {
+			t.Fatalf("pruned root %q was rendered:\n%s", name, out)
+		}
+	}
+}
+
+func TestTreeFormatOmitsUnselectedScopes(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: has_done
+    requires: [done]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"done","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+{"type":"event","id":"x","trace_id":"u","scope_id":"x","seq":1,"name":"other.scope","kind":"scope"}
+{"type":"event","id":"xo","parent_id":"x","trace_id":"u","scope_id":"x","seq":2,"name":"other.step","kind":"emit"}
+{"type":"close","trace_id":"u","scope_id":"x","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	if code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output); err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	for _, unwanted := range []string{"other.scope", "other.step", "in 2 scopes"} {
+		if strings.Contains(out, unwanted) {
+			t.Fatalf("unselected scope leaked into the tree (%q):\n%s", unwanted, out)
+		}
+	}
+	if !strings.Contains(out, "work (scope)") {
+		t.Fatalf("selected scope missing:\n%s", out)
+	}
+}
+
+func TestTreeFormatWrapsLongNotes(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: first_long_check_name
+    when: "exists(done)"
+    requires: [done]
+  - id: second_long_check_name
+    when: "exists(done)"
+    requires: [done]
+  - id: third_long_check_name
+    when: "exists(done)"
+    requires: [done]
+  - id: fourth_long_check_name
+    when: "exists(done)"
+    requires: [done]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"d","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	if code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output); err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	lines := strings.Split(strings.TrimRight(output.String(), "\n"), "\n")
+	for _, line := range lines {
+		if len([]rune(line)) > noteWidth {
+			t.Fatalf("line exceeds %d columns (%d): %q", noteWidth, len([]rune(line)), line)
+		}
+	}
+	refsLines, continuations := 0, 0
+	for i, line := range lines {
+		if !strings.Contains(line, "refs: ") {
+			continue
+		}
+		refsLines++
+		if i+1 < len(lines) && !strings.Contains(lines[i+1], "refs: ") && strings.Contains(lines[i+1], "(when+required)") {
+			continuations++
+		}
+	}
+	if refsLines != 1 || continuations != 1 {
+		t.Fatalf("long refs note was not wrapped with a hanging continuation:\n%s", output.String())
+	}
+}
+
+func TestTreeFormatMergesScopesAndLabelsForks(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+rules:
+  - id: ok_path
+    when: "work.dialect == true"
+    requires: [desugar]
+  - id: err_path
+    when: "work.dialect == false"
+    requires: [desugar]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope","data":{"dialect":true}}
+{"type":"event","id":"ad","parent_id":"a","trace_id":"ta","scope_id":"a","seq":2,"name":"desugar","kind":"emit"}
+{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
+{"type":"event","id":"b","trace_id":"tb","scope_id":"b","seq":1,"name":"work","kind":"scope","data":{"dialect":false}}
+{"type":"event","id":"bd","parent_id":"b","trace_id":"tb","scope_id":"b","seq":2,"name":"desugar","kind":"emit","err":{"message":"boom"}}
+{"type":"close","trace_id":"tb","scope_id":"b","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	if code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output); err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	for _, want := range []string{
+		"work (scope)  in 2 scopes",
+		"|- desugar",
+		"`- desugar (err)",
+		"branch: ok_path · dialect=true",
+		"branch: err_path · dialect=false",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("merged tree missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTreeFormatListsUncoveredChecks(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+rules:
+  - id: never_runs
+    when: "false"
+    requires: [done]
+  - id: always_runs
+    when: "true"
+    requires: [done]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"d","parent_id":"s","trace_id":"t","scope_id":"s","seq":2,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output)
+	if err != nil || code != 2 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	for _, want := range []string{"PASS always_runs", "uncovered: 1 check(s) never ran in a selected scope", "- never_runs  when: false"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("tree output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "- always_runs") {
+		t.Fatalf("a check that ran was listed as uncovered:\n%s", out)
+	}
+}
+
+func TestTreeFormatKeepsStepOrderAcrossScopes(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: r_pub
+    when: "exists(publish)"
+    requires: [publish]
+  - id: r_done
+    when: "exists(done)"
+    requires: [done]
+  - id: r_des
+    when: "exists(desugar)"
+    requires: [desugar]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"a2","parent_id":"a","trace_id":"ta","scope_id":"a","seq":2,"name":"prepare","kind":"emit"}
+{"type":"event","id":"a3","parent_id":"a","trace_id":"ta","scope_id":"a","seq":3,"name":"publish","kind":"emit"}
+{"type":"event","id":"a4","parent_id":"a","trace_id":"ta","scope_id":"a","seq":4,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
+{"type":"event","id":"b","trace_id":"tb","scope_id":"b","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"b1","parent_id":"b","trace_id":"tb","scope_id":"b","seq":2,"name":"desugar","kind":"emit"}
+{"type":"event","id":"b2","parent_id":"b","trace_id":"tb","scope_id":"b","seq":3,"name":"prepare","kind":"emit"}
+{"type":"event","id":"b3","parent_id":"b","trace_id":"tb","scope_id":"b","seq":4,"name":"publish","kind":"emit"}
+{"type":"event","id":"b4","parent_id":"b","trace_id":"tb","scope_id":"b","seq":5,"name":"done","kind":"emit"}
+{"type":"close","trace_id":"tb","scope_id":"b","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output)
+	if err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	// The desugar branch keeps its recorded step order, and desugar is not
+	// pushed after the shared tail steps.
+	tail := out[strings.Index(out, "desugar"):]
+	publish := strings.Index(tail, "publish")
+	done := strings.Index(tail, "done")
+	if publish < 0 || done < 0 || !(publish < done) {
+		t.Fatalf("steps after desugar are out of order (publish=%d done=%d):\n%s", publish, done, out)
+	}
+}
+
+func TestTreeFormatReportsScopeEndingMidTree(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: has_step
+    requires: [step]
+  - id: has_more
+    requires: [more]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"a2","parent_id":"a","trace_id":"ta","scope_id":"a","seq":2,"name":"step","kind":"emit"}
+{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
+{"type":"event","id":"b","trace_id":"tb","scope_id":"b","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"b2","parent_id":"b","trace_id":"tb","scope_id":"b","seq":2,"name":"step","kind":"emit"}
+{"type":"close","trace_id":"tb","scope_id":"b","complete":true,"pending_async":0}
+{"type":"event","id":"c","trace_id":"tc","scope_id":"c","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"c2","parent_id":"c","trace_id":"tc","scope_id":"c","seq":2,"name":"step","kind":"emit"}
+{"type":"event","id":"c3","parent_id":"c","trace_id":"tc","scope_id":"c","seq":3,"name":"more","kind":"emit"}
+{"type":"close","trace_id":"tc","scope_id":"c","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output)
+	if err != nil || code != 1 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	if !strings.Contains(out, "step  FAIL") {
+		t.Fatalf("mid-tree node must carry the failing scope's status:\n%s", out)
+	}
+	for _, scope := range []string{"a", "b"} {
+		if !strings.Contains(out, `reason: scope `+scope+`: required event "more" missing`) {
+			t.Fatalf("reason of scope %s, which ends mid-tree, was dropped:\n%s", scope, out)
+		}
+	}
+	if strings.Contains(out, "reason: scope c") {
+		t.Fatalf("passing scope was reported as failing:\n%s", out)
+	}
+}
+
+func TestTreeFormatKeepsGuidesWhenNotesWrap(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: first_long_check_name
+    requires: [step]
+  - id: second_long_check_name
+    requires: [step]
+  - id: third_long_check_name
+    requires: [step]
+  - id: fourth_long_check_name
+    requires: [step]
+  - id: fifth_long_check_name
+    requires: [step]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"a2","parent_id":"a","trace_id":"ta","scope_id":"a","seq":2,"name":"step","kind":"emit"}
+{"type":"event","id":"a3","parent_id":"a","trace_id":"ta","scope_id":"a","seq":3,"name":"end_a","kind":"emit"}
+{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
+{"type":"event","id":"b","trace_id":"tb","scope_id":"b","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"b2","parent_id":"b","trace_id":"tb","scope_id":"b","seq":2,"name":"step","kind":"emit"}
+{"type":"event","id":"b3","parent_id":"b","trace_id":"tb","scope_id":"b","seq":3,"name":"end_b","kind":"emit"}
+{"type":"close","trace_id":"tb","scope_id":"b","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	if code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output); err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	lines := strings.Split(strings.TrimRight(output.String(), "\n"), "\n")
+	wrapped := false
+	for i, line := range lines {
+		at := strings.Index(line, "refs: ")
+		if at < 0 || i+1 >= len(lines) {
+			continue
+		}
+		next := lines[i+1]
+		if strings.Contains(next, "refs: ") || len(next) < at {
+			continue
+		}
+		wrapped = true
+		if next[:at] != line[:at] {
+			t.Fatalf("continuation lost the tree guides:\n%q\n%q", line, next)
+		}
+	}
+	if !wrapped {
+		t.Fatalf("refs note did not wrap:\n%s", output.String())
+	}
+}
+
+func TestTreeFormatOmitsFieldSharedByTwins(t *testing.T) {
+	dir := t.TempDir()
+	contract := writeFile(t, dir, "c.tract.yaml", `spec: tract/0.1
+scope: work
+invariants:
+  - id: has_desugar
+    when: "exists(desugar)"
+    requires: [desugar]
+  - id: has_other
+    when: "exists(other)"
+    requires: [other]
+`)
+	evidence := writeFile(t, dir, "e.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope","data":{"dialect":false}}
+{"type":"event","id":"a2","parent_id":"a","trace_id":"ta","scope_id":"a","seq":2,"name":"desugar","kind":"emit"}
+{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
+{"type":"event","id":"b","trace_id":"tb","scope_id":"b","seq":1,"name":"work","kind":"scope","data":{"dialect":false}}
+{"type":"event","id":"b2","parent_id":"b","trace_id":"tb","scope_id":"b","seq":2,"name":"desugar","kind":"emit","err":{"message":"boom"}}
+{"type":"close","trace_id":"tb","scope_id":"b","complete":true,"pending_async":0}
+{"type":"event","id":"c","trace_id":"tc","scope_id":"c","seq":1,"name":"work","kind":"scope","data":{"dialect":true}}
+{"type":"event","id":"c3","parent_id":"c","trace_id":"tc","scope_id":"c","seq":3,"name":"other","kind":"emit"}
+{"type":"close","trace_id":"tc","scope_id":"c","complete":true,"pending_async":0}
+`)
+	var output bytes.Buffer
+	if code, err := Run([]string{"check", contract, evidence, "--format", "tree"}, &output); err != nil || code != 0 {
+		t.Fatalf("check: code=%d err=%v\n%s", code, err, output.String())
+	}
+	out := output.String()
+	if strings.Contains(out, "dialect=false") {
+		t.Fatalf("a field both same-named twins share was shown as a branch label:\n%s", out)
+	}
+	if !strings.Contains(out, "dialect=true") {
+		t.Fatalf("the differing branch lost its field label:\n%s", out)
+	}
+}

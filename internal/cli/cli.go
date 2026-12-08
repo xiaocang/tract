@@ -20,7 +20,7 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|json>] [--src-hygiene <portable|strict>]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>]
   tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
@@ -120,13 +120,18 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 			obs.stage("tract.evidence.check", map[string]any{"index": index}, err)
 			return 3, fmt.Errorf("check %s: %w", path, err)
 		}
+		overlay := buildSources(evidence, anchors)
 		if document != nil {
 			document.Evidence = append(document.Evidence, evidenceCheckFor(path, report))
 		} else {
 			if len(options.evidencePath) > 1 {
 				fmt.Fprintf(output, "evidence %s\n", path)
 			}
-			writeReport(output, report, evidence)
+			if options.formatsTree {
+				writeTree(output, report, evidence, overlay, spec)
+			} else {
+				writeReport(output, report, evidence)
+			}
 		}
 		if report.Code == 1 || (report.Code == 2 && code == 0) {
 			code = report.Code
@@ -138,7 +143,7 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 			Evidence: evidence,
 			Report:   report,
 			Contract: spec,
-			Sources:  buildSources(evidence, anchors),
+			Sources:  overlay,
 		})
 	}
 	if obs != nil {
@@ -176,6 +181,12 @@ func statusName(code int) string {
 }
 
 func writeReport(output io.Writer, report *checker.Report, evidence *checker.Evidence) {
+	writeVerdicts(output, report)
+	writeClosureSummary(output, report, evidence)
+}
+
+// writeVerdicts prints the one-line result for every rule and invariant.
+func writeVerdicts(output io.Writer, report *checker.Report) {
 	for _, verdict := range report.Rules {
 		fmt.Fprintf(output, "%s %s", verdict.Status, verdict.ID)
 		if verdict.Reason != "" {
@@ -183,6 +194,11 @@ func writeReport(output io.Writer, report *checker.Report, evidence *checker.Evi
 		}
 		fmt.Fprintln(output)
 	}
+}
+
+// writeClosureSummary explains scopes that ended without a close record and
+// then reports the total. Both human formats share it.
+func writeClosureSummary(output io.Writer, report *checker.Report, evidence *checker.Evidence) {
 	for _, scopeID := range report.ClosureMissing {
 		for _, subtree := range evidence.Subtrees {
 			if subtree.ScopeID == scopeID {

@@ -677,6 +677,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		matched   int
 		preempted int // matched the condition but an earlier branch short-circuited it
 		firstSub  *Subtree
+		outcomes  []*ScopeOutcome
 	}
 	agg := make(map[string]*acc, len(pc.rules))
 	byID := make(map[string]preparedRule, len(pc.rules))
@@ -684,66 +685,111 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		agg[r.id] = &acc{}
 		byID[r.id] = r
 	}
-
 	var uniqueViolations []Violation
+	// outcome returns the outcome record for one rule in one subtree, creating
+	// it on first use. Recording happens where the aggregate accumulators are
+	// appended, so a scope's outcome and the aggregate verdict can never
+	// disagree about what happened in that scope.
+	outcome := func(id string, subIdx int) *ScopeOutcome {
+		a := agg[id]
+		if a.outcomes == nil {
+			a.outcomes = make([]*ScopeOutcome, len(subs))
+		}
+		if a.outcomes[subIdx] == nil {
+			a.outcomes[subIdx] = &ScopeOutcome{ScopeID: subs[subIdx].ScopeID, TraceID: subs[subIdx].TraceID}
+		}
+		return a.outcomes[subIdx]
+	}
+	insuf := func(id string, subIdx int, msg string) {
+		agg[id].insufs = append(agg[id].insufs, msg)
+		out := outcome(id, subIdx)
+		out.State = StateUnevaluable
+		out.Reason = joinReason(out.Reason, msg)
+	}
 	for subIdx, sub := range subs {
 		var hits []string
 		earlierUnknown := false
+		ctx := evalCtx{sub: sub, degraded: degraded, preds: map[string]predicateResult{}}
 		for _, r := range pc.rules {
-			var idx *subtreeIndex
+			ctx.idx = nil
 			if r.refs.hasOccur {
-				idx = indexFor(subIdx)
+				ctx.idx = indexFor(subIdx)
 			}
-			ok, st := ruleMatches(r, sub, idx, degraded)
+			out := outcome(r.id, subIdx)
+			ok, st := evalWithRefs(r.whenAST, ctx, out, "when")
 			if firstWins && len(hits) > 0 {
+				// The scope already has a winning branch, so this rule cannot
+				// be judged here. A readable false `when` still says the branch
+				// does not apply, which is more useful than "preempted"; an
+				// unreadable one changes nothing, because preemption already
+				// decided this scope.
+				if st == resolveFound && !ok {
+					if out.State == "" {
+						out.State = StateNotMatched
+					}
+					continue
+				}
 				if st == resolveFound && ok {
 					agg[r.id].preempted++
 				}
+				out.State = StatePreempted
+				out.Reason = "not covered: an earlier branch matched this scope under hit_policy: first"
 				continue
 			}
 			switch st {
 			case resolveAmbiguous:
-				agg[r.id].insufs = append(agg[r.id].insufs,
+				insuf(r.id, subIdx,
 					fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, r.when))
 				earlierUnknown = true
 				continue
 			case resolveMissing:
-				agg[r.id].insufs = append(agg[r.id].insufs,
+				insuf(r.id, subIdx,
 					fmt.Sprintf("scope %s: when %q could not be evaluated (missing data)", sub.ScopeID, r.when))
 				earlierUnknown = true
 				continue
 			}
-			if ok {
-				if firstWins && earlierUnknown && len(hits) == 0 {
-					agg[r.id].insufs = append(agg[r.id].insufs,
-						fmt.Sprintf("scope %s: an earlier rule could not be evaluated", sub.ScopeID))
-					continue
+			if !ok {
+				// The condition was readable and false, so this scope is
+				// recorded as unchecked rather than passed.
+				if out.State == "" {
+					out.State = StateNotMatched
 				}
-				hits = append(hits, r.id)
+				continue
 			}
+			if firstWins && earlierUnknown && len(hits) == 0 {
+				insuf(r.id, subIdx, fmt.Sprintf("scope %s: an earlier rule could not be evaluated", sub.ScopeID))
+				continue
+			}
+			hits = append(hits, r.id)
 		}
 
 		if unique && len(hits) > 1 {
-			uniqueViolations = append(uniqueViolations, violation(sub,
-				"scope %s matched %d rules under hit_policy: unique: %s",
-				sub.ScopeID, len(hits), strings.Join(hits, ", ")))
-		}
-
-		// hit_policy: first - the first matching branch is the only one that
-		// applies to this subtree. Later matches are not evaluated; they keep
-		// an INSUF verdict rather than a pass they never earned.
-		evaluated := hits
-		if firstWins && len(hits) > 1 {
-			evaluated = hits[:1]
-			for _, id := range hits[1:] {
-				agg[id].preempted++
+			conflict := violation(sub, "scope %s matched %d rules under hit_policy: unique: %s",
+				sub.ScopeID, len(hits), strings.Join(hits, ", "))
+			uniqueViolations = append(uniqueViolations, conflict)
+			// A unique-policy conflict fails every rule's aggregate verdict.
+			// Record it separately from each branch's own outcome.
+			for _, r := range pc.rules {
+				outcome(r.id, subIdx).PolicyViolation = &conflict
+			}
+			for _, id := range hits {
+				out := outcome(id, subIdx)
+				out.State, out.Status = StateEvaluated, Fail
+				out.Reason = joinReason(out.Reason, conflict.Reason)
 			}
 		}
+
+		// Under first, hits contains only the selected branch.
+		evaluated := hits
 
 		for _, id := range evaluated {
 			r := byID[id]
 			a := agg[id]
 			a.matched++
+			out := outcome(id, subIdx)
+			if out.State == "" {
+				out.State, out.Status = StateEvaluated, Pass
+			}
 			if a.firstSub == nil {
 				a.firstSub = sub
 			}
@@ -751,31 +797,48 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			// the trigger point: a missing required event or a forbidden one
 			// anywhere in the run means this branch's guarantee did not hold.
 			for _, name := range r.requires {
-				if len(sub.named(name)) == 0 {
+				events := sub.named(name)
+				if len(events) == 0 {
 					v := violation(sub, "scope %s: required event %q never appeared", sub.ScopeID, name)
 					if why := absenceUncertain(sub, name, degraded); why != "" {
 						a.insufs = append(a.insufs, v.Reason+"; "+why)
+						if out.Status != Fail {
+							out.Status = Insuf
+						}
+						out.Reason = joinReason(out.Reason, v.Reason+"; "+why)
 					} else {
 						a.fails = append(a.fails, v)
+						out.Status = Fail
+						out.Reason = joinReason(out.Reason, v.Reason)
 					}
+					continue
 				}
+				out.Events = append(out.Events, eventRefs(events, "required")...)
 			}
 			for _, name := range r.forbids {
-				if len(sub.named(name)) > 0 {
-					a.fails = append(a.fails, violation(sub, "scope %s: forbidden event %q appeared",
-						sub.ScopeID, name))
+				events := sub.named(name)
+				if len(events) > 0 {
+					v := violation(sub, "scope %s: forbidden event %q appeared", sub.ScopeID, name)
+					a.fails = append(a.fails, v)
+					out.Status = Fail
+					out.Reason = joinReason(out.Reason, v.Reason)
+					out.Events = append(out.Events, eventRefs(events, "forbidden")...)
 				} else if !sub.Closed() {
-					a.insufs = append(a.insufs, fmt.Sprintf("scope %s: cannot prove %q absent - %s",
-						sub.ScopeID, name, sub.closureProblem()))
+					msg := fmt.Sprintf("scope %s: cannot prove %q absent - %s", sub.ScopeID, name, sub.closureProblem())
+					a.insufs = append(a.insufs, msg)
+					if out.Status != Fail {
+						out.Status = Insuf
+					}
+					out.Reason = joinReason(out.Reason, msg)
 				}
 			}
 		}
 	}
 
-	out := make([]Verdict, 0, len(pc.rules))
+	verdicts := make([]Verdict, 0, len(pc.rules))
 	for _, r := range pc.rules {
 		a := agg[r.id]
-		v := Verdict{ID: r.id, Kind: "rule"}
+		v := Verdict{ID: r.id, Kind: "rule", Scopes: finalizeOutcomes(subs, a.outcomes)}
 		if a.firstSub != nil {
 			v.TraceID, v.ScopeID = a.firstSub.TraceID, a.firstSub.ScopeID
 		}
@@ -809,24 +872,24 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			v.Status = Pass
 			v.Reason = fmt.Sprintf("%d matching subtree(s) satisfied the branch", a.matched)
 		}
-		out = append(out, v)
+		verdicts = append(verdicts, v)
 	}
-	return out
+	return verdicts
 }
 
-// ruleMatches evaluates one rule's pre-parsed condition in one subtree.
-func ruleMatches(r preparedRule, sub *Subtree, idx *subtreeIndex, degraded map[string]bool) (bool, resolve) {
-	return evalBool(r.whenAST, &evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}})
+func evalWithRefs(expr node, ctx evalCtx, out *ScopeOutcome, role string) (bool, resolve) {
+	var trace exprTrace
+	ctx.trace = &trace
+	ok, st := evalBool(expr, &ctx)
+	out.Events = trace.appendRefs(out.Events, role)
+	return ok, st
 }
 
-// hasAfter reports whether the named event occurred strictly after seq.
-func hasAfter(sub *Subtree, name string, after int64) bool {
-	for _, e := range sub.named(name) {
-		if e.Seq > after {
-			return true
-		}
-	}
-	return false
+// hasAfter reports whether one of events happened strictly after seq. events
+// must be in sequence order, which is how idx.byName holds them, so its last
+// entry is the latest one and the answer is there.
+func hasAfter(events []*Event, seq int64) bool {
+	return len(events) > 0 && events[len(events)-1].Seq > seq
 }
 
 func absenceUncertain(sub *Subtree, name string, degraded map[string]bool) string {
@@ -848,24 +911,34 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 	var insufs []string
 	considered := 0
 	onErrorExercised := false
+	outcomes := make([]*ScopeOutcome, len(subs))
 	for subIdx, sub := range subs {
 		var idx *subtreeIndex
 		if inv.refs.hasOccur {
 			idx = indexFor(subIdx)
 		}
+		out := &ScopeOutcome{ScopeID: sub.ScopeID, TraceID: sub.TraceID}
+		outcomes[subIdx] = out
+		ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}}
 		// on_error's `when` is evaluated per error event inside evalOnError, not
 		// here: at subtree level there is no error object to read err.<field> from.
 		if inv.whenAST != nil && inv.kind != primOnError {
-			ok, st := evalBool(inv.whenAST, &evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}})
-			if st == resolveAmbiguous {
-				insufs = append(insufs, fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.when))
+			ok, st := evalWithRefs(inv.whenAST, ctx, out, "when")
+			switch st {
+			case resolveAmbiguous:
+				msg := fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.when)
+				insufs = append(insufs, msg)
+				out.State, out.Reason = StateUnevaluable, msg
 				continue
-			}
-			if st != resolveFound {
-				insufs = append(insufs, fmt.Sprintf("scope %s: when %q could not be evaluated (missing data)", sub.ScopeID, inv.when))
+			case resolveFound:
+			default:
+				msg := fmt.Sprintf("scope %s: when %q could not be evaluated (missing data)", sub.ScopeID, inv.when)
+				insufs = append(insufs, msg)
+				out.State, out.Reason = StateUnevaluable, msg
 				continue
 			}
 			if !ok {
+				out.State = StateNotMatched
 				continue
 			}
 		}
@@ -873,70 +946,85 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		if v.ScopeID == "" {
 			v.TraceID, v.ScopeID = sub.TraceID, sub.ScopeID
 		}
+		var f []Violation
+		var i []string
+		exercised := true
 		switch inv.kind {
 		case primPrecedes:
-			f, i := evalPrecedes(sub, inv)
-			fails = append(fails, f...)
-			insufs = append(insufs, i...)
+			f, i = evalPrecedes(sub, inv)
 		case primPreserve:
-			f, i := evalPreserve(sub, inv)
-			fails = append(fails, f...)
-			insufs = append(insufs, i...)
+			f, i = evalPreserve(sub, inv)
 		case primCount:
-			f, i := evalCount(sub, inv, degraded)
-			fails = append(fails, f...)
-			insufs = append(insufs, i...)
+			f, i = evalCount(sub, inv, degraded)
 		case primOnError:
-			f, i, exercised := evalOnError(sub, idx, inv, degraded)
-			fails = append(fails, f...)
-			insufs = append(insufs, i...)
+			f, i, exercised, out.Events = evalOnError(sub, idx, inv, degraded)
 			onErrorExercised = onErrorExercised || exercised
 		case primAsyncFrom:
-			f, i := evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded)
-			fails = append(fails, f...)
-			insufs = append(insufs, i...)
+			f, i = evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded)
 		case primRequires:
 			for _, name := range inv.requires {
 				if len(sub.named(name)) == 0 {
-					v := violation(sub, "scope %s: required event %q missing", sub.ScopeID, name)
+					rv := violation(sub, "scope %s: required event %q missing", sub.ScopeID, name)
 					if why := absenceUncertain(sub, name, degraded); why != "" {
-						insufs = append(insufs, v.Reason+"; "+why)
+						i = append(i, rv.Reason+"; "+why)
 					} else {
-						fails = append(fails, v)
+						f = append(f, rv)
 					}
 				}
 			}
 		case primForbids:
 			for _, name := range inv.forbids {
 				if len(sub.named(name)) > 0 {
-					fails = append(fails, violation(sub, "scope %s: forbidden event %q present", sub.ScopeID, name))
+					f = append(f, violation(sub, "scope %s: forbidden event %q present", sub.ScopeID, name))
 				} else if !sub.Closed() {
-					insufs = append(insufs, fmt.Sprintf("scope %s: cannot prove %q absent - %s",
+					i = append(i, fmt.Sprintf("scope %s: cannot prove %q absent - %s",
 						sub.ScopeID, name, sub.closureProblem()))
 				}
 			}
 		case primAssert:
-			ok, st := evalBool(inv.assertAST, &evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}})
+			ok, st := evalWithRefs(inv.assertAST, ctx, out, "assert")
 			switch {
 			case st == resolveAmbiguous:
-				insufs = append(insufs, fmt.Sprintf("scope %s: assert %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.assertExpr))
+				i = append(i, fmt.Sprintf("scope %s: assert %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.assertExpr))
 			case st != resolveFound:
-				insufs = append(insufs, fmt.Sprintf("scope %s: assert %q could not be evaluated (missing or non-boolean data)", sub.ScopeID, inv.assertExpr))
+				i = append(i, fmt.Sprintf("scope %s: assert %q could not be evaluated (missing or non-boolean data)", sub.ScopeID, inv.assertExpr))
 			case !ok:
-				fails = append(fails, violation(sub, "scope %s: assert %q evaluated to false", sub.ScopeID, inv.assertExpr))
+				f = append(f, violation(sub, "scope %s: assert %q evaluated to false", sub.ScopeID, inv.assertExpr))
 			}
 		}
+		fails = append(fails, f...)
+		insufs = append(insufs, i...)
+		if inv.kind == primOnError && !exercised {
+			if len(i) > 0 {
+				out.State, out.Reason = StateUnevaluable, strings.Join(i, "; ")
+			} else {
+				out.State = StateNotMatched
+			}
+			continue
+		}
+		out.State = StateEvaluated
+		switch {
+		case len(f) > 0:
+			out.Status, out.Reason = Fail, reasons(f)
+		case len(i) > 0:
+			out.Status, out.Reason = Insuf, strings.Join(i, "; ")
+		default:
+			out.Status = Pass
+		}
+		if inv.kind != primOnError {
+			out.Events = append(out.Events, invariantEventRefs(inv, sub, out.Status)...)
+		}
 	}
+	v.Scopes = finalizeOutcomes(subs, outcomes)
 
 	// on_error is judged across the whole batch, not per subtree: the spec's
 	// INSUF condition is "the target event never carried err != null anywhere in
 	// the batch". A subtree where the error never happened is not a gap if
 	// another subtree exercised it.
 	if inv.kind == primOnError && !onErrorExercised && len(insufs) == 0 {
-		return Verdict{
-			ID: inv.id, Kind: "invariant", Status: Insuf, TraceID: v.TraceID, ScopeID: v.ScopeID,
-			Reason: fmt.Sprintf("%q never carried an error matching when %q anywhere in this run", inv.onError, inv.when),
-		}
+		v.Status = Insuf
+		v.Reason = fmt.Sprintf("%q never carried an error matching when %q anywhere in this run", inv.onError, inv.when)
+		return v
 	}
 
 	if considered == 0 && len(insufs) == 0 {
@@ -1096,14 +1184,20 @@ func parseBound(s string) (string, int, error) {
 	return "", 0, fmt.Errorf("bound %q has no comparison operator", s)
 }
 
-func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool) (fails []Violation, insufs []string, exercised bool) {
+func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool) (fails []Violation, insufs []string, exercised bool, refs []EventRef) {
+	if idx == nil {
+		idx = newSubtreeIndex(sub)
+	}
 	var triggers []*Event
-	for _, e := range sub.named(inv.onError) {
+	var trace exprTrace
+	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace}
+	for _, e := range idx.byName[inv.onError] {
 		if e.Err == nil {
 			continue
 		}
 		if inv.whenAST != nil {
-			ok, st := evalBool(inv.whenAST, &evalCtx{sub: sub, idx: idx, err: e.Err, degraded: degraded, preds: map[string]predicateResult{}})
+			ctx.err, ctx.errEvent = e.Err, e
+			ok, st := evalBool(inv.whenAST, &ctx)
 			if st != resolveFound {
 				// The filter cannot be read for this error, so whether it
 				// required a retry is unknown. Treating it as "did not match"
@@ -1119,11 +1213,26 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 		triggers = append(triggers, e)
 	}
 	if len(triggers) == 0 {
-		return nil, insufs, false
+		return nil, insufs, false, trace.appendRefs(nil, "when")
 	}
-	for _, t := range triggers {
+	// triggers follows idx.byName, which is ordered by sequence, so the first
+	// trigger's "what came after" set is a superset of every later trigger's.
+	// Collect the references once for that reason; the checks below still run
+	// for every trigger, and the set would discard the repeats anyway.
+	refSet := newEventRefSet(nil)
+	for ti, t := range triggers {
+		refSet.add(t, "error")
+		collect := ti == 0
 		for _, name := range inv.requires {
-			if !hasAfter(sub, name, t.Seq) {
+			named := idx.byName[name]
+			if collect {
+				for _, e := range named {
+					if e.Seq > t.Seq {
+						refSet.add(e, "required")
+					}
+				}
+			}
+			if !hasAfter(named, t.Seq) {
 				v := violation(sub, "scope %s: %q failed with an error but %q never followed", sub.ScopeID, inv.onError, name)
 				if why := absenceUncertain(sub, name, degraded); why != "" {
 					insufs = append(insufs, v.Reason+"; "+why)
@@ -1133,7 +1242,15 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 			}
 		}
 		for _, name := range inv.forbids {
-			if hasAfter(sub, name, t.Seq) {
+			named := idx.byName[name]
+			if collect {
+				for _, e := range named {
+					if e.Seq > t.Seq {
+						refSet.add(e, "forbidden")
+					}
+				}
+			}
+			if hasAfter(named, t.Seq) {
 				fails = append(fails, violation(sub, "scope %s: %q failed with an error but forbidden %q followed",
 					sub.ScopeID, inv.onError, name))
 			} else if !sub.Closed() {
@@ -1142,7 +1259,7 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 			}
 		}
 	}
-	return fails, insufs, true
+	return fails, insufs, true, trace.appendRefs(refSet.refs, "when")
 }
 
 func resolveLabel(st resolve) string {
@@ -1295,6 +1412,20 @@ func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Rep
 
 	for i := range rep.Rules {
 		v := &rep.Rules[i]
+		for _, name := range refs[v.ID] {
+			if !degraded[name] {
+				continue
+			}
+			msg := fmt.Sprintf("verdict depends on %q, whose instrumentation was reported degraded in meta", name)
+			for j := range v.Scopes {
+				out := &v.Scopes[j]
+				if out.State == StateEvaluated && out.Status != Fail {
+					out.Status = Insuf
+					out.Reason = joinReason(out.Reason, msg)
+				}
+			}
+			break
+		}
 		if v.Status == Fail {
 			continue
 		}
@@ -1380,4 +1511,144 @@ func walkExprRefs(n node, refs *exprRefs, seenPreds map[string]bool) {
 		walk(x.l)
 		walk(x.r)
 	}
+}
+
+// ---- per-scope outcomes ----
+
+// eventRefs names every event in one role, keeping evidence order.
+func eventRefs(events []*Event, role string) []EventRef {
+	out := make([]EventRef, 0, len(events))
+	for _, e := range events {
+		if e != nil {
+			out = append(out, EventRef{ID: e.ID, Name: e.Name, Role: role})
+		}
+	}
+	return out
+}
+
+// eventRefSet collects outcome references in evidence order and skips repeats
+// in constant time. An on_error invariant walks every trigger/follow-up pair it
+// can see, so a linear duplicate scan made reference collection cubic in the
+// number of events one scope names.
+type eventRefSet struct {
+	refs []EventRef
+	seen map[EventRef]struct{}
+}
+
+func newEventRefSet(refs []EventRef) *eventRefSet {
+	set := &eventRefSet{refs: refs}
+	if len(refs) > 0 {
+		set.seen = make(map[EventRef]struct{}, len(refs))
+		for _, ref := range refs {
+			set.seen[ref] = struct{}{}
+		}
+	}
+	return set
+}
+
+// add appends event unless this role already names it.
+func (set *eventRefSet) add(event *Event, role string) {
+	if event == nil {
+		return
+	}
+	ref := EventRef{ID: event.ID, Name: event.Name, Role: role}
+	if set.seen == nil {
+		set.seen = make(map[EventRef]struct{}, 8)
+	}
+	if _, ok := set.seen[ref]; ok {
+		return
+	}
+	set.seen[ref] = struct{}{}
+	set.refs = append(set.refs, ref)
+}
+
+// firstNamed is eventRefs for one event name, or nil when the event is absent.
+func firstNamed(sub *Subtree, name, role string) []EventRef {
+	if name == "" {
+		return nil
+	}
+	return eventRefs(sub.named(name), role)
+}
+
+// invariantEventRefs lists the events an invariant's operands name, so a
+// reader can jump from a passing or failing scope to the events it judged.
+// Roles describe the operand, not the outcome: a "required" event is listed
+// even when its absence is what failed the scope.
+func invariantEventRefs(inv preparedInvariant, sub *Subtree, status Status) []EventRef {
+	var out []EventRef
+	switch inv.kind {
+	case primPrecedes:
+		out = append(out, firstNamed(sub, inv.precedes[0], "before")...)
+		out = append(out, firstNamed(sub, inv.precedes[1], "after")...)
+	case primPreserve:
+		out = append(out, firstNamed(sub, inv.from, "from")...)
+		out = append(out, firstNamed(sub, inv.to, "to")...)
+	case primCount:
+		out = append(out, firstNamed(sub, inv.count, "count")...)
+	case primAsyncFrom:
+		if status == Insuf {
+			break
+		}
+		spawns := map[string]*Event{}
+		for _, e := range sub.named(inv.asyncFrom) {
+			if e.Kind == "spawn" && e.ID != "" {
+				spawns[e.ID] = e
+			}
+		}
+		refSet := newEventRefSet(out)
+		for _, e := range sub.named(inv.target) {
+			spawn := spawns[e.ParentID]
+			if status == Fail && spawn != nil {
+				continue
+			}
+			if spawn != nil {
+				refSet.add(spawn, "spawn")
+			}
+			refSet.add(e, "target")
+			if status == Fail {
+				break
+			}
+		}
+		out = refSet.refs
+	case primRequires:
+		for _, name := range inv.requires {
+			out = append(out, firstNamed(sub, name, "required")...)
+		}
+	case primForbids:
+		for _, name := range inv.forbids {
+			out = append(out, firstNamed(sub, name, "forbidden")...)
+		}
+	}
+	return out
+}
+
+// finalizeOutcomes drops scopes that were never considered, so a rule reports
+// only the scopes it actually judged. Slots are kept in contract order so the
+// result stays deterministic without a second sort.
+func finalizeOutcomes(subs []*Subtree, outcomes []*ScopeOutcome) []ScopeOutcome {
+	if len(outcomes) == 0 {
+		return nil
+	}
+	out := make([]ScopeOutcome, 0, len(outcomes))
+	for _, o := range outcomes {
+		if o != nil {
+			out = append(out, *o)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// joinReason appends one per-scope message to an outcome's reason without
+// losing earlier ones.
+func joinReason(current, next string) string {
+	if current == "" {
+		return next
+	}
+	if next == "" {
+		return current
+	}
+	return current + "; " + next
 }

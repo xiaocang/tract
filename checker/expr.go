@@ -86,14 +86,124 @@ type evalCtx struct {
 	sub      *Subtree
 	idx      *subtreeIndex
 	err      map[string]any // err object of the event an on_error prerequisite refers to
+	errEvent *Event         // event supplying err in an on_error filter
 	it       *Event         // bound occurrence inside an any(...) predicate
 	degraded map[string]bool
 	preds    map[string]predicateResult // per-scope memo; nil disables memoization
+	groups   map[string]*eventGroup     // per-scope event sets, so a repeated reference stays cheap
+	trace    *exprTrace
 }
 
 type predicateResult struct {
-	v  bool
-	st resolve
+	v     bool
+	st    resolve
+	group *eventGroup
+}
+
+// exprTrace keeps the events a predicate referenced, in the order they were
+// first referenced, and lets a tentative any candidate be rolled back without
+// affecting its caller.
+//
+// An event set that is referenced as a whole - the events of one name, or the
+// events a memoized predicate already collected - is stored as one group entry,
+// so referring to it again costs no more than a single event does. The groups
+// are expanded and de-duplicated when the references are produced.
+type exprTrace struct {
+	entries []traceEntry
+}
+
+type traceEntry struct {
+	event *Event
+	group *eventGroup
+}
+
+// eventGroup is a set of events a predicate or an event name contributed as a
+// whole. Referring to it again costs one entry, and a set that is referred to
+// many times is expanded once.
+type eventGroup struct{ events []*Event }
+
+func (t *exprTrace) add(events ...*Event) {
+	if t == nil {
+		return
+	}
+	for _, e := range events {
+		t.entries = append(t.entries, traceEntry{event: e})
+	}
+}
+
+func (t *exprTrace) addGroup(g *eventGroup) {
+	if t == nil || g == nil || len(g.events) == 0 {
+		return
+	}
+	t.entries = append(t.entries, traceEntry{group: g})
+}
+
+func (t *exprTrace) mark() int {
+	if t == nil {
+		return 0
+	}
+	return len(t.entries)
+}
+
+func (t *exprTrace) rollback(mark int) {
+	if t == nil {
+		return
+	}
+	t.entries = t.entries[:mark]
+}
+
+// events lists the referenced events once each, in reference order. An event
+// with no id cannot be pointed at, so it is left out.
+func (t *exprTrace) events() []*Event {
+	if t == nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(t.entries))
+	expanded := make(map[*eventGroup]bool, len(t.entries))
+	var out []*Event
+	addOne := func(e *Event) {
+		if e == nil || e.ID == "" || seen[e.ID] {
+			return
+		}
+		seen[e.ID] = true
+		out = append(out, e)
+	}
+	for _, entry := range t.entries {
+		if g := entry.group; g != nil {
+			if expanded[g] {
+				continue
+			}
+			expanded[g] = true
+			for _, e := range g.events {
+				addOne(e)
+			}
+			continue
+		}
+		addOne(entry.event)
+	}
+	return out
+}
+
+func (t *exprTrace) appendRefs(refs []EventRef, role string) []EventRef {
+	for _, e := range t.events() {
+		refs = append(refs, EventRef{ID: e.ID, Name: e.Name, Role: role})
+	}
+	return refs
+}
+
+// groupFor returns the events of one name as a set that can be referred to
+// again cheaply: the set is interned on the context, so a trace entry for it is
+// one entry however many events it names.
+func (c *evalCtx) groupFor(name string) *eventGroup {
+	if g, ok := c.groups[name]; ok {
+		return g
+	}
+	g := &eventGroup{events: c.named(name)}
+	if c.groups == nil {
+		c.groups = make(map[string]*eventGroup)
+	}
+	c.groups[name] = g
+	return g
 }
 
 func (c *evalCtx) named(name string) []*Event {
@@ -120,6 +230,7 @@ func (n factNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	events := c.named(n.event)
+	c.trace.addGroup(c.groupFor(n.event))
 	switch len(events) {
 	case 0:
 		return nil, resolveMissing
@@ -143,14 +254,21 @@ func (n predicateNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	if r, ok := c.preds[n.name]; ok {
+		c.trace.addGroup(r.group)
 		return predicateValue(r)
 	}
+	var trace exprTrace
 	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds}
-	v, st := evalBool(n.expr, &scope)
-	if c.preds != nil {
-		c.preds[n.name] = predicateResult{v: v, st: st}
+	if c.trace != nil {
+		scope.trace = &trace
 	}
-	return predicateValue(predicateResult{v: v, st: st})
+	v, st := evalBool(n.expr, &scope)
+	r := predicateResult{v: v, st: st, group: &eventGroup{events: trace.events()}}
+	if c.preds != nil {
+		c.preds[n.name] = r
+	}
+	c.trace.addGroup(r.group)
+	return predicateValue(r)
 }
 
 func predicateValue(r predicateResult) (any, resolve) {
@@ -266,7 +384,8 @@ func (n addNode) eval(c *evalCtx) (any, resolve) {
 type existsNode struct{ name string }
 
 func (n existsNode) eval(c *evalCtx) (any, resolve) {
-	if len(c.named(n.name)) > 0 {
+	if events := c.named(n.name); len(events) > 0 {
+		c.trace.addGroup(c.groupFor(n.name))
 		return true, resolveFound
 	}
 	if !c.sub.Closed() || c.degraded[n.name] {
@@ -281,7 +400,9 @@ func (n countNode) eval(c *evalCtx) (any, resolve) {
 	if !c.sub.Closed() || c.degraded[n.name] {
 		return nil, resolveMissing
 	}
-	return json.Number(strconv.Itoa(len(c.named(n.name)))), resolveFound
+	events := c.named(n.name)
+	c.trace.addGroup(c.groupFor(n.name))
+	return json.Number(strconv.Itoa(len(events))), resolveFound
 }
 
 type fieldNode struct {
@@ -297,7 +418,7 @@ func (n fieldNode) eval(c *evalCtx) (any, resolve) {
 	if len(events) == 0 {
 		return nil, resolveMissing
 	}
-	return agreedField(events, n.path)
+	return agreedField(events, n.path, c.trace)
 }
 
 type anyNode struct {
@@ -312,13 +433,16 @@ func (n anyNode) eval(c *evalCtx) (any, resolve) {
 	events := c.named(n.event)
 	hadMissing := false
 	hadAmbiguous := false
+	child := *c
+	mark := c.trace.mark()
 	for _, e := range events {
-		child := *c
+		c.trace.add(e)
 		child.it = e
 		ok, st := evalBool(n.pred, &child)
 		if st == resolveFound && ok {
 			return true, resolveFound
 		}
+		c.trace.rollback(mark)
 		if st == resolveAmbiguous {
 			hadAmbiguous = true
 		} else if st == resolveMissing {
@@ -347,9 +471,12 @@ func (n followedByNode) eval(c *evalCtx) (any, resolve) {
 	first := sort.Search(len(events), func(i int) bool {
 		return events[i].Seq > c.it.Seq
 	})
-	if len(events)-first >= n.min {
+	events = events[first:]
+	if len(events) >= n.min {
+		c.trace.addGroup(&eventGroup{events: events[:n.min]})
 		return true, resolveFound
 	}
+	c.trace.addGroup(&eventGroup{events: events})
 	if !c.sub.Closed() || c.degraded[n.event] {
 		return nil, resolveMissing
 	}
@@ -367,6 +494,7 @@ func (n sumNode) eval(c *evalCtx) (any, resolve) {
 	}
 	total := new(big.Rat)
 	for _, e := range c.named(n.event) {
+		c.trace.add(e)
 		v, st := walk(e.Data, n.path)
 		if st != resolveFound {
 			return nil, resolveMissing
@@ -392,6 +520,7 @@ func (n extremaNode) eval(c *evalCtx) (any, resolve) {
 	}
 	var result *big.Rat
 	for _, event := range c.named(n.event) {
+		c.trace.add(event)
 		value, status := walk(event.Data, n.path)
 		if status != resolveFound {
 			return nil, resolveMissing
@@ -1339,6 +1468,9 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 		if c.err == nil {
 			return nil, resolveMissing
 		}
+		if c.errEvent != nil {
+			c.trace.add(c.errEvent)
+		}
 		if len(n.segs) == 1 {
 			return c.err, resolveFound
 		}
@@ -1355,10 +1487,11 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 			return nil, resolveMissing
 		}
 		if cut == len(n.segs) {
+			c.trace.addGroup(c.groupFor(name))
 			// The whole path is an event name; its presence is the value.
 			return true, resolveFound
 		}
-		return agreedField(events, n.segs[cut:])
+		return agreedField(events, n.segs[cut:], c.trace)
 	}
 	return nil, resolveMissing
 }
@@ -1367,10 +1500,11 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 // same event name occurs more than once with different values, the field has no
 // single meaning for the run and the answer is ambiguous rather than "whatever
 // the last event said".
-func agreedField(events []*Event, path []string) (any, resolve) {
+func agreedField(events []*Event, path []string, trace *exprTrace) (any, resolve) {
 	var first any
 	haveFirst := false
 	for i, e := range events {
+		trace.add(e)
 		v, st := walk(e.Data, path)
 		if st != resolveFound {
 			if len(events) == 1 {
