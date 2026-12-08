@@ -90,13 +90,14 @@ type evalCtx struct {
 	it       *Event         // bound occurrence inside an any(...) predicate
 	degraded map[string]bool
 	preds    map[string]predicateResult // per-scope memo; nil disables memoization
+	groups   map[string]*eventGroup     // per-scope event sets, so a repeated reference stays cheap
 	trace    *exprTrace
 }
 
 type predicateResult struct {
-	v      bool
-	st     resolve
-	events []*Event
+	v     bool
+	st    resolve
+	group *eventGroup
 }
 
 // exprTrace keeps the events a predicate referenced, in the order they were
@@ -113,8 +114,13 @@ type exprTrace struct {
 
 type traceEntry struct {
 	event *Event
-	group []*Event
+	group *eventGroup
 }
+
+// eventGroup is a set of events a predicate or an event name contributed as a
+// whole. Referring to it again costs one entry, and a set that is referred to
+// many times is expanded once.
+type eventGroup struct{ events []*Event }
 
 func (t *exprTrace) add(events ...*Event) {
 	if t == nil {
@@ -125,11 +131,11 @@ func (t *exprTrace) add(events ...*Event) {
 	}
 }
 
-func (t *exprTrace) addGroup(events []*Event) {
-	if t == nil || len(events) == 0 {
+func (t *exprTrace) addGroup(g *eventGroup) {
+	if t == nil || g == nil || len(g.events) == 0 {
 		return
 	}
-	t.entries = append(t.entries, traceEntry{group: events})
+	t.entries = append(t.entries, traceEntry{group: g})
 }
 
 func (t *exprTrace) mark() int {
@@ -153,6 +159,7 @@ func (t *exprTrace) events() []*Event {
 		return nil
 	}
 	seen := make(map[string]bool, len(t.entries))
+	expanded := make(map[*eventGroup]bool, len(t.entries))
 	var out []*Event
 	addOne := func(e *Event) {
 		if e == nil || e.ID == "" || seen[e.ID] {
@@ -162,8 +169,12 @@ func (t *exprTrace) events() []*Event {
 		out = append(out, e)
 	}
 	for _, entry := range t.entries {
-		if entry.group != nil {
-			for _, e := range entry.group {
+		if g := entry.group; g != nil {
+			if expanded[g] {
+				continue
+			}
+			expanded[g] = true
+			for _, e := range g.events {
 				addOne(e)
 			}
 			continue
@@ -178,6 +189,21 @@ func (t *exprTrace) appendRefs(refs []EventRef, role string) []EventRef {
 		refs = append(refs, EventRef{ID: e.ID, Name: e.Name, Role: role})
 	}
 	return refs
+}
+
+// groupFor returns the events of one name as a set that can be referred to
+// again cheaply: the set is interned on the context, so a trace entry for it is
+// one entry however many events it names.
+func (c *evalCtx) groupFor(name string) *eventGroup {
+	if g, ok := c.groups[name]; ok {
+		return g
+	}
+	g := &eventGroup{events: c.named(name)}
+	if c.groups == nil {
+		c.groups = make(map[string]*eventGroup)
+	}
+	c.groups[name] = g
+	return g
 }
 
 func (c *evalCtx) named(name string) []*Event {
@@ -204,7 +230,7 @@ func (n factNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	events := c.named(n.event)
-	c.trace.addGroup(events)
+	c.trace.addGroup(c.groupFor(n.event))
 	switch len(events) {
 	case 0:
 		return nil, resolveMissing
@@ -228,7 +254,7 @@ func (n predicateNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	if r, ok := c.preds[n.name]; ok {
-		c.trace.addGroup(r.events)
+		c.trace.addGroup(r.group)
 		return predicateValue(r)
 	}
 	var trace exprTrace
@@ -237,11 +263,11 @@ func (n predicateNode) eval(c *evalCtx) (any, resolve) {
 		scope.trace = &trace
 	}
 	v, st := evalBool(n.expr, &scope)
-	r := predicateResult{v: v, st: st, events: trace.events()}
+	r := predicateResult{v: v, st: st, group: &eventGroup{events: trace.events()}}
 	if c.preds != nil {
 		c.preds[n.name] = r
 	}
-	c.trace.addGroup(r.events)
+	c.trace.addGroup(r.group)
 	return predicateValue(r)
 }
 
@@ -359,7 +385,7 @@ type existsNode struct{ name string }
 
 func (n existsNode) eval(c *evalCtx) (any, resolve) {
 	if events := c.named(n.name); len(events) > 0 {
-		c.trace.addGroup(events)
+		c.trace.addGroup(c.groupFor(n.name))
 		return true, resolveFound
 	}
 	if !c.sub.Closed() || c.degraded[n.name] {
@@ -375,7 +401,7 @@ func (n countNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	events := c.named(n.name)
-	c.trace.addGroup(events)
+	c.trace.addGroup(c.groupFor(n.name))
 	return json.Number(strconv.Itoa(len(events))), resolveFound
 }
 
@@ -447,10 +473,10 @@ func (n followedByNode) eval(c *evalCtx) (any, resolve) {
 	})
 	events = events[first:]
 	if len(events) >= n.min {
-		c.trace.addGroup(events[:n.min])
+		c.trace.addGroup(&eventGroup{events: events[:n.min]})
 		return true, resolveFound
 	}
-	c.trace.addGroup(events)
+	c.trace.addGroup(&eventGroup{events: events})
 	if !c.sub.Closed() || c.degraded[n.event] {
 		return nil, resolveMissing
 	}
@@ -1461,7 +1487,7 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 			return nil, resolveMissing
 		}
 		if cut == len(n.segs) {
-			c.trace.addGroup(events)
+			c.trace.addGroup(c.groupFor(name))
 			// The whole path is an event name; its presence is the value.
 			return true, resolveFound
 		}
