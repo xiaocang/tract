@@ -11,11 +11,6 @@ name: Verify release download path
 
 on:
   workflow_dispatch:
-    inputs:
-      release-tag:
-        description: "Published release tag being verified; must match the uses ref below"
-        required: true
-        default: v1.2.0
 
 permissions:
   contents: read
@@ -31,18 +26,17 @@ jobs:
         id: tract
         uses: xiaocang/tract@v1.2.0
         with:
-          contract: examples/order.tract.yaml
-          evidence: examples/order-all.jsonl
+          contract: examples/hello/hello.tract.yaml
+          evidence: examples/hello/pass.jsonl
+          expect-exit-code: '0'
 
       - name: Require the published release to be used
         env:
           RUNNER_PATH: ${{ steps.tract.outputs.runner-path }}
-          TRACT_VERSION: ${{ steps.tract.outputs.version }}
-          RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
           set -euo pipefail
-          echo "release-tag=$RELEASE_TAG runner-path=$RUNNER_PATH version=$TRACT_VERSION"
-          if [ "$RUNNER_PATH" != "download" ]; then
-            echo "::error::expected runner-path=download, got '$RUNNER_PATH' (the action built from source instead of using the published release)"
+          echo "runner-path=$RUNNER_PATH"
+          if [[ "$RUNNER_PATH" != download ]]; then
+            echo "::error::expected runner-path=download, got '$RUNNER_PATH'"
             exit 1
           fi
