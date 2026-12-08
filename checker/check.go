@@ -1220,14 +1220,21 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 	if len(triggers) == 0 {
 		return nil, insufs, false, trace.appendRefs(nil, "when")
 	}
+	// triggers follows idx.byName, which is ordered by sequence, so the first
+	// trigger's "what came after" set is a superset of every later trigger's.
+	// Collect the references once for that reason; the checks below still run
+	// for every trigger, and the set would discard the repeats anyway.
 	refSet := newEventRefSet(nil)
-	for _, t := range triggers {
+	for ti, t := range triggers {
 		refSet.add(t, "error")
+		collect := ti == 0
 		for _, name := range inv.requires {
 			named := idx.byName[name]
-			for _, e := range named {
-				if e.Seq > t.Seq {
-					refSet.add(e, "required")
+			if collect {
+				for _, e := range named {
+					if e.Seq > t.Seq {
+						refSet.add(e, "required")
+					}
 				}
 			}
 			if !hasAfter(named, t.Seq) {
@@ -1241,9 +1248,11 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 		}
 		for _, name := range inv.forbids {
 			named := idx.byName[name]
-			for _, e := range named {
-				if e.Seq > t.Seq {
-					refSet.add(e, "forbidden")
+			if collect {
+				for _, e := range named {
+					if e.Seq > t.Seq {
+						refSet.add(e, "forbidden")
+					}
 				}
 			}
 			if hasAfter(named, t.Seq) {

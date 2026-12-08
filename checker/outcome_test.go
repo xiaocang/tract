@@ -562,3 +562,37 @@ invariants:
 		EventRef{ID: "b_input", Name: "input", Role: "assert"},
 	)
 }
+
+// TestOutcomeOnErrorCollectsFollowUpsOnceAcrossTriggers pins the reference set
+// for a scope with several errors: the first error's follow-ups already cover
+// the later ones, so each follow-up is named once and each error still lists
+// itself in sequence order.
+func TestOutcomeOnErrorCollectsFollowUpsOnceAcrossTriggers(t *testing.T) {
+	c := mustParse(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: retry
+    on_error: request
+    requires: [done]
+    forbids: [drop]
+`)
+	ev := expandMeta(`${META}
+{"type":"event","id":"s","trace_id":"t","scope_id":"s","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"first","trace_id":"t","scope_id":"s","seq":2,"name":"request","kind":"emit","err":{"retry":true},"parent_id":"s"}
+{"type":"event","id":"done1","trace_id":"t","scope_id":"s","seq":3,"name":"done","kind":"emit","parent_id":"s"}
+{"type":"event","id":"second","trace_id":"t","scope_id":"s","seq":4,"name":"request","kind":"emit","err":{"retry":true},"parent_id":"s"}
+{"type":"event","id":"done2","trace_id":"t","scope_id":"s","seq":5,"name":"done","kind":"emit","parent_id":"s"}
+{"type":"close","trace_id":"t","scope_id":"s","complete":true,"pending_async":0}
+`)
+	r, err := Check(c, mustEvidence(t, ev))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := outcomeFor(t, r.Rules[0], "s")
+	expectOutcomeRefs(t, o,
+		EventRef{ID: "first", Name: "request", Role: "error"},
+		EventRef{ID: "done1", Name: "done", Role: "required"},
+		EventRef{ID: "done2", Name: "done", Role: "required"},
+		EventRef{ID: "second", Name: "request", Role: "error"},
+	)
+}
