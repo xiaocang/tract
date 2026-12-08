@@ -79,3 +79,33 @@ func TestRenderMergedKeepsLevelOpenForLaterForks(t *testing.T) {
 		})
 	}
 }
+
+// TestCompressChainsFoldsAWholeRun pins that a linear chain becomes one node
+// carrying every display entry, wherever in the tree the chain starts.
+func TestCompressChainsFoldsAWholeRun(t *testing.T) {
+	scopes := map[string]struct{}{"s": {}}
+	tail := &mergedNode{
+		display: []mergedEvent{{event: &checker.Event{Name: "e2"}, scopeID: "s"}},
+		scopes:  scopes,
+	}
+	link := &mergedNode{
+		display:  []mergedEvent{{event: &checker.Event{Name: "e1"}, scopeID: "s"}},
+		scopes:   scopes,
+		children: []*mergedNode{tail},
+	}
+	root := &mergedNode{
+		display:  []mergedEvent{{event: &checker.Event{Name: "root"}, scopeID: "s"}},
+		scopes:   scopes,
+		children: []*mergedNode{link},
+	}
+	compressChains(root)
+	if len(root.children) != 0 {
+		t.Fatalf("expected the run to fold into one node, got %d children", len(root.children))
+	}
+	if got, want := len(root.display), 3; got != want {
+		t.Fatalf("folded node kept %d display entries, want %d", got, want)
+	}
+	if name := root.display[len(root.display)-1].event.Name; name != "e2" {
+		t.Fatalf("folded node ends at %q, want the tail of the run", name)
+	}
+}

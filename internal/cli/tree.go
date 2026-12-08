@@ -379,19 +379,40 @@ func retainedEvents(scope *checker.Subtree, refs map[string][]ruleRef) ([]*treeN
 // compressChains folds a node into its only child while both stand for exactly
 // the same scopes and the node itself has nothing to annotate. A shared linear
 // path therefore renders as `a → b → c` instead of one line per event.
-func compressChains(node *mergedNode) {
-	for _, child := range node.children {
-		compressChains(child)
-	}
-	for len(node.children) == 1 {
-		child := node.children[0]
-		if !sameScopes(node.scopes, child.scopes) || node.hasNotes() {
-			break
+func compressChains(root *mergedNode) {
+	// Walk each level iteratively, and fold a whole run at once: appending the
+	// child's display to the parent and then that parent's display to its own
+	// parent copies the same events again for every link of the chain.
+	stack := []*mergedNode{root}
+	for len(stack) > 0 {
+		head := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		tail := head
+		run := make([]*mergedNode, 0, 4)
+		for len(tail.children) == 1 {
+			child := tail.children[0]
+			if !sameScopes(tail.scopes, child.scopes) || tail.hasNotes() {
+				break
+			}
+			run = append(run, child)
+			tail = child
 		}
-		node.display = append(node.display, child.display...)
-		node.refs, node.data, node.err = child.refs, child.data, child.err
-		node.pruned += child.pruned
-		node.children = child.children
+		if len(run) > 0 {
+			size := len(head.display)
+			for _, node := range run {
+				size += len(node.display)
+			}
+			display := make([]mergedEvent, 0, size)
+			display = append(display, head.display...)
+			for _, node := range run {
+				display = append(display, node.display...)
+				head.pruned += node.pruned
+			}
+			head.display = display
+			head.refs, head.data, head.err = tail.refs, tail.data, tail.err
+			head.children = tail.children
+		}
+		stack = append(stack, head.children...)
 	}
 }
 
