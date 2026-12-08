@@ -596,3 +596,22 @@ invariants:
 		EventRef{ID: "second", Name: "request", Role: "error"},
 	)
 }
+
+// TestHasAfterUsesSequenceOrder pins the assumption the follow-up check rests
+// on: the events arrive in sequence order, so only the last one can be later
+// than a given sequence.
+func TestHasAfterUsesSequenceOrder(t *testing.T) {
+	events := []*Event{{Seq: 2}, {Seq: 4}, {Seq: 7}}
+	if !hasAfter(events, 4) {
+		t.Fatal("expected a later event after seq 4")
+	}
+	if !hasAfter(events, 1) {
+		t.Fatal("expected a later event after seq 1")
+	}
+	if hasAfter(events, 7) {
+		t.Fatal("nothing follows the last event")
+	}
+	if hasAfter(nil, 1) {
+		t.Fatal("no events cannot follow anything")
+	}
+}

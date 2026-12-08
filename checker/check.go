@@ -885,16 +885,11 @@ func evalWithRefs(expr node, ctx evalCtx, out *ScopeOutcome, role string) (bool,
 	return ok, st
 }
 
-// hasAfter reports whether the named event occurred strictly after seq.
-// hasAfter reports whether events, already a scope's events under one name in
-// sequence order, holds one after seq.
+// hasAfter reports whether one of events happened strictly after seq. events
+// must be in sequence order, which is how idx.byName holds them, so its last
+// entry is the latest one and the answer is there.
 func hasAfter(events []*Event, seq int64) bool {
-	for _, e := range events {
-		if e.Seq > seq {
-			return true
-		}
-	}
-	return false
+	return len(events) > 0 && events[len(events)-1].Seq > seq
 }
 
 func absenceUncertain(sub *Subtree, name string, degraded map[string]bool) string {
