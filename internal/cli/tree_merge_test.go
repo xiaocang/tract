@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/xiaocang/tract/checker"
@@ -107,5 +108,47 @@ func TestCompressChainsFoldsAWholeRun(t *testing.T) {
 	}
 	if name := root.display[len(root.display)-1].event.Name; name != "e2" {
 		t.Fatalf("folded node ends at %q, want the tail of the run", name)
+	}
+}
+
+// TestWrapTextBreaksLongLines pins the wrapping rule: prefer a space in the
+// second half of the line, cut mid-word only when there is none, and drop the
+// spaces the break consumed.
+func TestWrapTextBreaksLongLines(t *testing.T) {
+	cases := []struct {
+		text  string
+		width int
+		want  []string
+	}{
+		{"alpha beta gamma delta", 11, []string{"alpha beta", "gamma delta"}},
+		{"abcdefghijklmno", 4, []string{"abcd", "efgh", "ijkl", "mno"}},
+		{"a b  c   d e f", 5, []string{"a b", "c   d", "e f"}},
+		{"short", 20, []string{"short"}},
+		{"trailing   ", 6, []string{"traili", "ng   "}},
+	}
+	for _, tc := range cases {
+		got := wrapText(tc.text, tc.width)
+		if len(got) != len(tc.want) {
+			t.Fatalf("wrapText(%q, %d) = %q, want %q", tc.text, tc.width, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("wrapText(%q, %d) = %q, want %q", tc.text, tc.width, got, tc.want)
+			}
+		}
+	}
+}
+
+// TestWrapTextHandlesLongLines wraps the long single line a deep compressed
+// chain produces, so the index-based walk is exercised past one width.
+func TestWrapTextHandlesLongLines(t *testing.T) {
+	const events = 4000
+	text := strings.Repeat("event.name \u2192 ", events)
+	lines := wrapText(text, 40)
+	if len(lines) == 0 {
+		t.Fatal("expected the long line to wrap")
+	}
+	if joined := strings.Join(lines, ""); len(joined) < len(text)/2 {
+		t.Fatalf("wrapped text lost content: %d of %d runes kept", len(joined), len(text))
 	}
 }

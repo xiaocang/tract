@@ -804,19 +804,23 @@ func writeNotes(output io.Writer, notes []string, prefix, continuation string) {
 func wrapText(text string, width int) []string {
 	runes := []rune(text)
 	var lines []string
-	for len(runes) > width {
+	start := 0
+	for len(runes)-start > width {
 		cut := width
 		for i := cut; i > width/2; i-- {
-			if runes[i] == ' ' {
+			if runes[start+i] == ' ' {
 				cut = i
 				break
 			}
 		}
-		lines = append(lines, strings.TrimRight(string(runes[:cut]), " "))
-		runes = []rune(strings.TrimLeft(string(runes[cut:]), " "))
+		lines = append(lines, strings.TrimRight(string(runes[start:start+cut]), " "))
+		start += cut
+		for start < len(runes) && runes[start] == ' ' {
+			start++
+		}
 	}
-	if len(runes) > 0 {
-		lines = append(lines, string(runes))
+	if start < len(runes) {
+		lines = append(lines, string(runes[start:]))
 	}
 	return lines
 }
