@@ -40,27 +40,3 @@ jobs:
             echo "::error::expected runner-path=download, got '$RUNNER_PATH'"
             exit 1
           fi
-
-      # runner-path=build covers three different situations: the tag does not exist, the
-      # tag exists but no release was published for it, and the release exists with
-      # incomplete assets. The assertion below can only say "built from source", so print
-      # which stage actually failed before a human goes digging in the action's logs.
-      - name: Explain which download stage failed
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: v1.2.0
-        run: |
-          set -uo pipefail
-          if ! git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "::error::tag $RELEASE_TAG does not exist on the remote, so there is nothing to download"
-            exit 0
-          fi
-          echo "tag $RELEASE_TAG exists"
-          if assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' 2>/dev/null); then
-            count=$(printf '%s\n' "$assets" | grep -c . || true)
-            echo "release exists with $count asset(s):"
-            printf '%s\n' "$assets"
-          else
-            echo "::error::tag $RELEASE_TAG exists but no release has been published for it"
-          fi
