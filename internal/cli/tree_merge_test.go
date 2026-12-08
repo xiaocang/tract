@@ -152,3 +152,59 @@ func TestWrapTextHandlesLongLines(t *testing.T) {
 		t.Fatalf("wrapped text lost content: %d of %d runes kept", len(joined), len(text))
 	}
 }
+
+// bytesPerRun reports how many bytes fn allocates per run. Bytes are
+// deterministic for a given input, unlike wall time, and they are what catches
+// a quadratic copy: the number of allocations can stay linear while each one
+// grows with the remaining input.
+func bytesPerRun(fn func()) uint64 {
+	run := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			fn()
+		}
+	})
+	return uint64(run.AllocedBytesPerOp())
+}
+
+// TestWrapTextAllocationsStayLinear catches the quadratic redraw of a long
+// line: wrapping used to rebuild the remaining suffix once per output line, so
+// doubling the input multiplied allocations by about four.
+// TestWrapTextAllocationsStayLinear catches the wrapping that rebuilt the
+// remaining suffix once per output line, which cost quadratic bytes.
+func TestWrapTextAllocationsStayLinear(t *testing.T) {
+	small := strings.Repeat("event.name \u2192 ", 1000)
+	large := strings.Repeat("event.name \u2192 ", 2000)
+	smallBytes := bytesPerRun(func() { wrapText(small, 40) })
+	largeBytes := bytesPerRun(func() { wrapText(large, 40) })
+	if largeBytes > 3*smallBytes {
+		t.Fatalf("wrapping 2x the line allocated %d bytes instead of about %d", largeBytes, 2*smallBytes)
+	}
+}
+
+// TestCompressChainsAllocationsStayLinear catches a chain folded one link at a
+// time, which re-copied the whole display for every link.
+// TestCompressChainsAllocationsStayLinear catches a chain folded one link at a
+// time, which re-copied the whole display for every link.
+func TestCompressChainsAllocationsStayLinear(t *testing.T) {
+	chain := func(length int) *mergedNode {
+		scopes := map[string]struct{}{"s": {}}
+		var head *mergedNode
+		for i := length - 1; i >= 0; i-- {
+			node := &mergedNode{
+				display: []mergedEvent{{event: &checker.Event{Name: fmt.Sprintf("e%d", i)}, scopeID: "s"}},
+				scopes:  scopes,
+			}
+			if head != nil {
+				node.children = []*mergedNode{head}
+			}
+			head = node
+		}
+		return head
+	}
+	smallBytes := bytesPerRun(func() { compressChains(chain(1000)) })
+	largeBytes := bytesPerRun(func() { compressChains(chain(2000)) })
+	if largeBytes > 3*smallBytes {
+		t.Fatalf("folding 2x the chain allocated %d bytes instead of about %d", largeBytes, 2*smallBytes)
+	}
+}
