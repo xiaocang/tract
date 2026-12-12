@@ -38,6 +38,12 @@ type ExprDep struct {
 	Event string   // ExprDepEvent/Field/Fact/Ordering
 	Path  []string // ExprDepField/Fact/BarePath: the field segments below Event
 	Name  string   // ExprDepPredicate
+	// NeedsClosure records whether the operator that produced this dependency
+	// consults the scope's completion. exists/count/any/followed_by/sum/extrema
+	// do (an absence or an aggregate is only provable in a closed scope);
+	// field(...) and a declared fact do not. Kind alone cannot express this:
+	// sum and field both read a field, but only one of them needs the close.
+	NeedsClosure bool
 }
 
 // ExprDeps reports what one expression depends on, without expanding the
@@ -69,9 +75,9 @@ func ExprDeps(expr string, facts FactBindings, predicates PredicateBindings) ([]
 func collectExprDeps(n node, deps *[]ExprDep) {
 	switch x := n.(type) {
 	case existsNode:
-		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.name})
+		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.name, NeedsClosure: true})
 	case countNode:
-		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.name})
+		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.name, NeedsClosure: true})
 	case fieldNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: x.event, Path: x.path})
 	case factNode:
@@ -81,14 +87,14 @@ func collectExprDeps(n node, deps *[]ExprDep) {
 	case predicateNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepPredicate, Name: x.name})
 	case anyNode:
-		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.event})
+		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.event, NeedsClosure: true})
 		collectExprDeps(x.pred, deps)
 	case followedByNode:
-		*deps = append(*deps, ExprDep{Kind: ExprDepOrdering, Event: x.event})
+		*deps = append(*deps, ExprDep{Kind: ExprDepOrdering, Event: x.event, NeedsClosure: true})
 	case sumNode:
-		*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: x.event, Path: x.path})
+		*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: x.event, Path: x.path, NeedsClosure: true})
 	case extremaNode:
-		*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: x.event, Path: x.path})
+		*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: x.event, Path: x.path, NeedsClosure: true})
 	case pathNode:
 		// `it.*` and `err.*` are bound inside any(...) / on_error, not scope paths.
 		if len(x.segs) == 0 || x.segs[0] == "it" || x.segs[0] == "err" {
@@ -124,6 +130,9 @@ func dedupeDeps(deps []ExprDep) []ExprDep {
 	out := make([]ExprDep, 0, len(deps))
 	for _, d := range deps {
 		key := string(d.Kind) + "\x00" + d.Event + "\x00" + strings.Join(d.Path, ".") + "\x00" + d.Name
+		if d.NeedsClosure {
+			key += "\x00closure"
+		}
 		if seen[key] {
 			continue
 		}

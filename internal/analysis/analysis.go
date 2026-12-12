@@ -56,6 +56,9 @@ type Dependency struct {
 	Name   string   // DepFact / DepPredicate
 	Via    []string // predicate chain this dependency arrived through, if any
 	Origin Origin
+	// NeedsClosure is true when the operator behind this dependency consults the
+	// scope's completion.
+	NeedsClosure bool
 	// Ambiguity is non-empty when the attribution itself is uncertain. A reader
 	// must treat this as information, not as an error: a contract written
 	// against events named "a.b" is genuinely ambiguous without evidence.
@@ -268,13 +271,14 @@ func ruleDeps(c *checker.Contract, r checker.Rule) (CheckDeps, error) {
 
 func invariantDeps(c *checker.Contract, inv checker.Invariant) (CheckDeps, error) {
 	cd := CheckDeps{ID: inv.ID, Kind: "invariant"}
-	prim, events, needsClosure := invariantPrimitive(inv)
+	prim, events, fields, needsClosure := invariantPrimitive(inv)
 	cd.Prim = prim
 	cd.NeedsClosure = needsClosure
 
 	for _, name := range events {
 		cd.Deps = append(cd.Deps, Dependency{Kind: DepEvent, Event: name, Origin: OriginStatic})
 	}
+	cd.Deps = append(cd.Deps, fields...)
 	for _, expr := range []struct{ label, src string }{
 		{"when", inv.When},
 		{"assert", inv.Assert},
@@ -295,30 +299,79 @@ func invariantDeps(c *checker.Contract, inv checker.Invariant) (CheckDeps, error
 	return cd, nil
 }
 
-// invariantPrimitive reports the primitive, the events it names directly, and
-// whether it cannot decide in an unterminated scope.
+// invariantPrimitive reports the primitive, the events it names directly, the
+// field dependencies it implies, and whether it needs a reliable scope close.
 //
-// The closure answer is read off the checker's own guards: forbids, count,
-// preserve, on_error and async_from all consult Subtree.Closed() before
-// answering, while requires and precedes do not.
-func invariantPrimitive(inv checker.Invariant) (prim string, events []string, needsClosure bool) {
-	switch {
-	case len(inv.Requires) > 0:
-		return "requires", inv.Requires, false
-	case len(inv.Forbids) > 0:
-		return "forbids", inv.Forbids, true
-	case len(inv.Precedes) > 0:
-		return "precedes", inv.Precedes, false
-	case len(inv.Preserve) > 0 || inv.From != "":
-		return "preserve", append(append([]string{}, inv.Preserve...), inv.From, inv.To), true
-	case inv.Count != "":
-		return "count", []string{inv.Count}, true
-	case inv.OnError != "":
-		return "on_error", []string{inv.OnError}, true
-	case inv.AsyncFrom != "":
-		return "async_from", append([]string{inv.AsyncFrom, inv.Target}, ""), true
+// The primitive is selected in the same order the checker uses: on_error first,
+// because a contract may carry requires/forbids alongside an error trigger and
+// the checker deliberately does not let those lists select the primitive.
+//
+// Three operands are not event names, and treating them as such would invent
+// dependencies: preserve lists data keys read from both endpoints, count names
+// one event, and async_from names a spawn event plus the event it must father.
+func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fields []Dependency, needsClosure bool) {
+	event := func(name string) {
+		if strings.TrimSpace(name) != "" {
+			events = append(events, name)
+		}
 	}
-	return "", nil, false
+	field := func(eventName, key string) {
+		if strings.TrimSpace(eventName) == "" || strings.TrimSpace(key) == "" {
+			return
+		}
+		fields = append(fields, Dependency{
+			Kind:   DepField,
+			Event:  eventName,
+			Path:   splitPath(key),
+			Origin: OriginStatic,
+		})
+	}
+
+	switch {
+	case inv.OnError != "":
+		// The error event triggers it; requires must follow, forbids must not.
+		// Absence after the error needs a closed scope for every forbids entry.
+		event(inv.OnError)
+		for _, name := range inv.Requires {
+			event(name)
+		}
+		for _, name := range inv.Forbids {
+			event(name)
+			needsClosure = true
+		}
+		return "on_error", events, fields, needsClosure
+	case inv.AsyncFrom != "":
+		event(inv.AsyncFrom)
+		event(inv.Target)
+		return "async_from", events, fields, true
+	case len(inv.Requires) > 0:
+		for _, name := range inv.Requires {
+			event(name)
+		}
+		return "requires", events, fields, false
+	case len(inv.Forbids) > 0:
+		for _, name := range inv.Forbids {
+			event(name)
+		}
+		return "forbids", events, fields, true
+	case len(inv.Preserve) > 0 || inv.From != "":
+		event(inv.From)
+		event(inv.To)
+		for _, key := range inv.Preserve {
+			field(inv.From, key)
+			field(inv.To, key)
+		}
+		return "preserve", events, fields, true
+	case len(inv.Precedes) > 0:
+		for _, name := range inv.Precedes {
+			event(name)
+		}
+		return "precedes", events, fields, false
+	case inv.Count != "":
+		event(inv.Count)
+		return "count", events, fields, true
+	}
+	return "", nil, nil, false
 }
 
 // exprDeps asks the checker for one expression's dependencies and expands the
@@ -333,12 +386,13 @@ func exprDeps(c *checker.Contract, expr string, via []string) ([]Dependency, err
 	for _, d := range raw {
 		kind := DepKind(d.Kind)
 		dep := Dependency{
-			Kind:   kind,
-			Event:  d.Event,
-			Path:   d.Path,
-			Name:   d.Name,
-			Via:    append([]string{}, via...),
-			Origin: OriginStatic,
+			Kind:         kind,
+			Event:        d.Event,
+			Path:         d.Path,
+			Name:         d.Name,
+			Via:          append([]string{}, via...),
+			Origin:       OriginStatic,
+			NeedsClosure: d.NeedsClosure,
 		}
 		if string(d.Kind) == string(checker.ExprDepBarePath) {
 			dep.Kind = DepUnresolved
@@ -358,30 +412,26 @@ func exprDeps(c *checker.Contract, expr string, via []string) ([]Dependency, err
 		if err != nil {
 			return nil, err
 		}
-		for i := range nested {
-			nested[i].Name = ""
-		}
 		out = append(out, nested...)
 	}
 	return out, nil
 }
 
 // exprNeedsClosure reports whether an expression uses an operator that consults
-// the scope's completion: exists/count/any/followed_by answer "absent" only in
-// a closed scope, and sum/extrema aggregate over all occurrences.
+// the scope's completion. The answer comes from the checker, which knows which
+// node produced each dependency: a plain field read does not need the close, and
+// sum over the same field does.
 func exprNeedsClosure(expr string, c *checker.Contract) bool {
 	raw, err := checker.ExprDeps(expr, c.Facts, c.Predicates)
 	if err != nil {
 		return false
 	}
 	for _, d := range raw {
-		switch d.Kind {
-		case checker.ExprDepEvent, checker.ExprDepField, checker.ExprDepOrdering, checker.ExprDepFact:
+		if d.NeedsClosure {
 			return true
-		case checker.ExprDepPredicate:
-			if exprNeedsClosure(c.Predicates[d.Name], c) {
-				return true
-			}
+		}
+		if string(d.Kind) == string(checker.ExprDepPredicate) && exprNeedsClosure(c.Predicates[d.Name], c) {
+			return true
 		}
 	}
 	return false
@@ -395,6 +445,7 @@ func mergeDeps(deps []Dependency) []Dependency {
 	for _, d := range deps {
 		key := strings.Join([]string{
 			string(d.Kind), d.Event, strings.Join(d.Path, "."), d.Name, strings.Join(d.Via, ">"),
+			fmt.Sprintf("%t", d.NeedsClosure),
 		}, "\x00")
 		if seen[key] {
 			continue
