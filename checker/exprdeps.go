@@ -128,9 +128,14 @@ func collectExprDeps(n node, deps *[]ExprDep, bind ExprBinding) {
 			if len(x.segs) >= 2 && bind.Occurrence != "" {
 				switch x.segs[1] {
 				case "data":
-					if len(x.segs) >= 3 {
-						*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: bind.Occurrence, Path: x.segs[2:]})
-					}
+					// `it.data` alone reads the whole data object; `it.data.x`
+					// reads one field. Both depend on more than the event's
+					// presence, so both are reported.
+					*deps = append(*deps, ExprDep{
+						Kind:  ExprDepField,
+						Event: bind.Occurrence,
+						Path:  x.segs[2:],
+					})
 				case "err":
 					// `it.err` alone reads the whole error object; `it.err.x` reads
 					// one field of it. Both need the event, so both are reported --
@@ -182,7 +187,10 @@ func dedupeDeps(deps []ExprDep) []ExprDep {
 	seen := make(map[string]bool, len(deps))
 	out := make([]ExprDep, 0, len(deps))
 	for _, d := range deps {
-		key := string(d.Kind) + "\x00" + d.Event + "\x00" + strings.Join(d.Path, ".") + "\x00" + d.Name
+		// %q renders the slice unambiguously: joining segments with a dot would
+		// make the literal key "config.version" and the nested path
+		// ["config","version"] collide.
+		key := string(d.Kind) + "\x00" + d.Event + "\x00" + fmt.Sprintf("%q", d.Path) + "\x00" + d.Name
 		if d.ErrObject {
 			key += "\x00err"
 		}

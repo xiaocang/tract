@@ -154,7 +154,7 @@ func TestDeterminism(t *testing.T) {
 	}
 	for _, cd := range deps.Checks {
 		for i := 1; i < len(cd.Deps); i++ {
-			if compareDeps(cd.Deps[i-1], cd.Deps[i]) > 0 {
+			if CompareDependencies(cd.Deps[i-1], cd.Deps[i]) > 0 {
 				t.Fatalf("check %s deps out of order at %d: %v then %v", cd.ID, i, cd.Deps[i-1], cd.Deps[i])
 			}
 		}
@@ -250,22 +250,6 @@ func hasField(deps []Dependency, event, path string) bool {
 		}
 	}
 	return false
-}
-
-func compareDeps(a, b Dependency) int {
-	if a.Kind != b.Kind {
-		return strings.Compare(string(a.Kind), string(b.Kind))
-	}
-	if a.Event != b.Event {
-		return strings.Compare(a.Event, b.Event)
-	}
-	if p, q := strings.Join(a.Path, "."), strings.Join(b.Path, "."); p != q {
-		return strings.Compare(p, q)
-	}
-	if a.Name != b.Name {
-		return strings.Compare(a.Name, b.Name)
-	}
-	return strings.Compare(strings.Join(a.Via, ">"), strings.Join(b.Via, ">"))
 }
 
 func deepCopyContract(c *checker.Contract) *checker.Contract {

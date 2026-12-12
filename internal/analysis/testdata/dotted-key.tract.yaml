@@ -1,0 +1,9 @@
+spec: tract/0.1
+scope: settings.save
+description: A literal dotted key and a nested path of the same spelling are different fields.
+invariants:
+  - id: keep_config
+    when: 'field(settings.before, config.version) == 1'
+    preserve: ["config.version"]
+    from: settings.before
+    to: settings.after

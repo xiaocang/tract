@@ -1,0 +1,7 @@
+spec: tract/0.1
+scope: retry.op
+description: A whole-data read inside any(...) needs more than the event to exist.
+rules:
+  - id: r1
+    when: 'any(request, it.data != null)'
+    requires: [retry.attempt]

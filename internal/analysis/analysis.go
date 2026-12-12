@@ -369,6 +369,17 @@ func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fi
 		// Both operands answer through absenceUncertain: the required event must
 		// be shown to follow the error, and the forbidden one to be absent after
 		// it. Neither is provable in an open scope.
+		// evalOnError reads every trigger occurrence's Err and skips the ones where
+		// it is nil, so the trigger's error object is a dependency even when the
+		// filter never names it.
+		if strings.TrimSpace(inv.OnError) != "" {
+			fields = append(fields, Dependency{
+				Kind:      DepField,
+				Event:     inv.OnError,
+				Origin:    OriginStatic,
+				ErrObject: true,
+			})
+		}
 		return "on_error", events, fields, true
 	case inv.AsyncFrom != "":
 		event(inv.AsyncFrom)
@@ -490,7 +501,7 @@ func mergeDeps(deps []Dependency) []Dependency {
 	out := make([]Dependency, 0, len(deps))
 	for _, d := range deps {
 		key := strings.Join([]string{
-			string(d.Kind), d.Event, strings.Join(d.Path, "."), d.Name, strings.Join(d.Via, ">"),
+			string(d.Kind), d.Event, fmt.Sprintf("%q", d.Path), d.Name, strings.Join(d.Via, ">"),
 			fmt.Sprintf("%t", d.NeedsClosure), fmt.Sprintf("%t", d.ErrObject),
 		}, "\x00")
 		if seen[key] {
@@ -499,23 +510,40 @@ func mergeDeps(deps []Dependency) []Dependency {
 		seen[key] = true
 		out = append(out, d)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.Kind != b.Kind {
-			return depKindRank(a.Kind) < depKindRank(b.Kind)
-		}
-		if a.Event != b.Event {
-			return a.Event < b.Event
-		}
-		if p, q := strings.Join(a.Path, "."), strings.Join(b.Path, "."); p != q {
-			return p < q
-		}
-		if a.Name != b.Name {
-			return a.Name < b.Name
-		}
-		return strings.Join(a.Via, ">") < strings.Join(b.Via, ">")
-	})
+	sort.SliceStable(out, func(i, j int) bool { return CompareDependencies(out[i], out[j]) < 0 })
 	return out
+}
+
+// CompareDependencies defines the one order dependencies are ever listed in:
+// kind by its fixed rank, then event, then field path, then name, then the
+// predicate chain. It is exported so tests assert the same order the package
+// emits instead of keeping a second copy that can drift.
+func CompareDependencies(a, b Dependency) int {
+	if a.Kind != b.Kind {
+		return compareInt(depKindRank(a.Kind), depKindRank(b.Kind))
+	}
+	if a.Event != b.Event {
+		return strings.Compare(a.Event, b.Event)
+	}
+	// %q keeps segment boundaries: "config.version" and ["config","version"]
+	// must not compare equal.
+	if p, q := fmt.Sprintf("%q", a.Path), fmt.Sprintf("%q", b.Path); p != q {
+		return strings.Compare(p, q)
+	}
+	if a.Name != b.Name {
+		return strings.Compare(a.Name, b.Name)
+	}
+	return strings.Compare(strings.Join(a.Via, ">"), strings.Join(b.Via, ">"))
+}
+
+func compareInt(a, b int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
 }
 
 func splitPath(p string) []string {

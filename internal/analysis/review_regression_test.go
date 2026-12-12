@@ -379,3 +379,72 @@ func containsStr(list []string, want string) bool {
 	}
 	return false
 }
+
+// A whole-data read (`it.data != null`) depends on more than the event existing,
+// so it must not be reported as a bare event dependency.
+func TestWholeDataReadIsReported(t *testing.T) {
+	c := load(t, "testdata/whole-data.tract.yaml")
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range deps.Checks[0].Deps {
+		if d.Kind == DepField && d.Event == "request" && len(d.Path) == 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("whole-data read missing from the model: %v", deps.Checks[0].Deps)
+	}
+}
+
+// A literal key containing a dot and a nested path of the same spelling are two
+// different fields. Merging them would silently drop one of the reads.
+func TestPathSegmentsAreNotMergedAcrossSpellings(t *testing.T) {
+	c := load(t, "testdata/dotted-key.tract.yaml")
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var literal, nested bool
+	for _, cd := range deps.Checks {
+		for _, d := range cd.Deps {
+			if d.Kind != DepField || d.Event != "settings.before" {
+				continue
+			}
+			switch {
+			case len(d.Path) == 1 && d.Path[0] == "config.version":
+				literal = true
+			case len(d.Path) == 2 && d.Path[0] == "config" && d.Path[1] == "version":
+				nested = true
+			}
+		}
+	}
+	if !literal || !nested {
+		t.Fatalf("expected both the literal key and the nested path; literal=%v nested=%v", literal, nested)
+	}
+}
+
+// evalOnError reads the trigger's error object for every occurrence and skips
+// the ones where it is nil, so that object is a dependency even when the filter
+// never mentions it.
+func TestOnErrorDependsOnTheTriggerErrorObject(t *testing.T) {
+	c := &checker.Contract{
+		Spec:  checker.ContractSpec,
+		Scope: "s",
+		Invariants: []checker.Invariant{{
+			ID: "i1", OnError: "request", Requires: []string{"retry"},
+		}},
+	}
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range deps.Checks[0].Deps {
+		if d.Kind == DepField && d.Event == "request" && d.ErrObject {
+			return
+		}
+	}
+	t.Fatalf("trigger error object not reported: %v", deps.Checks[0].Deps)
+}
