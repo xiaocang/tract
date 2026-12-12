@@ -57,3 +57,26 @@ func fieldKey(event string, path []string) string {
 	}
 	return k
 }
+
+// AnalyzeObserved is AnalyzeContract plus the fact that this run read some of
+// those values.
+//
+// The dependency model itself does not change: every dependency the contract
+// declares is still listed, and one the run did not touch keeps Origin static.
+// That is what lets a caller show "declared but unused" instead of silently
+// dropping it.
+func AnalyzeObserved(c *checker.Contract, reads []checker.ObservedRead) (*ContractDeps, error) {
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		return nil, err
+	}
+	if len(reads) == 0 {
+		return deps, nil
+	}
+	for i := range deps.Checks {
+		ObserveIn(deps.Checks[i].Deps, reads)
+	}
+	ObserveIn(deps.Facts, reads)
+	ObserveIn(deps.Predicates, reads)
+	return deps, nil
+}
