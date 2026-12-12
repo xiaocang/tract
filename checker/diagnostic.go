@@ -213,10 +213,6 @@ func (s *causeSink) add(c cause) {
 	s.list = append(s.list, c)
 }
 
-func (s *causeSink) index(c cause) {
-	s.seen[causeKey(c)] = true
-}
-
 func causeKey(c cause) string {
 	return c.code + "\x00" + c.scopeID + "\x00" + c.event + "\x00" + fmt.Sprintf("%q", c.path) + "\x00" + c.message
 }
@@ -286,14 +282,14 @@ func (c *evalCtx) causeRollback(mark int) {
 	if mark < 0 || mark >= len(s.list) {
 		return
 	}
-	s.list = s.list[:mark]
-	// Rebuild the index from what survived. The map must exist before indexing:
-	// rollback runs whenever an operand turns out not to matter, which is the
-	// common path, not an error path.
-	s.seen = make(map[string]bool, len(s.list)+1)
-	for _, kept := range s.list {
-		s.index(kept)
+	// Drop only what the rollback discards. Rebuilding the index would walk every
+	// cause kept so far, and the sink spans all scopes, so that would be quadratic
+	// in a run with many scopes. Nothing discarded can share a key with something
+	// kept, because duplicates were rejected on the way in.
+	for _, dropped := range s.list[mark:] {
+		delete(s.seen, causeKey(dropped))
 	}
+	s.list = s.list[:mark]
 }
 
 // reportCause records a cause found while reading a value, filling in the scope
