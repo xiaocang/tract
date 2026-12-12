@@ -245,14 +245,14 @@ func (n factNode) eval(c *evalCtx) (any, resolve) {
 	c.trace.addGroup(c.groupFor(n.event))
 	switch len(events) {
 	case 0:
-		c.observe(n.event, n.path, false, false)
+		c.observe(ReadField, n.event, n.path, false, false)
 		return nil, resolveMissing
 	case 1:
 		v, st := walk(events[0].Data, n.path)
-		c.observe(n.event, n.path, st == resolveFound, false)
+		c.observe(ReadField, n.event, n.path, st == resolveFound, false)
 		return v, st
 	default:
-		c.observe(n.event, n.path, false, false)
+		c.observe(ReadField, n.event, n.path, false, false)
 		return nil, resolveAmbiguous
 	}
 }
@@ -403,7 +403,12 @@ func (n addNode) eval(c *evalCtx) (any, resolve) {
 type existsNode struct{ name string }
 
 func (n existsNode) eval(c *evalCtx) (any, resolve) {
-	if events := c.named(n.name); len(events) > 0 {
+	// Existence is an event-level question: no field is read, but the judgement
+	// did consult whether the event happened, which is a different record from not
+	// looking at all.
+	events := c.named(n.name)
+	c.observe(ReadEvent, n.name, nil, len(events) > 0, false)
+	if len(events) > 0 {
 		c.trace.addGroup(c.groupFor(n.name))
 		return true, resolveFound
 	}
@@ -420,6 +425,7 @@ func (n countNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	events := c.named(n.name)
+	c.observe(ReadEvent, n.name, nil, true, false)
 	c.trace.addGroup(c.groupFor(n.name))
 	return json.Number(strconv.Itoa(len(events))), resolveFound
 }
@@ -431,7 +437,7 @@ type fieldNode struct {
 
 func (n fieldNode) eval(c *evalCtx) (any, resolve) {
 	if c == nil || c.sub == nil || c.degraded[n.event] {
-		c.observe(n.event, n.path, false, false)
+		c.observe(ReadField, n.event, n.path, false, false)
 		return nil, resolveMissing
 	}
 	events := c.named(n.event)
@@ -439,7 +445,7 @@ func (n fieldNode) eval(c *evalCtx) (any, resolve) {
 		// The event never appeared. agreedField is never reached, so the read has
 		// to be recorded here or a rule that failed on a missing event would show
 		// an empty observed set - it did look.
-		c.observe(n.event, n.path, false, false)
+		c.observe(ReadField, n.event, n.path, false, false)
 		return nil, resolveMissing
 	}
 	return agreedField(events, n.path, c.trace, c, n.event)
@@ -498,6 +504,10 @@ func (n followedByNode) eval(c *evalCtx) (any, resolve) {
 		return events[i].Seq > c.it.Seq
 	})
 	events = events[first:]
+	// A followed_by judgement consults the event's occurrences. Recording it with
+	// ReadOrder keeps it apart from having read a field of the same event: inside
+	// a short-circuited expression only one of the two actually ran.
+	c.observe(ReadOrder, n.event, nil, len(events) >= n.min, false)
 	if len(events) >= n.min {
 		c.trace.addGroup(&eventGroup{events: events[:n.min]})
 		return true, resolveFound
@@ -525,7 +535,7 @@ func (n sumNode) eval(c *evalCtx) (any, resolve) {
 		// Aggregate operators read each occurrence's field themselves instead of
 		// going through agreedField, so they have to record it here: without this
 		// a sum(...) that decided the verdict left its field dependency static.
-		c.observe(n.event, n.path, st == resolveFound, false)
+		c.observe(ReadField, n.event, n.path, st == resolveFound, false)
 		if st != resolveFound {
 			return nil, resolveMissing
 		}
@@ -552,7 +562,7 @@ func (n extremaNode) eval(c *evalCtx) (any, resolve) {
 	for _, event := range c.named(n.event) {
 		c.trace.add(event)
 		value, status := walk(event.Data, n.path)
-		c.observe(n.event, n.path, status == resolveFound, false)
+		c.observe(ReadField, n.event, n.path, status == resolveFound, false)
 		if status != resolveFound {
 			return nil, resolveMissing
 		}
@@ -1490,12 +1500,12 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 	if len(n.segs) >= 2 && n.segs[0] == "it" && c.it != nil {
 		switch n.segs[1] {
 		case "data":
-			c.observe(c.it.Name, n.segs[2:], st == resolveFound, false)
+			c.observe(ReadField, c.it.Name, n.segs[2:], st == resolveFound, false)
 		case "err":
-			c.observe(c.it.Name, n.segs[2:], st == resolveFound, true)
+			c.observe(ReadField, c.it.Name, n.segs[2:], st == resolveFound, true)
 		}
 	} else {
-		c.observe("", n.segs, st == resolveFound, false)
+		c.observe(ReadField, "", n.segs, st == resolveFound, false)
 	}
 	return v, st
 }
@@ -1568,7 +1578,7 @@ func (n pathNode) read(c *evalCtx) (any, resolve) {
 // the last event said".
 func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, name string) (any, resolve) {
 	value, outcome := agreedFieldValue(events, path, trace, c, name)
-	c.observe(name, path, outcome == resolveFound, false)
+	c.observe(ReadField, name, path, outcome == resolveFound, false)
 	return value, outcome
 }
 

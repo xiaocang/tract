@@ -1,6 +1,10 @@
 package checker
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 // These cover the four holes found in review: a read that merges two occurrences
 // with different outcomes, a read of an absent event, a bound read that lost its
@@ -134,5 +138,51 @@ rules:
 	}
 	if !seen["one"] || !seen["two"] {
 		t.Fatalf("each check must own its reads; saw %v in %+v", seen, rep.Observed)
+	}
+}
+
+// A value read and an access are different facts, so the JSON must keep them
+// apart without relying on wording: kind says which one it is, and a probe that
+// is off leaves no trace at all.
+func TestProbeSerialisesKindAndStaysAbsentWhenOff(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    assert: "exists(job.paid) && field(job.paid, total) > 0"
+`
+	const body = `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"p1","trace_id":"ta","scope_id":"a","seq":2,"name":"job.paid","kind":"emit","data":{"total":5},"parent_id":"a"}
+`
+	on := probeRepoT(t, c, body, Options{ObserveDeps: true})
+	raw, err := json.Marshal(on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Observed []map[string]any `json:"observed"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, r := range decoded.Observed {
+		if k, ok := r["kind"].(string); ok {
+			kinds[k] = true
+		}
+	}
+	if !kinds["event"] || !kinds["field"] {
+		t.Fatalf("an existence question and a field read must be distinguishable in JSON; kinds=%v", kinds)
+	}
+
+	off := probeRepoT(t, c, body, Options{})
+	rawOff, err := json.Marshal(off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawOff), "observed") {
+		t.Fatalf("a probe that was not asked for left a trace: %s", rawOff)
 	}
 }

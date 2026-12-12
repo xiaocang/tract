@@ -2,12 +2,29 @@ package checker
 
 import "sort"
 
+// ReadKind says what the evaluator consulted. The kinds are not
+// interchangeable: an ordering judgement (`followed_by`) is about events and is
+// not satisfied by having read a field of one of them, which matters as soon as a
+// check short-circuits and only one half of its expression ran.
+type ReadKind string
+
+const (
+	// ReadField is a field (or the error object) of one event.
+	ReadField ReadKind = "field"
+	// ReadEvent is an event-level question: does it exist, how many are there.
+	ReadEvent ReadKind = "event"
+	// ReadOrder is a followed_by judgement about an event's occurrences.
+	ReadOrder ReadKind = "order"
+)
+
 // ObservedRead is one value read that a judgement actually depended on.
 //
 // The probe exists so a caller can tell a dependency the contract declares
 // ("static") from one this run really used ("observed"). It is a bypass: it
 // records what the evaluator read and never feeds anything back into an answer.
 type ObservedRead struct {
+	// Kind is what was consulted; see ReadKind.
+	Kind ReadKind `json:"kind,omitempty"`
 	// Check is the rule or invariant whose evaluation made this read. Without it
 	// the record would only say "this contract touched the event somewhere",
 	// which is not enough to mark a single check's dependency as used.
@@ -34,7 +51,7 @@ type probeSink struct {
 }
 
 func keyOf(r ObservedRead) string {
-	k := r.Check + "\x00" + r.Scope + "\x00" + r.Event + "\x00"
+	k := string(r.Kind) + "\x00" + r.Check + "\x00" + r.Scope + "\x00" + r.Event + "\x00"
 	if r.Err {
 		k += "err"
 	}
@@ -81,6 +98,9 @@ func (p *probeSink) observed() []ObservedRead {
 		if out[i].Scope != out[j].Scope {
 			return out[i].Scope < out[j].Scope
 		}
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
 		if out[i].Event != out[j].Event {
 			return out[i].Event < out[j].Event
 		}
@@ -94,11 +114,12 @@ func (p *probeSink) observed() []ObservedRead {
 
 // observe records one read against the check and scope it happened in. A nil
 // context or a nil sink is a no-op, so a run without a probe pays one check.
-func (c *evalCtx) observe(event string, path []string, found, isErr bool) {
+func (c *evalCtx) observe(kind ReadKind, event string, path []string, found, isErr bool) {
 	if c == nil || c.probe == nil {
 		return
 	}
 	c.probe.add(ObservedRead{
+		Kind:  kind,
 		Check: c.check,
 		Scope: c.scopeID,
 		Event: event,

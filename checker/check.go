@@ -846,6 +846,10 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			// anywhere in the run means this branch's guarantee did not hold.
 			for _, name := range r.requires {
 				events := sub.named(name)
+				// The judgement consulted whether the event happened; record the
+				// access so an absent required event is not reported as "never
+				// looked at", which reads like "unused".
+				(&evalCtx{probe: probe, check: r.id, scopeID: sub.ScopeID}).observe(ReadEvent, name, nil, len(events) > 0, false)
 				if len(events) == 0 {
 					v := a.diags.failBecause(sub, CodeEventAbsent, name,
 						"scope %s: required event %q never appeared", sub.ScopeID, name)
@@ -867,6 +871,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			}
 			for _, name := range r.forbids {
 				events := sub.named(name)
+				(&evalCtx{probe: probe, check: r.id, scopeID: sub.ScopeID}).observe(ReadEvent, name, nil, len(events) > 0, false)
 				if len(events) > 0 {
 					v := a.diags.failBecause(sub, CodeEventUnexpected, name,
 						"scope %s: forbidden event %q appeared", sub.ScopeID, name)
@@ -1018,7 +1023,12 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 			f, i = evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded, sink)
 		case primRequires:
 			for _, name := range inv.requires {
-				if len(sub.named(name)) == 0 {
+				// Whether the event happened is exactly what this judgement
+				// consulted, so it is recorded as an access even when the answer is
+				// "absent" - that absence may be what failed the check.
+				present := len(sub.named(name)) > 0
+				ctx.observe(ReadEvent, name, nil, present, false)
+				if !present {
 					rv := sink.failBecause(sub, CodeEventAbsent, name,
 						"scope %s: required event %q missing", sub.ScopeID, name)
 					if why, code := lookupUncertain(sub, name, degraded); why != "" {
@@ -1031,7 +1041,9 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 			}
 		case primForbids:
 			for _, name := range inv.forbids {
-				if len(sub.named(name)) > 0 {
+				present := len(sub.named(name)) > 0
+				ctx.observe(ReadEvent, name, nil, present, false)
+				if present {
 					f = append(f, sink.failBecause(sub, CodeEventUnexpected, name,
 						"scope %s: forbidden event %q present", sub.ScopeID, name))
 				} else if !sub.Closed() {

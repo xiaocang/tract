@@ -15,7 +15,7 @@ func TestObserveInMarksOnlyWhatWasRead(t *testing.T) {
 		{Kind: DepField, Event: "cache.lookup", Path: []string{"rate"}, Origin: OriginStatic},
 	}
 	reads := []checker.ObservedRead{
-		{Event: "cache.lookup", Path: []string{"hit"}, Found: true},
+		{Kind: checker.ReadField, Event: "cache.lookup", Path: []string{"hit"}, Found: true},
 	}
 	ObserveIn(deps, reads)
 
@@ -51,7 +51,7 @@ func TestObserveInWithoutReadsChangesNothing(t *testing.T) {
 // The function must never invent or drop dependencies: it marks, nothing else.
 func TestObserveInKeepsTheDependencySet(t *testing.T) {
 	deps := []Dependency{{Kind: DepEvent, Event: "a", Origin: OriginStatic}}
-	reads := []checker.ObservedRead{{Event: "zzz", Path: []string{"x"}}}
+	reads := []checker.ObservedRead{{Kind: checker.ReadField, Event: "zzz", Path: []string{"x"}}}
 	ObserveIn(deps, reads)
 	if len(deps) != 1 {
 		t.Fatalf("dependency count changed to %d", len(deps))
@@ -80,7 +80,7 @@ invariants:
 		t.Fatal(err)
 	}
 	observed, err := AnalyzeObserved(c, []checker.ObservedRead{
-		{Check: "check", Event: "probe", Path: []string{"ok"}, Found: true},
+		{Kind: checker.ReadField, Check: "check", Event: "probe", Path: []string{"ok"}, Found: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ rules:
 		t.Fatal(err)
 	}
 	observed, err := AnalyzeObserved(c, []checker.ObservedRead{
-		{Check: "r", Event: "input", Path: []string{"ready"}, Found: true},
+		{Kind: checker.ReadField, Check: "r", Event: "input", Path: []string{"ready"}, Found: true},
 	})
 	if err != nil {
 		t.Fatal(err)

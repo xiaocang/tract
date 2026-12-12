@@ -3,6 +3,7 @@ package analysis
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/xiaocang/tract/checker"
@@ -57,55 +58,170 @@ func TestObservedMarksTheDependencyThatDecidedTheVerdict(t *testing.T) {
 			t.Fatalf("dependency %s is no longer declared by the example; the assertion proved nothing", k)
 		}
 	}
-	// The two absence-shaped dependencies must stay static: requires/forbids ask
-	// whether an event happened, and read no value.
+	// Absence-shaped dependencies are accessed too: requires/forbids asked whether
+	// the event happened. They read no value, so they must be recorded as an access
+	// (ReadEvent) and never as a value read.
 	for _, ch := range deps.Checks {
+		if ch.ID != "reject_unknown_item" {
+			continue
+		}
 		for _, d := range ch.Deps {
-			if d.Kind == DepEvent && (d.Event == "order.rejected" || d.Event == "payment.attempt") && ch.ID == "reject_unknown_item" {
-				if d.Origin != OriginStatic {
-					t.Fatalf("absence-shaped dependency %s/%s became %q", ch.ID, d.String(), d.Origin)
+			if d.Kind == DepEvent && (d.Event == "order.rejected" || d.Event == "payment.attempt") {
+				if d.Origin != OriginObserved {
+					t.Fatalf("absence-shaped dependency %s/%s = %q; the check did ask whether it happened", ch.ID, d.String(), d.Origin)
 				}
 			}
+		}
+	}
+	for _, r := range rep.Observed {
+		if r.Event == "order.rejected" && r.Kind != checker.ReadEvent {
+			t.Fatalf("order.rejected was recorded as %+v; requires asks whether it happened, not about a field", r)
 		}
 	}
 
 }
 
-// A read made by one check says nothing about another: a check that never ran its
-// expression must keep every dependency static, or "declared but unused" would be
-// a lie for exactly the checks a reader most wants it for.
-func TestObservedDoesNotMarkWhatAnotherCheckRead(t *testing.T) {
-	c, err := checker.ParseContract([]byte(`spec: tract/0.1
+// This evaluator has no expression-level short-circuit: orNode.eval evaluates both
+// sides and then decides. So both branches were accessed, and recording both is
+// the honest answer under "accessed". What must never be claimed is that the
+// verdict depended on them - that is the wording guard, not a data question.
+//
+// The test pins the behaviour so a future short-circuit cannot silently change
+// what "accessed" means.
+func TestObservedMarksEveryBranchTheEvaluatorRan(t *testing.T) {
+	deps, rep := analyzeInline(t, `spec: tract/0.1
 scope: work
 rules:
-  - id: read_one
-    when: "field(ev.a, k) == 1"
-    requires: [done]
-  - id: untouched
-    when: "exists(never.happens)"
-    requires: [other]
-`))
+  - id: r
+    when: 'field(job.attempt, status) == "no" || any(job.attempt, followed_by(job.done, 1))'
+    requires: [fin]
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"j1","trace_id":"ta","scope_id":"a","seq":2,"name":"job.attempt","kind":"emit","data":{"status":"no"},"parent_id":"a"}
+{"type":"event","id":"d1","trace_id":"ta","scope_id":"a","seq":3,"name":"job.done","kind":"emit","parent_id":"a"}
+{"type":"event","id":"f1","trace_id":"ta","scope_id":"a","seq":4,"name":"fin","kind":"emit","parent_id":"a"}
+`)
+	want := map[string]Origin{
+		"field:job.attempt.status": OriginObserved,
+		// Evaluated, so accessed, although the left branch already decided `||`.
+		"order:job.done": OriginObserved,
+	}
+	for _, ch := range deps.Checks {
+		for _, d := range ch.Deps {
+			var k string
+			switch d.Kind {
+			case DepField:
+				k = "field:" + d.String()
+			case DepOrdering:
+				k = "order:" + d.Event
+			default:
+				continue
+			}
+			if want[k] != "" && d.Origin != want[k] {
+				t.Errorf("%s origin = %q, want %q (observed: %+v)", k, d.Origin, want[k], rep.Observed)
+			}
+		}
+	}
+}
+
+// Existence is an access even though no value is read: the judgement asked
+// whether the event happened.
+func TestObservedMarksAnExistenceQuestion(t *testing.T) {
+	deps, _ := analyzeInline(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    assert: "exists(job.paid)"
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"p1","trace_id":"ta","scope_id":"a","seq":2,"name":"job.paid","kind":"emit","parent_id":"a"}
+`)
+	assertOrigin(t, deps, DepEvent, "job.paid", nil, OriginObserved)
+}
+
+// An absent event that FAILED a requires is the most misleading case: the
+// judgement happened, and the answer was "it is not there".
+func TestObservedMarksAnAbsenceThatFailedTheCheck(t *testing.T) {
+	deps, _ := analyzeInline(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    requires: [job.refunded]
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+`)
+	assertOrigin(t, deps, DepEvent, "job.refunded", nil, OriginObserved)
+}
+
+// A bare dotted path is read without the evidence saying which part is the event,
+// so it is marked as accessed but keeps its ambiguity: it must not be rendered as
+// a plain yes.
+func TestObservedMarksABarePathAsAccessedAndKeepsItsDoubt(t *testing.T) {
+	deps, _ := analyzeInline(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    assert: "job.paid.total > 0"
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"p1","trace_id":"ta","scope_id":"a","seq":2,"name":"job.paid","kind":"emit","data":{"total":5},"parent_id":"a"}
+`)
+	for _, ch := range deps.Checks {
+		for _, d := range ch.Deps {
+			if d.Kind != DepUnresolved {
+				continue
+			}
+			if d.Origin != OriginObserved {
+				t.Fatalf("bare path %s was read but stayed %q", d.String(), d.Origin)
+			}
+			if d.Ambiguity == "" {
+				t.Fatalf("bare path %s lost its ambiguity", d.String())
+			}
+			return
+		}
+	}
+	t.Fatal("no unresolved dependency was produced")
+}
+
+func assertOrigin(t *testing.T, deps *ContractDeps, kind DepKind, event string, path []string, want Origin) {
+	t.Helper()
+	for _, ch := range deps.Checks {
+		for _, d := range ch.Deps {
+			if d.Kind != kind || d.Event != event {
+				continue
+			}
+			if len(path) > 0 && strings.Join(d.Path, ".") != strings.Join(path, ".") {
+				continue
+			}
+			if d.Origin != want {
+				t.Fatalf("%s/%s origin = %q, want %q", ch.ID, d.String(), d.Origin, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("no %s dependency on %s was produced", kind, event)
+}
+
+// analyzeInline parses a contract and evidence pair, runs the probe, and returns
+// the observed dependency model plus the report carrying the raw reads.
+func analyzeInline(t *testing.T, contract, body string) (*ContractDeps, *checker.Report) {
+	t.Helper()
+	c, err := checker.ParseContract([]byte(contract))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Write evidence that matches the contract above rather than borrowing a
-	// fixture whose event names differ.
-	dir := t.TempDir()
-	path := filepath.Join(dir, "ev.jsonl")
+	path := filepath.Join(t.TempDir(), "ev.jsonl")
 	lines := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"x","sdk":"test/0.1","ts":0}
-{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
-{"type":"event","id":"e1","trace_id":"ta","scope_id":"a","seq":2,"name":"ev.a","kind":"emit","data":{"k":1},"parent_id":"a"}
-{"type":"event","id":"d1","trace_id":"ta","scope_id":"a","seq":3,"name":"done","kind":"emit","parent_id":"a"}
-{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
+` + body + `{"type":"close","trace_id":"ta","scope_id":"a","complete":true,"pending_async":0}
 `
 	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ev2, err := checker.LoadEvidence(path)
+	ev, err := checker.LoadEvidence(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := checker.CheckWithOptions(c, ev2, checker.Options{ObserveDeps: true})
+	rep, err := checker.CheckWithOptions(c, ev, checker.Options{ObserveDeps: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,16 +229,5 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ch := range deps.Checks {
-		if ch.ID != "untouched" {
-			continue
-		}
-		for _, d := range ch.Deps {
-			if d.Origin == OriginObserved {
-				t.Fatalf("check %s did not evaluate its expression, yet dependency %s was marked observed", ch.ID, d.String())
-			}
-		}
-		return
-	}
-	t.Fatal("check untouched not found in the dependency model")
+	return deps, rep
 }
