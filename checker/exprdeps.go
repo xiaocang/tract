@@ -112,6 +112,12 @@ func collectExprDeps(n node, deps *[]ExprDep, bind ExprBinding) {
 		collectExprDeps(x.pred, deps, ExprBinding{Error: bind.Error, Occurrence: x.event})
 	case followedByNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepOrdering, Event: x.event, NeedsClosure: true})
+		// The counted window starts after the bound occurrence (eval compares
+		// Seq against c.it.Seq), so moving the anchor moves the window: the
+		// anchor's own order is evidence too.
+		if bind.Occurrence != "" && bind.Occurrence != x.event {
+			*deps = append(*deps, ExprDep{Kind: ExprDepOrdering, Event: bind.Occurrence})
+		}
 	case sumNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: x.event, Path: x.path, NeedsClosure: true})
 	case extremaNode:

@@ -380,6 +380,12 @@ func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fi
 				ErrObject: true,
 			})
 		}
+		// evalOnError compares sequence numbers: the trigger is the anchor
+		// (hasAfter(..., t.Seq)) and every requires/forbids name is judged
+		// relative to it, so the order of all of them is evidence.
+		orderings = append(orderings, inv.OnError)
+		orderings = append(orderings, inv.Requires...)
+		orderings = append(orderings, inv.Forbids...)
 		return "on_error", events, fields, true
 	case inv.AsyncFrom != "":
 		event(inv.AsyncFrom)
