@@ -55,6 +55,15 @@ rules:
 	}
 }
 
+func TestProbeKeepsDataAndErrorPathsDistinct(t *testing.T) {
+	sink := &probeSink{}
+	sink.add(ObservedRead{Kind: ReadField, Event: "req", Path: []string{"code"}, Err: true})
+	sink.add(ObservedRead{Kind: ReadField, Event: "req", Path: []string{"err", "code"}})
+	if len(sink.observed()) != 2 {
+		t.Fatalf("distinct error and data reads collapsed: %+v", sink.observed())
+	}
+}
+
 // A field read on an event that never appeared is still a read: the rule did look.
 // Recording nothing made an INSUF verdict show an empty observed set.
 func TestProbeRecordsReadOfAbsentEvent(t *testing.T) {

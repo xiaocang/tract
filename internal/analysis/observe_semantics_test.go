@@ -183,6 +183,101 @@ invariants:
 	t.Fatal("no unresolved dependency was produced")
 }
 
+func TestOrderingIsNotMarkedByAnEarlierFieldRead(t *testing.T) {
+	deps, _ := analyzeInline(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    when: 'field(job.attempt, status) == "no"'
+    assert: 'any(job.attempt, followed_by(job.attempt, 2))'
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"j1","trace_id":"ta","scope_id":"a","seq":2,"name":"job.attempt","kind":"emit","data":{"status":"yes"},"parent_id":"a"}
+`)
+	assertOrigin(t, deps, DepField, "job.attempt", []string{"status"}, OriginObserved)
+	assertOrigin(t, deps, DepOrdering, "job.attempt", nil, OriginStatic)
+}
+
+func TestOrderingMarksBothAnchorAndTarget(t *testing.T) {
+	deps, _ := analyzeInline(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    assert: 'any(job.req, followed_by(job.done, 1))'
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"r1","trace_id":"ta","scope_id":"a","seq":2,"name":"job.req","kind":"emit","parent_id":"a"}
+{"type":"event","id":"d1","trace_id":"ta","scope_id":"a","seq":3,"name":"job.done","kind":"emit","parent_id":"a"}
+`)
+	assertOrigin(t, deps, DepOrdering, "job.req", nil, OriginObserved)
+	assertOrigin(t, deps, DepOrdering, "job.done", nil, OriginObserved)
+	assertOrigin(t, deps, DepEvent, "job.req", nil, OriginObserved)
+}
+
+func TestAnyRecordsMissingCandidateEvent(t *testing.T) {
+	deps, report := analyzeInline(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    assert: 'any(job.req, it.data.ready)'
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+`)
+	assertOrigin(t, deps, DepEvent, "job.req", nil, OriginObserved)
+	assertOrigin(t, deps, DepField, "job.req", []string{"ready"}, OriginStatic)
+	for _, read := range report.Observed {
+		if read.Event == "job.req" && read.Kind == checker.ReadEvent && !read.Found {
+			return
+		}
+	}
+	t.Fatalf("missing candidate was not recorded: %+v", report.Observed)
+}
+
+func TestObservedDistinguishesErrorObjectFromDataNamedErr(t *testing.T) {
+	deps := []Dependency{
+		{Kind: DepField, Event: "req", Path: []string{"code"}, ErrObject: true, Origin: OriginStatic},
+		{Kind: DepField, Event: "req", Path: []string{"err", "code"}, Origin: OriginStatic},
+	}
+	ObserveIn(deps, []checker.ObservedRead{{Kind: checker.ReadField, Event: "req", Path: []string{"code"}, Err: true}})
+	if deps[0].Origin != OriginObserved || deps[1].Origin != OriginStatic {
+		t.Fatalf("error-object read was confused with data: %+v", deps)
+	}
+}
+
+func TestBarePathRecordsRuntimeAttribution(t *testing.T) {
+	const contract = `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    assert: "job.paid.total > 0"
+`
+	const root = `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+`
+	for _, tc := range []struct {
+		name, events, attribution string
+		found                     bool
+	}{
+		{"missing event", "", "unresolved", false},
+		{"missing field", `{"type":"event","id":"p","trace_id":"ta","scope_id":"a","seq":2,"name":"job.paid","kind":"emit","data":{},"parent_id":"a"}` + "\n", "resolved", false},
+		{"field found", `{"type":"event","id":"p","trace_id":"ta","scope_id":"a","seq":2,"name":"job.paid","kind":"emit","data":{"total":5},"parent_id":"a"}` + "\n", "resolved", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, rep := analyzeInline(t, contract, root+tc.events)
+			assertOrigin(t, deps, DepUnresolved, "", []string{"job", "paid", "total"}, OriginObserved)
+			for _, read := range rep.Observed {
+				if read.Event == "" && strings.Join(read.Path, ".") == "job.paid.total" {
+					if read.Attribution != tc.attribution || read.Found != tc.found {
+						t.Fatalf("bare read = %+v, want attribution %s found %v", read, tc.attribution, tc.found)
+					}
+					return
+				}
+			}
+			t.Fatalf("bare read missing: %+v", rep.Observed)
+		})
+	}
+}
+
 func assertOrigin(t *testing.T, deps *ContractDeps, kind DepKind, event string, path []string, want Origin) {
 	t.Helper()
 	for _, ch := range deps.Checks {

@@ -461,6 +461,7 @@ func (n anyNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	events := c.named(n.event)
+	c.observe(ReadEvent, n.event, nil, len(events) > 0, false)
 	hadMissing := false
 	hadAmbiguous := false
 	child := *c
@@ -508,6 +509,7 @@ func (n followedByNode) eval(c *evalCtx) (any, resolve) {
 	// ReadOrder keeps it apart from having read a field of the same event: inside
 	// a short-circuited expression only one of the two actually ran.
 	c.observe(ReadOrder, n.event, nil, len(events) >= n.min, false)
+	c.observe(ReadOrder, c.it.Name, nil, true, false)
 	if len(events) >= n.min {
 		c.trace.addGroup(&eventGroup{events: events[:n.min]})
 		return true, resolveFound
@@ -1504,8 +1506,15 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 		case "err":
 			c.observe(ReadField, c.it.Name, n.segs[2:], st == resolveFound, true)
 		}
-	} else {
-		c.observe(ReadField, "", n.segs, st == resolveFound, false)
+	} else if c.probe != nil {
+		attribution := "unresolved"
+		for cut := len(n.segs); cut >= 1; cut-- {
+			if len(c.named(strings.Join(n.segs[:cut], "."))) > 0 {
+				attribution = "resolved"
+				break
+			}
+		}
+		c.observeBare(n.segs, st == resolveFound, attribution)
 	}
 	return v, st
 }

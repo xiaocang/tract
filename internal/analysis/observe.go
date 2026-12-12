@@ -1,6 +1,10 @@
 package analysis
 
-import "github.com/xiaocang/tract/checker"
+import (
+	"encoding/json"
+
+	"github.com/xiaocang/tract/checker"
+)
 
 // ObserveIn marks the dependencies a run actually read.
 //
@@ -68,24 +72,23 @@ func ObserveIn(deps []Dependency, reads []checker.ObservedRead) {
 }
 
 func pathKey(path []string) string {
-	k := ""
-	for _, s := range path {
-		k += "\x00" + s
+	if len(path) == 0 {
+		path = nil
 	}
-	return k
+	key, _ := json.Marshal(path)
+	return string(key)
 }
 
 func fieldKey(event string, path []string, isErr bool) string {
-	k := event
-	if isErr {
-		// The error object and the data object are different places: a contract
-		// that reads both must not mark the other one used.
-		k += "\x00err"
+	if len(path) == 0 {
+		path = nil
 	}
-	for _, s := range path {
-		k += "\x00" + s
-	}
-	return k
+	key, _ := json.Marshal(struct {
+		Event string
+		Path  []string
+		Err   bool
+	}{event, path, isErr})
+	return string(key)
 }
 
 // AnalyzeObserved is AnalyzeContract plus the fact that this run read some of

@@ -1,6 +1,9 @@
 package checker
 
-import "sort"
+import (
+	"sort"
+	"strconv"
+)
 
 // ReadKind says what the evaluator consulted. The kinds are not
 // interchangeable: an ordering judgement (`followed_by`) is about events and is
@@ -42,29 +45,28 @@ type ObservedRead struct {
 	Err bool `json:"err,omitempty"`
 	// Found is false when the read failed, which is still worth knowing: a rule
 	// that could not decide still looked there.
-	Found bool `json:"found"`
+	Found       bool   `json:"found"`
+	Attribution string `json:"attribution,omitempty"`
 }
 
 type probeSink struct {
 	reads []ObservedRead
-	seen  map[string]bool
+	seen  map[probeKey]bool
 }
 
-func keyOf(r ObservedRead) string {
-	k := string(r.Kind) + "\x00" + r.Check + "\x00" + r.Scope + "\x00" + r.Event + "\x00"
-	if r.Err {
-		k += "err"
+type probeKey struct {
+	kind                ReadKind
+	check, scope, event string
+	path, attribution   string
+	err, found          bool
+}
+
+func keyOf(r ObservedRead) probeKey {
+	var path []byte
+	for _, part := range r.Path {
+		path = strconv.AppendQuote(path, part)
 	}
-	for _, s := range r.Path {
-		k += "\x00" + s
-	}
-	// Found belongs in the key: two occurrences of one event can disagree (the
-	// first lacks the key, the second has it), and merging them would report a
-	// successful read as a failed one depending on the order they were seen.
-	if r.Found {
-		k += "\x00found"
-	}
-	return k
+	return probeKey{r.Kind, r.Check, r.Scope, r.Event, string(path), r.Attribution, r.Err, r.Found}
 }
 
 func (p *probeSink) add(r ObservedRead) {
@@ -72,7 +74,7 @@ func (p *probeSink) add(r ObservedRead) {
 		return
 	}
 	if p.seen == nil {
-		p.seen = make(map[string]bool, 8)
+		p.seen = make(map[probeKey]bool, 8)
 	}
 	k := keyOf(r)
 	if p.seen[k] {
@@ -107,7 +109,14 @@ func (p *probeSink) observed() []ObservedRead {
 		if out[i].Err != out[j].Err {
 			return !out[i].Err
 		}
-		return keyOf(out[i]) < keyOf(out[j])
+		left, right := keyOf(out[i]), keyOf(out[j])
+		if left.path != right.path {
+			return left.path < right.path
+		}
+		if left.attribution != right.attribution {
+			return left.attribution < right.attribution
+		}
+		return !left.found && right.found
 	})
 	return out
 }
@@ -126,5 +135,15 @@ func (c *evalCtx) observe(kind ReadKind, event string, path []string, found, isE
 		Path:  path,
 		Err:   isErr,
 		Found: found,
+	})
+}
+
+func (c *evalCtx) observeBare(path []string, found bool, attribution string) {
+	if c == nil || c.probe == nil {
+		return
+	}
+	c.probe.add(ObservedRead{
+		Kind: ReadField, Check: c.check, Scope: c.scopeID, Path: path,
+		Found: found, Attribution: attribution,
 	})
 }
