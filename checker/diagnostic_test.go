@@ -450,3 +450,66 @@ invariants:
 		t.Fatalf("ShowValues should report both observed values, got %+v", d.Observed)
 	}
 }
+
+// A field read inside a declared predicate has the same cause as the identical
+// inline expression. The predicate's evaluation used to run with its own context
+// and lose the recording.
+func TestPredicateKeepsFieldCause(t *testing.T) {
+	const withPredicate = `
+spec: tract/0.1
+scope: job.process
+predicates:
+  route_hit: "field(route.select, hit) == true"
+rules:
+  - id: r
+    when: "route_hit"
+    requires: [job.complete]
+`
+	rep := report(t, withPredicate, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1,"data":{"other":1}}`,
+		`{"type":"event","id":"b-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":2}`))
+	d := diagnosticWithCode(t, verdictByID(t, rep, "r"), CodeFieldMissing)
+	if d.Event != "route.select" || len(d.Path) != 1 || d.Path[0] != "hit" {
+		t.Fatalf("predicate lost the field cause: %q %v", d.Event, d.Path)
+	}
+}
+
+// A check whose condition never held is not a missing scope: the instrumentation
+// was fine, the branch simply did not apply.
+func TestUnmatchedConditionIsNotAbsentScope(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_never
+    when: "false"
+    requires: [worker.execute]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1}`))
+	v := verdictByID(t, rep, "i_never")
+	if hasCode(v, CodeScopeAbsent) {
+		t.Fatalf("a scope was present; SCOPE_ABSENT misattributes the cause: %v", codesOf(v))
+	}
+	diagnosticWithCode(t, v, CodeConditionUnmet)
+}
+
+// The diagnostic must name the event that actually repeats, not whichever one
+// the contract happened to list first.
+func TestRepeatedSideIsNamed(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_precedes
+    precedes: [a.start, b.done]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1}`,
+		`{"type":"event","id":"b-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":2}`,
+		`{"type":"event","id":"b-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":3}`))
+	d := diagnosticWithCode(t, verdictByID(t, rep, "i_precedes"), CodeEventNotExactlyOnce)
+	if d.Event != "b.done" {
+		t.Fatalf("diagnostic blames %q; only b.done repeats", d.Event)
+	}
+}

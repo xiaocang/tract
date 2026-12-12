@@ -1090,7 +1090,9 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		} else {
 			v.Reason = "no scope subtree was evaluable"
 		}
-		sink.add(cause{code: CodeScopeAbsent, message: v.Reason})
+		// The scope was there and judged; the check's own condition simply never
+		// held. Saying the scope is absent would blame the instrumentation.
+		sink.add(cause{code: CodeConditionUnmet, expr: inv.when, message: v.Reason})
 		v.Diagnostics = sink.diagnostics()
 		return v
 	}
@@ -1125,7 +1127,16 @@ func evalPrecedes(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails [
 	if len(as) > 1 || len(bs) > 1 {
 		msg := fmt.Sprintf("scope %s: %q(%d)/%q(%d) occur more than once, ordering is ambiguous",
 			sub.ScopeID, a, len(as), b, len(bs))
-		sink.add(cause{code: CodeEventNotExactlyOnce, scopeID: sub.ScopeID, traceID: sub.TraceID, event: a, message: msg})
+		// Name the side that actually repeats; blaming the single occurrence
+		// sends a reader to the wrong event.
+		for _, side := range []struct {
+			name string
+			n    int
+		}{{a, len(as)}, {b, len(bs)}} {
+			if side.n > 1 {
+				sink.add(cause{code: CodeEventNotExactlyOnce, scopeID: sub.ScopeID, traceID: sub.TraceID, event: side.name, message: msg})
+			}
+		}
 		return nil, []string{msg}
 	}
 	if as[0].Seq >= bs[0].Seq {
@@ -1150,7 +1161,14 @@ func evalPreserve(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails [
 	if len(froms) > 1 || len(tos) > 1 {
 		msg := fmt.Sprintf("scope %s: %q/%q occur more than once, preservation target is ambiguous",
 			sub.ScopeID, inv.from, inv.to)
-		sink.add(cause{code: CodeEventNotExactlyOnce, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.from, message: msg})
+		for _, side := range []struct {
+			name string
+			n    int
+		}{{inv.from, len(froms)}, {inv.to, len(tos)}} {
+			if side.n > 1 {
+				sink.add(cause{code: CodeEventNotExactlyOnce, scopeID: sub.ScopeID, traceID: sub.TraceID, event: side.name, message: msg})
+			}
+		}
 		return nil, []string{msg}
 	}
 	f, t := froms[0], tos[0]

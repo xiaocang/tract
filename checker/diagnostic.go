@@ -103,6 +103,10 @@ const (
 	CodeCountOutOfBound = "COUNT_OUT_OF_BOUND"
 	// CodeLineageBroken: an async event does not name the spawn it came from.
 	CodeLineageBroken = "LINEAGE_BROKEN"
+	// CodeConditionUnmet: the check's own condition did not hold in any scope, so
+	// it was never evaluated. Distinct from CodeScopeAbsent, which means the
+	// evidence held no such scope at all.
+	CodeConditionUnmet = "CONDITION_UNMET"
 )
 
 // knownCodes lists every code, so a test can assert that no site invents one.
@@ -124,6 +128,7 @@ var knownCodes = map[string]bool{
 	CodeValueChanged:            true,
 	CodeCountOutOfBound:         true,
 	CodeLineageBroken:           true,
+	CodeConditionUnmet:          true,
 }
 
 // cause is one reason a check did not pass, before it is rendered. Every site
@@ -175,6 +180,10 @@ func (c cause) diagnostic(showValues bool) Diagnostic {
 // into the two outputs a verdict carries.
 type causeSink struct {
 	list []cause
+	// seen indexes what list already holds, so adding a cause costs a lookup
+	// rather than a scan of every cause recorded before it. A run with many
+	// failing scopes records one cause per scope.
+	seen map[string]bool
 	// showValues decides whether the values that were read reach the report.
 	showValues bool
 }
@@ -189,12 +198,14 @@ func (s *causeSink) add(c cause) {
 	}
 	// The same cause can be reached twice (a cell shared by two branches); one
 	// entry per (code, scope, event, path, message) is enough.
-	for _, seen := range s.list {
-		if seen.code == c.code && seen.scopeID == c.scopeID && seen.event == c.event &&
-			seen.message == c.message && samePath(seen.path, c.path) {
-			return
-		}
+	key := c.code + "\x00" + c.scopeID + "\x00" + c.event + "\x00" + fmt.Sprintf("%q", c.path) + "\x00" + c.message
+	if s.seen == nil {
+		s.seen = make(map[string]bool, 8)
 	}
+	if s.seen[key] {
+		return
+	}
+	s.seen[key] = true
 	s.list = append(s.list, c)
 }
 

@@ -262,7 +262,10 @@ func (n predicateNode) eval(c *evalCtx) (any, resolve) {
 		return predicateValue(r)
 	}
 	var trace exprTrace
-	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds}
+	// The predicate's own evaluation records why a value could not be read, so it
+	// must reach the same sink: a field(..) inside a predicate has the same cause
+	// as the identical inline expression.
+	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds, causes: c.causes}
 	if c.trace != nil {
 		scope.trace = &trace
 	}
