@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: order.process
+description: An ordering primitive, so the model must ask for order and not just presence.
+invariants:
+  - id: rejected_before_recorded
+    precedes: [order.rejected, order.recorded]

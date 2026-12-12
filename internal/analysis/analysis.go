@@ -183,7 +183,11 @@ func AnalyzeContract(c *checker.Contract) (*ContractDeps, error) {
 	sort.SliceStable(out.Checks, func(i, j int) bool { return out.Checks[i].ID < out.Checks[j].ID })
 	for _, cd := range out.Checks {
 		for _, d := range cd.Deps {
-			out.ByEvent[d.Event] = append(out.ByEvent[d.Event], cd.ID)
+			// The reverse index is an event-name index: predicate references and
+			// unresolved paths carry no event and must not create an "" entry.
+			if d.Event != "" {
+				out.ByEvent[d.Event] = append(out.ByEvent[d.Event], cd.ID)
+			}
 			if d.Kind == DepUnresolved {
 				out.Unresolved = append(out.Unresolved, UnresolvedRef{CheckID: cd.ID, Path: d.Path, Via: d.Via})
 			}
@@ -318,6 +322,19 @@ func invariantDeps(c *checker.Contract, inv checker.Invariant) (CheckDeps, error
 // dependencies: preserve lists data keys read from both endpoints, count names
 // one event, and async_from names a spawn event plus the event it must father.
 func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fields []Dependency, needsClosure bool) {
+	var orderings []string
+	defer func() {
+		for _, name := range orderings {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			fields = append(fields, Dependency{
+				Kind:   DepOrdering,
+				Event:  name,
+				Origin: OriginStatic,
+			})
+		}
+	}()
 	event := func(name string) {
 		if strings.TrimSpace(name) != "" {
 			events = append(events, name)
@@ -384,8 +401,10 @@ func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fi
 		// consults the scope close.
 		return "preserve", events, fields, false
 	case len(inv.Precedes) > 0:
+		// evalPrecedes compares Seq values, so this check needs order, not just
+		// presence -- the same evidence an ordering expression needs.
 		for _, name := range inv.Precedes {
-			event(name)
+			orderings = append(orderings, name)
 		}
 		return "precedes", events, fields, false
 	case inv.Count != "":

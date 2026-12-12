@@ -125,12 +125,17 @@ func collectExprDeps(n node, deps *[]ExprDep, bind ExprBinding) {
 			// `it.data.x` reads field x of the occurrence bound by the enclosing
 			// any(...). The event is known here, so the field is attributable
 			// without any evidence.
-			if len(x.segs) >= 3 && bind.Occurrence != "" {
+			if len(x.segs) >= 2 && bind.Occurrence != "" {
 				switch x.segs[1] {
 				case "data":
-					*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: bind.Occurrence, Path: x.segs[2:]})
+					if len(x.segs) >= 3 {
+						*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: bind.Occurrence, Path: x.segs[2:]})
+					}
 				case "err":
-					// `it.err.x` reads the bound occurrence's error object.
+					// `it.err` alone reads the whole error object; `it.err.x` reads
+					// one field of it. Both need the event, so both are reported --
+					// `failed(request)` expands to `any(request, it.err != null)`
+					// and must not look the same as `exists(request)`.
 					*deps = append(*deps, ExprDep{
 						Kind:      ExprDepField,
 						Event:     bind.Occurrence,

@@ -1,0 +1,7 @@
+spec: tract/0.1
+scope: retry.op
+description: failed(...) reads the whole error object of the event it names.
+rules:
+  - id: retried
+    when: 'failed(request)'
+    requires: [retry.attempt]
