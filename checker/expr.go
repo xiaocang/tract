@@ -1532,10 +1532,6 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, name string) (any, resolve) {
 	var first any
 	haveFirst := false
-	var ids []string
-	for _, e := range events {
-		ids = append(ids, e.ID)
-	}
 	for i, e := range events {
 		trace.add(e)
 		v, st := walk(e.Data, path)
@@ -1549,7 +1545,7 @@ func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, n
 				event: name,
 				path:  append([]string{}, path...),
 				observed: &Observed{
-					EventIDs: ids,
+					EventIDs: eventIDs(events),
 					Missing:  true,
 				},
 			})
@@ -1568,7 +1564,7 @@ func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, n
 				event: name,
 				path:  append([]string{}, path...),
 				observed: &Observed{
-					EventIDs: ids,
+					EventIDs: eventIDs(events),
 					Values:   []any{first, v},
 				},
 			})
@@ -1579,6 +1575,18 @@ func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, n
 		return nil, resolveMissing
 	}
 	return first, resolveFound
+}
+
+// eventIDs lists the occurrences that took part in a read. It is only built when
+// a cause is actually recorded: a successful read happens far more often, and
+// building the list on every read would make an any(...) over many events
+// quadratic.
+func eventIDs(events []*Event) []string {
+	ids := make([]string, 0, len(events))
+	for _, e := range events {
+		ids = append(ids, e.ID)
+	}
+	return ids
 }
 
 func walk(m map[string]any, segs []string) (any, resolve) {
