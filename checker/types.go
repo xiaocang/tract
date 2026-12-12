@@ -159,6 +159,10 @@ type Verdict struct {
 
 	// Scopes records this check's result in every selected scope, in scope order.
 	Scopes []ScopeOutcome `json:"scopes,omitempty"`
+
+	// Diagnostics says, in machine-readable form, why this check did not pass.
+	// It is additive: Reason keeps its exact wording for existing consumers.
+	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // Report is the whole run.

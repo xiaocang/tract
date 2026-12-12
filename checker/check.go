@@ -71,6 +71,19 @@ type preparedContract struct {
 // close, missing field, an event appearing more than once so ordering is
 // ambiguous) the answer is INSUF and the reason says which of those it was.
 func Check(c *Contract, ev *Evidence) (*Report, error) {
+	return CheckWithOptions(c, ev, Options{})
+}
+
+// Options controls how much of what was observed ends up in the report.
+type Options struct {
+	// ShowValues fills Diagnostic.Observed with the values that were read. It is
+	// off by default: those values come from the business data under test, and a
+	// report is often shipped to a CI log.
+	ShowValues bool
+}
+
+// CheckWithOptions is Check with the report's detail level chosen by the caller.
+func CheckWithOptions(c *Contract, ev *Evidence, opts Options) (*Report, error) {
 	if c == nil || ev == nil {
 		return nil, fmt.Errorf("contract and evidence are required")
 	}
@@ -95,17 +108,20 @@ func Check(c *Contract, ev *Evidence) (*Report, error) {
 	}
 
 	if len(subs) == 0 {
+		// Nothing to judge: the scope itself is missing from the evidence, which
+		// is a different cause from any single event being absent.
+		absent := func(id, kind string) Verdict {
+			msg := fmt.Sprintf("scope %q never appeared in the evidence", pc.scope)
+			return Verdict{
+				ID: id, Kind: kind, Status: Insuf, Reason: msg,
+				Diagnostics: []Diagnostic{{Code: CodeScopeAbsent, Event: pc.scope, Message: msg}},
+			}
+		}
 		for _, r := range pc.rules {
-			rep.Rules = append(rep.Rules, Verdict{
-				ID: r.id, Kind: "rule", Status: Insuf,
-				Reason: fmt.Sprintf("scope %q never appeared in the evidence", pc.scope),
-			})
+			rep.Rules = append(rep.Rules, absent(r.id, "rule"))
 		}
 		for _, inv := range pc.invariants {
-			rep.Rules = append(rep.Rules, Verdict{
-				ID: inv.id, Kind: "invariant", Status: Insuf,
-				Reason: fmt.Sprintf("scope %q never appeared in the evidence", pc.scope),
-			})
+			rep.Rules = append(rep.Rules, absent(inv.id, "invariant"))
 		}
 		rep.Code = rep.exitCode()
 		return rep, nil
@@ -124,9 +140,9 @@ func Check(c *Contract, ev *Evidence) (*Report, error) {
 		}
 		return indices[i]
 	}
-	rep.Rules = append(rep.Rules, checkRules(pc, subs, degraded, indexFor)...)
+	rep.Rules = append(rep.Rules, checkRules(pc, subs, degraded, indexFor, opts)...)
 	for _, inv := range pc.invariants {
-		rep.Rules = append(rep.Rules, checkInvariant(inv, subs, degraded, indexFor))
+		rep.Rules = append(rep.Rules, checkInvariant(inv, subs, degraded, indexFor, opts))
 	}
 	applyDegraded(pc, ev, subs, rep)
 	rep.Code = rep.exitCode()
@@ -668,7 +684,7 @@ func reasons(vs []Violation) string {
 
 // ---- rules ----
 
-func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex) []Verdict {
+func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex, opts Options) []Verdict {
 	unique := pc.hitPolicy == "unique"
 	firstWins := !unique // "first" is the default policy
 	type acc struct {
@@ -678,11 +694,12 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		preempted int // matched the condition but an earlier branch short-circuited it
 		firstSub  *Subtree
 		outcomes  []*ScopeOutcome
+		diags     *causeSink
 	}
 	agg := make(map[string]*acc, len(pc.rules))
 	byID := make(map[string]preparedRule, len(pc.rules))
 	for _, r := range pc.rules {
-		agg[r.id] = &acc{}
+		agg[r.id] = &acc{diags: newCauseSink(opts)}
 		byID[r.id] = r
 	}
 	var uniqueViolations []Violation
@@ -700,22 +717,25 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		}
 		return a.outcomes[subIdx]
 	}
-	insuf := func(id string, subIdx int, msg string) {
-		agg[id].insufs = append(agg[id].insufs, msg)
+	insuf := func(id string, subIdx int, c cause) {
+		agg[id].insufs = append(agg[id].insufs, c.message)
+		agg[id].diags.add(c)
 		out := outcome(id, subIdx)
 		out.State = StateUnevaluable
-		out.Reason = joinReason(out.Reason, msg)
+		out.Reason = joinReason(out.Reason, c.message)
 	}
 	for subIdx, sub := range subs {
 		var hits []string
 		earlierUnknown := false
 		ctx := evalCtx{sub: sub, degraded: degraded, preds: map[string]predicateResult{}}
 		for _, r := range pc.rules {
+			ctx.causes = agg[r.id].diags
 			ctx.idx = nil
 			if r.refs.hasOccur {
 				ctx.idx = indexFor(subIdx)
 			}
 			out := outcome(r.id, subIdx)
+			before := len(agg[r.id].diags.list)
 			ok, st := evalWithRefs(r.whenAST, ctx, out, "when")
 			if firstWins && len(hits) > 0 {
 				// The scope already has a winning branch, so this rule cannot
@@ -738,13 +758,24 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			}
 			switch st {
 			case resolveAmbiguous:
-				insuf(r.id, subIdx,
-					fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, r.when))
+				// The expression reader names the real cause when it can (a missing
+				// key, values that disagree), and the verdict's sentence is attached
+				// to it. Only fall back to the generic code when it could not.
+				msg := fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, r.when)
+				attachReasonFragment(agg[r.id].diags, before, msg)
+				insuf(r.id, subIdx, onlyIfSilent(agg[r.id].diags, before, cause{
+					code: CodeExprAmbiguous, scopeID: sub.ScopeID, traceID: sub.TraceID, expr: r.when,
+					message: msg,
+				}))
 				earlierUnknown = true
 				continue
 			case resolveMissing:
-				insuf(r.id, subIdx,
-					fmt.Sprintf("scope %s: when %q could not be evaluated (missing data)", sub.ScopeID, r.when))
+				msg := fmt.Sprintf("scope %s: when %q could not be evaluated (missing data)", sub.ScopeID, r.when)
+				attachReasonFragment(agg[r.id].diags, before, msg)
+				insuf(r.id, subIdx, onlyIfSilent(agg[r.id].diags, before, cause{
+					code: CodeExprUnevaluable, scopeID: sub.ScopeID, traceID: sub.TraceID, expr: r.when,
+					message: msg,
+				}))
 				earlierUnknown = true
 				continue
 			}
@@ -757,7 +788,10 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 				continue
 			}
 			if firstWins && earlierUnknown && len(hits) == 0 {
-				insuf(r.id, subIdx, fmt.Sprintf("scope %s: an earlier rule could not be evaluated", sub.ScopeID))
+				insuf(r.id, subIdx, cause{
+					code: CodeExprUnevaluable, scopeID: sub.ScopeID, traceID: sub.TraceID,
+					message: fmt.Sprintf("scope %s: an earlier rule could not be evaluated", sub.ScopeID),
+				})
 				continue
 			}
 			hits = append(hits, r.id)
@@ -771,6 +805,10 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			// Record it separately from each branch's own outcome.
 			for _, r := range pc.rules {
 				outcome(r.id, subIdx).PolicyViolation = &conflict
+				agg[r.id].diags.add(cause{
+					code: CodeHitPolicyConflict, scopeID: sub.ScopeID, traceID: sub.TraceID,
+					message: conflict.Reason,
+				})
 			}
 			for _, id := range hits {
 				out := outcome(id, subIdx)
@@ -799,8 +837,10 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			for _, name := range r.requires {
 				events := sub.named(name)
 				if len(events) == 0 {
-					v := violation(sub, "scope %s: required event %q never appeared", sub.ScopeID, name)
-					if why := absenceUncertain(sub, name, degraded); why != "" {
+					v := a.diags.failBecause(sub, CodeEventAbsent, name,
+						"scope %s: required event %q never appeared", sub.ScopeID, name)
+					if why, code := lookupUncertain(sub, name, degraded); why != "" {
+						a.diags.add(cause{code: code, scopeID: sub.ScopeID, traceID: sub.TraceID, event: name, message: why})
 						a.insufs = append(a.insufs, v.Reason+"; "+why)
 						if out.Status != Fail {
 							out.Status = Insuf
@@ -818,13 +858,17 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			for _, name := range r.forbids {
 				events := sub.named(name)
 				if len(events) > 0 {
-					v := violation(sub, "scope %s: forbidden event %q appeared", sub.ScopeID, name)
+					v := a.diags.failBecause(sub, CodeEventUnexpected, name,
+						"scope %s: forbidden event %q appeared", sub.ScopeID, name)
 					a.fails = append(a.fails, v)
 					out.Status = Fail
 					out.Reason = joinReason(out.Reason, v.Reason)
 					out.Events = append(out.Events, eventRefs(events, "forbidden")...)
 				} else if !sub.Closed() {
 					msg := fmt.Sprintf("scope %s: cannot prove %q absent - %s", sub.ScopeID, name, sub.closureProblem())
+					a.diags.add(cause{
+						code: CodeClosureUnreliable, scopeID: sub.ScopeID, traceID: sub.TraceID, event: name, message: msg,
+					})
 					a.insufs = append(a.insufs, msg)
 					if out.Status != Fail {
 						out.Status = Insuf
@@ -838,7 +882,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 	verdicts := make([]Verdict, 0, len(pc.rules))
 	for _, r := range pc.rules {
 		a := agg[r.id]
-		v := Verdict{ID: r.id, Kind: "rule", Scopes: finalizeOutcomes(subs, a.outcomes)}
+		v := Verdict{ID: r.id, Kind: "rule", Scopes: finalizeOutcomes(subs, a.outcomes), Diagnostics: a.diags.diagnostics()}
 		if a.firstSub != nil {
 			v.TraceID, v.ScopeID = a.firstSub.TraceID, a.firstSub.ScopeID
 		}
@@ -892,23 +936,14 @@ func hasAfter(events []*Event, seq int64) bool {
 	return len(events) > 0 && events[len(events)-1].Seq > seq
 }
 
-func absenceUncertain(sub *Subtree, name string, degraded map[string]bool) string {
-	if degraded[name] {
-		return fmt.Sprintf("instrumentation for %q was reported degraded", name)
-	}
-	if !sub.Closed() {
-		return sub.closureProblem()
-	}
-	return ""
-}
-
 // ---- invariants ----
 
-func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex) Verdict {
+func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex, opts Options) Verdict {
 	v := Verdict{ID: inv.id, Kind: "invariant"}
 
 	var fails []Violation
 	var insufs []string
+	sink := newCauseSink(opts)
 	considered := 0
 	onErrorExercised := false
 	outcomes := make([]*ScopeOutcome, len(subs))
@@ -919,20 +954,25 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		}
 		out := &ScopeOutcome{ScopeID: sub.ScopeID, TraceID: sub.TraceID}
 		outcomes[subIdx] = out
-		ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}}
+		ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, causes: sink}
 		// on_error's `when` is evaluated per error event inside evalOnError, not
 		// here: at subtree level there is no error object to read err.<field> from.
 		if inv.whenAST != nil && inv.kind != primOnError {
+			before := len(sink.list)
 			ok, st := evalWithRefs(inv.whenAST, ctx, out, "when")
 			switch st {
 			case resolveAmbiguous:
 				msg := fmt.Sprintf("scope %s: when %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.when)
+				attachReasonFragment(sink, before, msg)
+				sink.add(onlyIfSilent(sink, before, cause{code: CodeExprAmbiguous, scopeID: sub.ScopeID, traceID: sub.TraceID, expr: inv.when, message: msg}))
 				insufs = append(insufs, msg)
 				out.State, out.Reason = StateUnevaluable, msg
 				continue
 			case resolveFound:
 			default:
 				msg := fmt.Sprintf("scope %s: when %q could not be evaluated (missing data)", sub.ScopeID, inv.when)
+				attachReasonFragment(sink, before, msg)
+				sink.add(onlyIfSilent(sink, before, cause{code: CodeExprUnevaluable, scopeID: sub.ScopeID, traceID: sub.TraceID, expr: inv.when, message: msg}))
 				insufs = append(insufs, msg)
 				out.State, out.Reason = StateUnevaluable, msg
 				continue
@@ -951,21 +991,23 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		exercised := true
 		switch inv.kind {
 		case primPrecedes:
-			f, i = evalPrecedes(sub, inv)
+			f, i = evalPrecedes(sub, inv, sink)
 		case primPreserve:
-			f, i = evalPreserve(sub, inv)
+			f, i = evalPreserve(sub, inv, sink)
 		case primCount:
-			f, i = evalCount(sub, inv, degraded)
+			f, i = evalCount(sub, inv, degraded, sink)
 		case primOnError:
-			f, i, exercised, out.Events = evalOnError(sub, idx, inv, degraded)
+			f, i, exercised, out.Events = evalOnError(sub, idx, inv, degraded, sink)
 			onErrorExercised = onErrorExercised || exercised
 		case primAsyncFrom:
-			f, i = evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded)
+			f, i = evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded, sink)
 		case primRequires:
 			for _, name := range inv.requires {
 				if len(sub.named(name)) == 0 {
-					rv := violation(sub, "scope %s: required event %q missing", sub.ScopeID, name)
-					if why := absenceUncertain(sub, name, degraded); why != "" {
+					rv := sink.failBecause(sub, CodeEventAbsent, name,
+						"scope %s: required event %q missing", sub.ScopeID, name)
+					if why, code := lookupUncertain(sub, name, degraded); why != "" {
+						sink.add(cause{code: code, scopeID: sub.ScopeID, traceID: sub.TraceID, event: name, message: why})
 						i = append(i, rv.Reason+"; "+why)
 					} else {
 						f = append(f, rv)
@@ -975,21 +1017,33 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		case primForbids:
 			for _, name := range inv.forbids {
 				if len(sub.named(name)) > 0 {
-					f = append(f, violation(sub, "scope %s: forbidden event %q present", sub.ScopeID, name))
+					f = append(f, sink.failBecause(sub, CodeEventUnexpected, name,
+						"scope %s: forbidden event %q present", sub.ScopeID, name))
 				} else if !sub.Closed() {
-					i = append(i, fmt.Sprintf("scope %s: cannot prove %q absent - %s",
-						sub.ScopeID, name, sub.closureProblem()))
+					msg := fmt.Sprintf("scope %s: cannot prove %q absent - %s",
+						sub.ScopeID, name, sub.closureProblem())
+					sink.add(cause{code: CodeClosureUnreliable, scopeID: sub.ScopeID, traceID: sub.TraceID, event: name, message: msg})
+					i = append(i, msg)
 				}
 			}
 		case primAssert:
+			assertBefore := len(sink.list)
 			ok, st := evalWithRefs(inv.assertAST, ctx, out, "assert")
 			switch {
 			case st == resolveAmbiguous:
-				i = append(i, fmt.Sprintf("scope %s: assert %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.assertExpr))
+				msg := fmt.Sprintf("scope %s: assert %q could not be evaluated (ambiguous data)", sub.ScopeID, inv.assertExpr)
+				attachReasonFragment(sink, assertBefore, msg)
+				sink.add(onlyIfSilent(sink, assertBefore, cause{code: CodeExprAmbiguous, scopeID: sub.ScopeID, traceID: sub.TraceID, expr: inv.assertExpr, message: msg}))
+				i = append(i, msg)
 			case st != resolveFound:
-				i = append(i, fmt.Sprintf("scope %s: assert %q could not be evaluated (missing or non-boolean data)", sub.ScopeID, inv.assertExpr))
+				msg := fmt.Sprintf("scope %s: assert %q could not be evaluated (missing or non-boolean data)", sub.ScopeID, inv.assertExpr)
+				attachReasonFragment(sink, assertBefore, msg)
+				sink.add(onlyIfSilent(sink, assertBefore, cause{code: CodeExprUnevaluable, scopeID: sub.ScopeID, traceID: sub.TraceID, expr: inv.assertExpr, message: msg}))
+				i = append(i, msg)
 			case !ok:
-				f = append(f, violation(sub, "scope %s: assert %q evaluated to false", sub.ScopeID, inv.assertExpr))
+				msg := fmt.Sprintf("scope %s: assert %q evaluated to false", sub.ScopeID, inv.assertExpr)
+				sink.add(cause{code: CodeAssertFalse, scopeID: sub.ScopeID, traceID: sub.TraceID, expr: inv.assertExpr, message: msg})
+				f = append(f, Violation{ScopeID: sub.ScopeID, TraceID: sub.TraceID, Reason: msg})
 			}
 		}
 		fails = append(fails, f...)
@@ -1024,6 +1078,8 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 	if inv.kind == primOnError && !onErrorExercised && len(insufs) == 0 {
 		v.Status = Insuf
 		v.Reason = fmt.Sprintf("%q never carried an error matching when %q anywhere in this run", inv.onError, inv.when)
+		sink.add(cause{code: CodeEventAbsent, event: inv.onError, expr: inv.when, message: v.Reason})
+		v.Diagnostics = sink.diagnostics()
 		return v
 	}
 
@@ -1034,6 +1090,8 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		} else {
 			v.Reason = "no scope subtree was evaluable"
 		}
+		sink.add(cause{code: CodeScopeAbsent, message: v.Reason})
+		v.Diagnostics = sink.diagnostics()
 		return v
 	}
 	switch {
@@ -1048,10 +1106,11 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 	default:
 		v.Status = Pass
 	}
+	v.Diagnostics = sink.diagnostics()
 	return v
 }
 
-func evalPrecedes(sub *Subtree, inv preparedInvariant) (fails []Violation, insufs []string) {
+func evalPrecedes(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails []Violation, insufs []string) {
 	a, b := inv.precedes[0], inv.precedes[1]
 	as, bs := sub.named(a), sub.named(b)
 	if len(as) == 0 || len(bs) == 0 {
@@ -1059,31 +1118,40 @@ func evalPrecedes(sub *Subtree, inv preparedInvariant) (fails []Violation, insuf
 		if len(as) > 0 {
 			missing = b
 		}
-		return nil, []string{fmt.Sprintf("scope %s: %q did not occur, ordering is unprovable", sub.ScopeID, missing)}
+		msg := fmt.Sprintf("scope %s: %q did not occur, ordering is unprovable", sub.ScopeID, missing)
+		sink.add(cause{code: CodeEventNoOrder, scopeID: sub.ScopeID, traceID: sub.TraceID, event: missing, message: msg})
+		return nil, []string{msg}
 	}
 	if len(as) > 1 || len(bs) > 1 {
-		return nil, []string{fmt.Sprintf("scope %s: %q(%d)/%q(%d) occur more than once, ordering is ambiguous",
-			sub.ScopeID, a, len(as), b, len(bs))}
+		msg := fmt.Sprintf("scope %s: %q(%d)/%q(%d) occur more than once, ordering is ambiguous",
+			sub.ScopeID, a, len(as), b, len(bs))
+		sink.add(cause{code: CodeEventNotExactlyOnce, scopeID: sub.ScopeID, traceID: sub.TraceID, event: a, message: msg})
+		return nil, []string{msg}
 	}
 	if as[0].Seq >= bs[0].Seq {
-		return []Violation{violation(sub, "scope %s: %q (seq %d) did not precede %q (seq %d)",
+		return []Violation{sink.failBecause(sub, CodeOrderViolated, a,
+			"scope %s: %q (seq %d) did not precede %q (seq %d)",
 			sub.ScopeID, a, as[0].Seq, b, bs[0].Seq)}, nil
 	}
 	return nil, nil
 }
 
-func evalPreserve(sub *Subtree, inv preparedInvariant) (fails []Violation, insufs []string) {
+func evalPreserve(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails []Violation, insufs []string) {
 	froms, tos := sub.named(inv.from), sub.named(inv.to)
 	if len(froms) == 0 || len(tos) == 0 {
 		which := inv.from
 		if len(froms) > 0 {
 			which = inv.to
 		}
-		return nil, []string{fmt.Sprintf("scope %s: %q did not occur, preservation is unprovable", sub.ScopeID, which)}
+		msg := fmt.Sprintf("scope %s: %q did not occur, preservation is unprovable", sub.ScopeID, which)
+		sink.add(cause{code: CodeEventNoOrder, scopeID: sub.ScopeID, traceID: sub.TraceID, event: which, message: msg})
+		return nil, []string{msg}
 	}
 	if len(froms) > 1 || len(tos) > 1 {
-		return nil, []string{fmt.Sprintf("scope %s: %q/%q occur more than once, preservation target is ambiguous",
-			sub.ScopeID, inv.from, inv.to)}
+		msg := fmt.Sprintf("scope %s: %q/%q occur more than once, preservation target is ambiguous",
+			sub.ScopeID, inv.from, inv.to)
+		sink.add(cause{code: CodeEventNotExactlyOnce, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.from, message: msg})
+		return nil, []string{msg}
 	}
 	f, t := froms[0], tos[0]
 	for _, field := range inv.preserve {
@@ -1095,24 +1163,38 @@ func evalPreserve(sub *Subtree, inv preparedInvariant) (fails []Violation, insuf
 			if fok {
 				side = inv.to
 			}
-			insufs = append(insufs, fmt.Sprintf("scope %s: field %q missing from %q data (key absent, not null)",
-				sub.ScopeID, field, side))
+			msg := fmt.Sprintf("scope %s: field %q missing from %q data (key absent, not null)",
+				sub.ScopeID, field, side)
+			sink.add(cause{
+				code: CodeFieldMissing, scopeID: sub.ScopeID, traceID: sub.TraceID,
+				event: side, path: []string{field}, message: msg,
+			})
+			insufs = append(insufs, msg)
 			continue
 		}
 		if !equalValues(fv, tv) {
-			fails = append(fails, violation(sub, "scope %s: field %q changed between %q and %q (%v -> %v)",
-				sub.ScopeID, field, inv.from, inv.to, fv, tv))
+			msg := fmt.Sprintf("scope %s: field %q changed between %q and %q (%v -> %v)",
+				sub.ScopeID, field, inv.from, inv.to, fv, tv)
+			if sink != nil {
+				sink.add(cause{
+					code: CodeValueChanged, scopeID: sub.ScopeID, traceID: sub.TraceID,
+					event: inv.from, path: []string{field}, message: msg,
+					observed: &Observed{Values: []any{fv, tv}},
+				})
+			}
+			fails = append(fails, Violation{ScopeID: sub.ScopeID, TraceID: sub.TraceID, Reason: msg})
 		}
 	}
 	return fails, insufs
 }
 
-func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool) (fails []Violation, insufs []string) {
+func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool, sink *causeSink) (fails []Violation, insufs []string) {
 	op, bound := inv.boundOp, inv.boundVal
 	n := len(sub.named(inv.count))
 	closed := sub.Closed()
 	report := func() Violation {
-		return violation(sub, "scope %s: %q emitted %d times, bound is %s %d", sub.ScopeID, inv.count, n, op, bound)
+		return sink.failBecause(sub, CodeCountOutOfBound, inv.count,
+			"scope %s: %q emitted %d times, bound is %s %d", sub.ScopeID, inv.count, n, op, bound)
 	}
 
 	// Too many events is a violation no matter what happens later: the run can
@@ -1129,14 +1211,16 @@ func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool) (f
 		}
 	case ">=":
 		if n < bound {
-			if why := absenceUncertain(sub, inv.count, degraded); why != "" {
+			if why, code := lookupUncertain(sub, inv.count, degraded); why != "" {
+				sink.add(cause{code: code, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.count, message: why})
 				return nil, []string{report().Reason + "; " + why}
 			}
 			return []Violation{report()}, nil
 		}
 	case ">":
 		if n <= bound {
-			if why := absenceUncertain(sub, inv.count, degraded); why != "" {
+			if why, code := lookupUncertain(sub, inv.count, degraded); why != "" {
+				sink.add(cause{code: code, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.count, message: why})
 				return nil, []string{report().Reason + "; " + why}
 			}
 			return []Violation{report()}, nil
@@ -1146,7 +1230,8 @@ func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool) (f
 			return []Violation{report()}, nil
 		}
 		if n < bound {
-			if why := absenceUncertain(sub, inv.count, degraded); why != "" {
+			if why, code := lookupUncertain(sub, inv.count, degraded); why != "" {
+				sink.add(cause{code: code, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.count, message: why})
 				return nil, []string{report().Reason + "; " + why}
 			}
 			return []Violation{report()}, nil
@@ -1155,8 +1240,10 @@ func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool) (f
 	if !closed {
 		// The spec's INSUF condition for count is the closure state itself, not
 		// the current number: an unfinished run may still emit more.
-		return nil, []string{fmt.Sprintf("scope %s: count of %q cannot be final - %s",
-			sub.ScopeID, inv.count, sub.closureProblem())}
+		msg := fmt.Sprintf("scope %s: count of %q cannot be final - %s",
+			sub.ScopeID, inv.count, sub.closureProblem())
+		sink.add(cause{code: CodeClosureUnreliable, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.count, message: msg})
+		return nil, []string{msg}
 	}
 	return nil, nil
 }
@@ -1184,13 +1271,13 @@ func parseBound(s string) (string, int, error) {
 	return "", 0, fmt.Errorf("bound %q has no comparison operator", s)
 }
 
-func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool) (fails []Violation, insufs []string, exercised bool, refs []EventRef) {
+func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool, sink *causeSink) (fails []Violation, insufs []string, exercised bool, refs []EventRef) {
 	if idx == nil {
 		idx = newSubtreeIndex(sub)
 	}
 	var triggers []*Event
 	var trace exprTrace
-	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace}
+	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace, causes: sink}
 	for _, e := range idx.byName[inv.onError] {
 		if e.Err == nil {
 			continue
@@ -1202,8 +1289,13 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 				// The filter cannot be read for this error, so whether it
 				// required a retry is unknown. Treating it as "did not match"
 				// would let an unreadable error slip past the invariant.
-				insufs = append(insufs, fmt.Sprintf("scope %s: when %q could not be evaluated for one %q error event (%s); whether a retry was required is unknown",
-					sub.ScopeID, inv.when, inv.onError, resolveLabel(st)))
+				msg := fmt.Sprintf("scope %s: when %q could not be evaluated for one %q error event (%s); whether a retry was required is unknown",
+					sub.ScopeID, inv.when, inv.onError, resolveLabel(st))
+				sink.add(cause{
+					code: CodeExprUnevaluable, scopeID: sub.ScopeID, traceID: sub.TraceID,
+					event: inv.onError, expr: inv.when, message: msg,
+				})
+				insufs = append(insufs, msg)
 				continue
 			}
 			if !ok {
@@ -1233,8 +1325,10 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 				}
 			}
 			if !hasAfter(named, t.Seq) {
-				v := violation(sub, "scope %s: %q failed with an error but %q never followed", sub.ScopeID, inv.onError, name)
-				if why := absenceUncertain(sub, name, degraded); why != "" {
+				v := sink.failBecause(sub, CodeEventAbsent, name,
+					"scope %s: %q failed with an error but %q never followed", sub.ScopeID, inv.onError, name)
+				if why, code := lookupUncertain(sub, name, degraded); why != "" {
+					sink.add(cause{code: code, scopeID: sub.ScopeID, traceID: sub.TraceID, event: name, message: why})
 					insufs = append(insufs, v.Reason+"; "+why)
 				} else {
 					fails = append(fails, v)
@@ -1251,11 +1345,14 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 				}
 			}
 			if hasAfter(named, t.Seq) {
-				fails = append(fails, violation(sub, "scope %s: %q failed with an error but forbidden %q followed",
+				fails = append(fails, sink.failBecause(sub, CodeEventUnexpected, name,
+					"scope %s: %q failed with an error but forbidden %q followed",
 					sub.ScopeID, inv.onError, name))
 			} else if !sub.Closed() {
-				insufs = append(insufs, fmt.Sprintf("scope %s: cannot prove %q absent after the error - %s",
-					sub.ScopeID, name, sub.closureProblem()))
+				msg := fmt.Sprintf("scope %s: cannot prove %q absent after the error - %s",
+					sub.ScopeID, name, sub.closureProblem())
+				sink.add(cause{code: CodeClosureUnreliable, scopeID: sub.ScopeID, traceID: sub.TraceID, event: name, message: msg})
+				insufs = append(insufs, msg)
 			}
 		}
 	}
@@ -1269,19 +1366,27 @@ func resolveLabel(st resolve) string {
 	return "missing data"
 }
 
-func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool) (fails []Violation, insufs []string) {
+func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool, sink *causeSink) (fails []Violation, insufs []string) {
 	targets := sub.named(inv.Target)
 	if len(targets) == 0 {
-		return nil, []string{fmt.Sprintf("scope %s: %q never appeared, async lineage is unprovable", sub.ScopeID, inv.Target)}
+		msg := fmt.Sprintf("scope %s: %q never appeared, async lineage is unprovable", sub.ScopeID, inv.Target)
+		sink.add(cause{code: CodeEventAbsent, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.Target, message: msg})
+		return nil, []string{msg}
 	}
 	if !sub.Closed() {
-		return nil, []string{fmt.Sprintf("scope %s: cannot prove %q lineage - %s", sub.ScopeID, inv.Target, sub.closureProblem())}
+		msg := fmt.Sprintf("scope %s: cannot prove %q lineage - %s", sub.ScopeID, inv.Target, sub.closureProblem())
+		sink.add(cause{code: CodeClosureUnreliable, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.Target, message: msg})
+		return nil, []string{msg}
 	}
 	if degraded[inv.AsyncFrom] {
-		return nil, []string{fmt.Sprintf("scope %s: instrumentation for %q was reported degraded", sub.ScopeID, inv.AsyncFrom)}
+		msg := fmt.Sprintf("scope %s: instrumentation for %q was reported degraded", sub.ScopeID, inv.AsyncFrom)
+		sink.add(cause{code: CodeInstrumentationDegraded, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.AsyncFrom, message: msg})
+		return nil, []string{msg}
 	}
 	if degraded[inv.Target] {
-		return nil, []string{fmt.Sprintf("scope %s: instrumentation for %q was reported degraded", sub.ScopeID, inv.Target)}
+		msg := fmt.Sprintf("scope %s: instrumentation for %q was reported degraded", sub.ScopeID, inv.Target)
+		sink.add(cause{code: CodeInstrumentationDegraded, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.Target, message: msg})
+		return nil, []string{msg}
 	}
 	spawns := map[string]bool{}
 	for _, e := range sub.named(inv.AsyncFrom) {
@@ -1291,7 +1396,8 @@ func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool) (fails
 	}
 	for _, t := range targets {
 		if t.ParentID == "" || !spawns[t.ParentID] {
-			return []Violation{violation(sub, "scope %s: %q event %q has no parent_id of a %q spawn",
+			return []Violation{sink.failBecause(sub, CodeLineageBroken, inv.Target,
+				"scope %s: %q event %q has no parent_id of a %q spawn",
 				sub.ScopeID, inv.Target, t.ID, inv.AsyncFrom)}, nil
 		}
 	}
@@ -1417,6 +1523,9 @@ func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Rep
 				continue
 			}
 			msg := fmt.Sprintf("verdict depends on %q, whose instrumentation was reported degraded in meta", name)
+			v.Diagnostics = append(v.Diagnostics, Diagnostic{
+				Code: CodeInstrumentationDegraded, Event: name, Message: msg,
+			})
 			for j := range v.Scopes {
 				out := &v.Scopes[j]
 				if out.State == StateEvaluated && out.Status != Fail {
@@ -1432,6 +1541,9 @@ func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Rep
 		for _, name := range refs[v.ID] {
 			if degraded[name] {
 				msg := fmt.Sprintf("verdict depends on %q, whose instrumentation was reported degraded in meta", name)
+				v.Diagnostics = append(v.Diagnostics, Diagnostic{
+					Code: CodeInstrumentationDegraded, Event: name, Message: msg,
+				})
 				if v.Status == Insuf && v.Reason != "" {
 					v.Reason = v.Reason + "; " + msg
 				} else {

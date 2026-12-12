@@ -92,6 +92,10 @@ type evalCtx struct {
 	preds    map[string]predicateResult // per-scope memo; nil disables memoization
 	groups   map[string]*eventGroup     // per-scope event sets, so a repeated reference stays cheap
 	trace    *exprTrace
+	// causes records why a value could not be read, so the verdict can name the
+	// cause instead of only saying "missing or ambiguous data". It never changes
+	// what is returned.
+	causes *causeSink
 }
 
 type predicateResult struct {
@@ -418,7 +422,7 @@ func (n fieldNode) eval(c *evalCtx) (any, resolve) {
 	if len(events) == 0 {
 		return nil, resolveMissing
 	}
-	return agreedField(events, n.path, c.trace)
+	return agreedField(events, n.path, c.trace, c, n.event)
 }
 
 type anyNode struct {
@@ -1491,7 +1495,7 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 			// The whole path is an event name; its presence is the value.
 			return true, resolveFound
 		}
-		return agreedField(events, n.segs[cut:], c.trace)
+		return agreedField(events, n.segs[cut:], c.trace, c, name)
 	}
 	return nil, resolveMissing
 }
@@ -1500,13 +1504,30 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 // same event name occurs more than once with different values, the field has no
 // single meaning for the run and the answer is ambiguous rather than "whatever
 // the last event said".
-func agreedField(events []*Event, path []string, trace *exprTrace) (any, resolve) {
+func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, name string) (any, resolve) {
 	var first any
 	haveFirst := false
+	var ids []string
+	for _, e := range events {
+		ids = append(ids, e.ID)
+	}
 	for i, e := range events {
 		trace.add(e)
 		v, st := walk(e.Data, path)
 		if st != resolveFound {
+			// The key is not there for every occurrence. With one occurrence that
+			// is plainly a missing field; with several, the field's value cannot
+			// be agreed on, and saying which occurrence lacks it is the useful
+			// part.
+			c.reportCause(cause{
+				code:  CodeFieldMissing,
+				event: name,
+				path:  append([]string{}, path...),
+				observed: &Observed{
+					EventIDs: ids,
+					Missing:  true,
+				},
+			})
 			if len(events) == 1 {
 				return nil, st
 			}
@@ -1517,6 +1538,15 @@ func agreedField(events []*Event, path []string, trace *exprTrace) (any, resolve
 			continue
 		}
 		if !deepEqual(first, v) {
+			c.reportCause(cause{
+				code:  CodeValueDisagrees,
+				event: name,
+				path:  append([]string{}, path...),
+				observed: &Observed{
+					EventIDs: ids,
+					Values:   []any{first, v},
+				},
+			})
 			return nil, resolveAmbiguous
 		}
 	}

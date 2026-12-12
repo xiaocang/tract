@@ -20,7 +20,7 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>] [--show-values]
   tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
@@ -115,7 +115,7 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 				return 3, fmt.Errorf("evidence %s: %w", path, err)
 			}
 		}
-		report, err := checker.Check(spec, evidence)
+		report, err := checker.CheckWithOptions(spec, evidence, checker.Options{ShowValues: options.showValues})
 		if err != nil {
 			obs.stage("tract.evidence.check", map[string]any{"index": index}, err)
 			return 3, fmt.Errorf("check %s: %w", path, err)

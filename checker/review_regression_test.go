@@ -71,7 +71,7 @@ func TestAsyncLineageRequiresParentID(t *testing.T) {
 		},
 		Close: &Close{Complete: true},
 	}
-	fails, insufs := evalAsyncFrom(sub, Invariant{AsyncFrom: "spawn", Target: "target"}, nil)
+	fails, insufs := evalAsyncFrom(sub, Invariant{AsyncFrom: "spawn", Target: "target"}, nil, &causeSink{})
 	if len(fails) == 0 || len(insufs) != 0 {
 		t.Fatalf("expected FAIL for missing parent ID, got fails=%v insufs=%v", fails, insufs)
 	}

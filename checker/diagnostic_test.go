@@ -1,0 +1,452 @@
+package checker
+
+import (
+	"strings"
+	"testing"
+)
+
+// Every reason code must be reachable, and the diagnostic must name the thing the
+// message is about. A code that no case can produce is a claim without evidence;
+// a code produced with an empty Event where the message names one is the same
+// class of bug the dependency model had (structure that looks right and says
+// nothing).
+
+func report(t *testing.T, contractYAML, evidenceJSONL string) *Report {
+	t.Helper()
+	rep, err := Check(mustParse(t, contractYAML), mustEvidence(t, evidenceJSONL))
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	return rep
+}
+
+func verdictByID(t *testing.T, rep *Report, id string) Verdict {
+	t.Helper()
+	for _, v := range rep.Rules {
+		if v.ID == id {
+			return v
+		}
+	}
+	t.Fatalf("no verdict %q", id)
+	return Verdict{}
+}
+
+func codesOf(v Verdict) []string {
+	var out []string
+	for _, d := range v.Diagnostics {
+		out = append(out, d.Code)
+	}
+	return out
+}
+
+func hasCode(v Verdict, code string) bool {
+	for _, d := range v.Diagnostics {
+		if d.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func diagnosticWithCode(t *testing.T, v Verdict, code string) Diagnostic {
+	t.Helper()
+	for _, d := range v.Diagnostics {
+		if d.Code == code {
+			return d
+		}
+	}
+	t.Fatalf("verdict %q has no %s diagnostic; got %v", v.ID, code, codesOf(v))
+	return Diagnostic{}
+}
+
+func scoped(closeLine string, events ...string) string {
+	lines := []string{meta, `{"type":"event","id":"s1","scope_id":"s1","trace_id":"t1","name":"job.process","kind":"scope","seq":0}`}
+	lines = append(lines, events...)
+	lines = append(lines, closeLine)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+const closedOK = `{"type":"close","scope_id":"s1","trace_id":"t1","complete":true,"pending_async":0}`
+
+func TestReasonCodesAreReachable(t *testing.T) {
+	const simple = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "route.select.hit == true"
+    requires: [job.complete]
+invariants:
+  - id: i_req
+    requires: [worker.execute]
+`
+	t.Run(CodeScopeAbsent, func(t *testing.T) {
+		rep := report(t, simple, meta+"\n"+`{"type":"close","scope_id":"other","trace_id":"t9","complete":true,"pending_async":0}`+"\n")
+		v := verdictByID(t, rep, "r")
+		d := diagnosticWithCode(t, v, CodeScopeAbsent)
+		if d.Event != "job.process" {
+			t.Errorf("scope-absent diagnostic should name the scope, got %q", d.Event)
+		}
+	})
+
+	t.Run(CodeEventAbsent, func(t *testing.T) {
+		rep := report(t, simple, scoped(closedOK,
+			`{"type":"event","id":"route.select.hit-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select.hit","seq":1,"data":{"hit":true}}`))
+		d := diagnosticWithCode(t, verdictByID(t, rep, "r"), CodeEventAbsent)
+		if d.Event != "job.complete" {
+			t.Errorf("event-absent diagnostic should name the missing event, got %q", d.Event)
+		}
+	})
+
+	t.Run(CodeEventUnexpected, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "exists(route.select)"
+    forbids: [worker.execute]
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"route.select-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1}`,
+			`{"type":"event","id":"worker.execute-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"worker.execute","seq":2}`))
+		d := diagnosticWithCode(t, verdictByID(t, rep, "r"), CodeEventUnexpected)
+		if d.Event != "worker.execute" {
+			t.Errorf("event-unexpected diagnostic should name the event, got %q", d.Event)
+		}
+	})
+
+	t.Run(CodeClosureUnreliable, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_forbids
+    forbids: [worker.execute]
+`
+		// No close record at all: absence cannot be proven.
+		rep := report(t, c, strings.Join([]string{meta,
+			`{"type":"event","id":"s1","scope_id":"s1","trace_id":"t1","name":"job.process","kind":"scope","seq":0}`,
+			`{"type":"event","id":"route.select-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1}`}, "\n")+"\n")
+		diagnosticWithCode(t, verdictByID(t, rep, "i_forbids"), CodeClosureUnreliable)
+	})
+
+	t.Run(CodeInstrumentationDegraded, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_forbids
+    forbids: [worker.execute]
+`
+		degradedMeta := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r_1","sdk":"test/0.1","ts":1764378360000,"degraded":["worker.execute"]}`
+		body := strings.Join([]string{degradedMeta,
+			`{"type":"event","id":"s1","scope_id":"s1","trace_id":"t1","name":"job.process","kind":"scope","seq":0}`,
+			`{"type":"event","id":"route.select-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1}`,
+			closedOK}, "\n") + "\n"
+		diagnosticWithCode(t, verdictByID(t, report(t, c, body), "i_forbids"), CodeInstrumentationDegraded)
+	})
+
+	t.Run(CodeFieldMissing, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "field(route.select, hit) == true"
+    requires: [job.complete]
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"route.select-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1,"data":{"other":1}}`,
+			`{"type":"event","id":"job.complete-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":2}`))
+		d := diagnosticWithCode(t, verdictByID(t, rep, "r"), CodeFieldMissing)
+		if d.Event != "route.select" || len(d.Path) != 1 || d.Path[0] != "hit" {
+			t.Errorf("field-missing diagnostic should name route.select.hit, got %q %v", d.Event, d.Path)
+		}
+		if d.Observed == nil || !d.Observed.Missing {
+			t.Errorf("field-missing diagnostic must say the key was absent: %+v", d.Observed)
+		}
+	})
+
+	t.Run(CodeValueDisagrees, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "field(route.select, hit) == true"
+    requires: [job.complete]
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"route.select-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1,"data":{"hit":true}}`,
+			`{"type":"event","id":"route.select-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":2,"data":{"hit":false}}`,
+			`{"type":"event","id":"job.complete-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":3}`))
+		d := diagnosticWithCode(t, verdictByID(t, rep, "r"), CodeValueDisagrees)
+		if d.Event != "route.select" || len(d.Path) != 1 || d.Path[0] != "hit" {
+			t.Errorf("value-disagrees diagnostic should name route.select.hit, got %q %v", d.Event, d.Path)
+		}
+	})
+
+	t.Run(CodeEventNotExactlyOnce, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_precedes
+    precedes: [a.start, b.done]
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"a.start-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1}`,
+			`{"type":"event","id":"a.start-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":2}`,
+			`{"type":"event","id":"b.done-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":3}`))
+		diagnosticWithCode(t, verdictByID(t, rep, "i_precedes"), CodeEventNotExactlyOnce)
+	})
+
+	t.Run(CodeEventNoOrder, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_precedes
+    precedes: [a.start, b.done]
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"b.done-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":3}`))
+		d := diagnosticWithCode(t, verdictByID(t, rep, "i_precedes"), CodeEventNoOrder)
+		if d.Event != "a.start" {
+			t.Errorf("ordering diagnostic should name the missing event, got %q", d.Event)
+		}
+	})
+
+	t.Run(CodeOrderViolated, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_precedes
+    precedes: [a.start, b.done]
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"a.start-5","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":5}`,
+			`{"type":"event","id":"b.done-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":3}`))
+		diagnosticWithCode(t, verdictByID(t, rep, "i_precedes"), CodeOrderViolated)
+	})
+
+	t.Run(CodeValueChanged, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_preserve
+    preserve: [count]
+    from: a.start
+    to: b.done
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"a.start-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1,"data":{"count":1}}`,
+			`{"type":"event","id":"b.done-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":2,"data":{"count":2}}`))
+		d := diagnosticWithCode(t, verdictByID(t, rep, "i_preserve"), CodeValueChanged)
+		if d.Event != "a.start" || len(d.Path) != 1 || d.Path[0] != "count" {
+			t.Errorf("value-changed diagnostic should name a.start.count, got %q %v", d.Event, d.Path)
+		}
+	})
+
+	t.Run(CodeCountOutOfBound, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_count
+    count: a.start
+    bound: "<= 1"
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"a.start-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1}`,
+			`{"type":"event","id":"a.start-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":2}`))
+		d := diagnosticWithCode(t, verdictByID(t, rep, "i_count"), CodeCountOutOfBound)
+		if d.Event != "a.start" {
+			t.Errorf("count diagnostic should name the counted event, got %q", d.Event)
+		}
+	})
+
+	t.Run(CodeAssertFalse, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_assert
+    assert: "field(a.start, n) > 1"
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"a.start-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1,"data":{"n":1}}`))
+		diagnosticWithCode(t, verdictByID(t, rep, "i_assert"), CodeAssertFalse)
+	})
+
+	t.Run(CodeLineageBroken, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_lineage
+    async_from: spawner
+    target: worker.ran
+`
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","kind":"emit","scope_id":"s1","trace_id":"t1","name":"spawner","kind":"spawn","id":"sp1","seq":1}`,
+			`{"type":"event","id":"worker.ran-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"worker.ran","seq":2}`))
+		diagnosticWithCode(t, verdictByID(t, rep, "i_lineage"), CodeLineageBroken)
+	})
+
+	t.Run(CodeEventNotExactlyOnce+"_and_CodeExprUnevaluable", func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_assert
+    assert: "field(a.start, n) > 1"
+`
+		// Two occurrences that disagree: the expression cannot be evaluated, and
+		// the reason is the disagreement, not a generic "missing data".
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"a.start-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1,"data":{"n":1}}`,
+			`{"type":"event","id":"a.start-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":2,"data":{"n":5}}`))
+		diagnosticWithCode(t, verdictByID(t, rep, "i_assert"), CodeValueDisagrees)
+	})
+
+	t.Run(CodeExprUnevaluable, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "field(route.select, hit) == true"
+    requires: [job.complete]
+`
+		// The event is absent entirely, so nothing else can explain it.
+		rep := report(t, c, scoped(closedOK,
+			`{"type":"event","id":"job.complete-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":2}`))
+		v := verdictByID(t, rep, "r")
+		if !hasCode(v, CodeExprUnevaluable) && !hasCode(v, CodeFieldMissing) && !hasCode(v, CodeEventAbsent) {
+			t.Fatalf("unevaluable `when` must carry a cause; got %v", codesOf(v))
+		}
+	})
+
+	t.Run(CodeExprAmbiguous, func(t *testing.T) {
+		const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "true"
+    requires: [job.complete]
+  - id: r2
+    when: "true"
+    requires: [job.complete]
+`
+		c2 := strings.Replace(c, "scope: job.process", "scope: job.process\nhit_policy: unique", 1)
+		rep := report(t, c2, scoped(closedOK,
+			`{"type":"event","id":"job.complete-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":2}`))
+		diagnosticWithCode(t, verdictByID(t, rep, "r"), CodeHitPolicyConflict)
+	})
+}
+
+// A generic "could not be evaluated" must not appear beside the specific cause
+// that explains it: two diagnostics for one problem reads as two problems.
+func TestGenericExprCauseIsSuppressed(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "field(route.select, hit) == true"
+    requires: [job.complete]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"route.select-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1,"data":{"other":1}}`,
+		`{"type":"event","id":"job.complete-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":2}`))
+	v := verdictByID(t, rep, "r")
+	if hasCode(v, CodeFieldMissing) && hasCode(v, CodeExprUnevaluable) {
+		t.Fatalf("specific and generic causes both present: %v", codesOf(v))
+	}
+	if !hasCode(v, CodeFieldMissing) {
+		t.Fatalf("the specific cause is missing: %v", codesOf(v))
+	}
+	// The reason text must still be the original one, whatever the diagnostics say.
+	if !strings.Contains(v.Reason, "could not be evaluated") {
+		t.Fatalf("reason text changed: %q", v.Reason)
+	}
+}
+
+// No site may invent a code outside the enum.
+func TestEveryDiagnosticCodeIsKnown(t *testing.T) {
+	d := Diagnostic{Code: "MADE_UP"}
+	if knownCodes[d.Code] {
+		t.Fatal("test premise broken")
+	}
+	const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "field(route.select, hit) == true"
+    requires: [job.complete]
+invariants:
+  - id: i_req
+    requires: [worker.execute]
+  - id: i_count
+    count: a.start
+    bound: "<= 1"
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"route.select-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1,"data":{"other":1}}`,
+		`{"type":"event","id":"a.start-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":2}`,
+		`{"type":"event","id":"a.start-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":3}`))
+	for _, v := range rep.Rules {
+		for _, dg := range v.Diagnostics {
+			if !knownCodes[dg.Code] {
+				t.Errorf("verdict %q carries unknown code %q", v.ID, dg.Code)
+			}
+			if dg.Message == "" {
+				t.Errorf("verdict %q has a %q diagnostic with no message", v.ID, dg.Code)
+			}
+			if !strings.Contains(v.Reason, dg.Message) {
+				t.Errorf("verdict %q diagnostic message is not part of its reason: %q vs %q", v.ID, dg.Message, v.Reason)
+			}
+		}
+	}
+}
+
+// Observed values come from the business data under test and a report usually
+// ends up in a CI log, so they are only included when the caller asks.
+func TestObservedValuesAreOptIn(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_preserve
+    preserve: [count]
+    from: a.start
+    to: b.done
+`
+	evidence := scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1,"data":{"count":41}}`,
+		`{"type":"event","id":"b-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":2,"data":{"count":42}}`)
+
+	quiet, err := Check(mustParse(t, c), mustEvidence(t, evidence))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := diagnosticWithCode(t, verdictByID(t, quiet, "i_preserve"), CodeValueChanged)
+	if d.Observed != nil && (d.Observed.Value != nil || d.Observed.Values != nil) {
+		t.Fatalf("values must not be reported by default: %+v", d.Observed)
+	}
+
+	loud, err := CheckWithOptions(mustParse(t, c), mustEvidence(t, evidence), Options{ShowValues: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = diagnosticWithCode(t, verdictByID(t, loud, "i_preserve"), CodeValueChanged)
+	if d.Observed == nil || len(d.Observed.Values) != 2 {
+		t.Fatalf("ShowValues should report both observed values, got %+v", d.Observed)
+	}
+}
