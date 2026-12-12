@@ -309,3 +309,73 @@ func TestOnErrorFilterErrFieldsAreAttributed(t *testing.T) {
 		t.Fatalf("err.status not attributed to the trigger event; got %v", cd.Deps)
 	}
 }
+
+// evalPreserve reads each operand as one literal top-level key, so a key that
+// contains a dot stays a single segment. Splitting it described a different
+// field from the one actually compared.
+func TestPreserveKeysAreLiteral(t *testing.T) {
+	c := &checker.Contract{
+		Spec:  checker.ContractSpec,
+		Scope: "settings.save",
+		Invariants: []checker.Invariant{{
+			ID:       "keep",
+			Preserve: []string{"config.version"},
+			From:     "settings.before",
+			To:       "settings.after",
+		}},
+	}
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range deps.Checks[0].Deps {
+		if d.Kind != DepField || d.Event != "settings.before" {
+			continue
+		}
+		if len(d.Path) == 1 && d.Path[0] == "config.version" {
+			found = true
+		} else {
+			t.Errorf("preserve key reported as %v, want one literal segment", d.Path)
+		}
+	}
+	if !found {
+		t.Fatalf("literal preserve key missing; got %v", deps.Checks[0].Deps)
+	}
+}
+
+// The predicate summary must name the predicate a dependency came from, not the
+// predicate it was found in.
+func TestPredicateSummaryKeepsReferencedNames(t *testing.T) {
+	c := &checker.Contract{
+		Spec:  checker.ContractSpec,
+		Scope: "s",
+		Predicates: checker.PredicateBindings{
+			"p_outer": "p_inner",
+			"p_inner": "exists(order.line)",
+		},
+		Rules: []checker.Rule{{ID: "r1", When: "p_outer", Requires: []string{"order.rejected"}}},
+	}
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refs []string
+	for _, d := range deps.Predicates {
+		if d.Kind == DepPredicate {
+			refs = append(refs, d.Name)
+		}
+	}
+	if !containsStr(refs, "p_inner") {
+		t.Fatalf("p_outer's reference to p_inner lost in the predicate summary: %v", refs)
+	}
+}
+
+func containsStr(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}

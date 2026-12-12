@@ -240,10 +240,9 @@ func predicateDependencies(c *checker.Contract) ([]Dependency, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, d := range deps {
-			d.Name = name
-			out = append(out, d)
-		}
+		// The owning predicate is already first in Via (passed above); overwriting
+		// Name here would rename a nested predicate reference after its owner.
+		out = append(out, deps...)
 	}
 	return out, nil
 }
@@ -329,9 +328,12 @@ func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fi
 			return
 		}
 		fields = append(fields, Dependency{
-			Kind:   DepField,
-			Event:  eventName,
-			Path:   splitPath(key),
+			Kind:  DepField,
+			Event: eventName,
+			// evalPreserve reads the operand as one literal top-level key
+			// (walk(f.Data, []string{field})), so a key containing a dot is not
+			// a nested path and must not be split.
+			Path:   []string{key},
 			Origin: OriginStatic,
 		})
 	}
