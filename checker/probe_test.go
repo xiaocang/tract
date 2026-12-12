@@ -15,9 +15,12 @@ import (
 // absent EVENT, which reads nothing), so the cases below add a contract whose
 // field read really fails and one whose fact event is missing.
 //
-// Known gap: a bare-path read inside any(...) is recorded, but its outcome does
-// not reach the verdict (rewriting the node to return a value anyway left the
-// report unchanged - checked), so no case here can prove that hook has teeth.
+// The cases add a contract whose field read really fails, one whose fact event is
+// missing, and one whose bare-path read inside any(...) fails. Each was checked by
+// rewriting its node to answer anyway; the bare-path one only turns the guard red
+// when the leaked value is a bool, because evalBool rejects anything else - an
+// earlier attempt at that mutation returned a string and looked like a toothless
+// hook rather than a bad experiment.
 type probeCase struct {
 	name string
 	run  func(*testing.T, Options) *Report
@@ -70,6 +73,32 @@ func absentFactReport(t *testing.T, opts Options) *Report {
 	return rep
 }
 
+const failedPathContract = `
+spec: tract/0.1
+scope: work
+rules:
+  - id: r
+    when: "any(probe, it.data.ok)"
+    requires: [done]
+`
+
+// failedPathReport reads a key that is absent inside a predicate, so the bare path
+// read itself fails rather than the event being absent.
+func failedPathReport(t *testing.T, opts Options) *Report {
+	t.Helper()
+	c := mustParse(t, failedPathContract)
+	ev := mustEvidence(t, expandMeta(`${META}
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"p1","trace_id":"ta","scope_id":"a","seq":2,"name":"probe","kind":"emit","data":{"other":1},"parent_id":"a"}
+{"type":"event","id":"d1","trace_id":"ta","scope_id":"a","seq":3,"name":"done","kind":"emit","parent_id":"a"}
+`))
+	rep, err := CheckWithOptions(c, ev, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
 var probeCases = []probeCase{
 	{"order", func(t *testing.T, o Options) *Report {
 		return reportFor(t, "../examples/order.tract.yaml", "../examples/order-all.jsonl", o)
@@ -88,6 +117,7 @@ var probeCases = []probeCase{
 	}},
 	{"failed-field-read", missingFieldReport},
 	{"absent-fact-event", absentFactReport},
+	{"failed-path-read", failedPathReport},
 }
 
 func reportFor(t *testing.T, contract, evidence string, opts Options) *Report {
