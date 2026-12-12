@@ -298,8 +298,17 @@ func (n notNode) eval(c *evalCtx) (any, resolve) {
 type andNode struct{ l, r node }
 
 func (n andNode) eval(c *evalCtx) (any, resolve) {
+	markL, markR := c.causeMark(), 0
 	lv, lSt := evalBool(n.l, c)
+	markR = c.causeMark()
 	rv, rSt := evalBool(n.r, c)
+	// A side that cannot be read does not explain the outcome when the other side
+	// already decided it. Keeping its cause would report a blocker that is not one.
+	if lSt == resolveFound && !lv {
+		c.causeRollback(markR)
+	} else if rSt == resolveFound && !rv {
+		c.causeRollback(markL)
+	}
 	// A definite false decides && regardless of what the other side could not read.
 	if lSt == resolveFound && !lv {
 		return false, resolveFound
@@ -319,8 +328,17 @@ func (n andNode) eval(c *evalCtx) (any, resolve) {
 type orNode struct{ l, r node }
 
 func (n orNode) eval(c *evalCtx) (any, resolve) {
+	markL := c.causeMark()
 	lv, lSt := evalBool(n.l, c)
+	markR := c.causeMark()
 	rv, rSt := evalBool(n.r, c)
+	// Same for ||: a decided side makes the other side's unreadable data
+	// irrelevant, so its cause must not survive.
+	if lSt == resolveFound && lv {
+		c.causeRollback(markR)
+	} else if rSt == resolveFound && rv {
+		c.causeRollback(markL)
+	}
 	// Symmetrically, a definite true decides ||.
 	if lSt == resolveFound && lv {
 		return true, resolveFound

@@ -542,3 +542,49 @@ invariants:
 		}
 	}
 }
+
+// A degraded verdict must carry one diagnostic, not one per loop that noticed it.
+func TestDegradedDiagnosticAppearsOnce(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_forbids
+    forbids: [worker.execute]
+`
+	degradedMeta := `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r_1","sdk":"test/0.1","ts":0,"degraded":["worker.execute"]}`
+	body := strings.Join([]string{degradedMeta,
+		`{"type":"event","id":"s1","scope_id":"s1","trace_id":"t1","name":"job.process","kind":"scope","seq":0}`,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1}`,
+		closedOK}, "\n") + "\n"
+	v := verdictByID(t, report(t, c, body), "i_forbids")
+	n := 0
+	for _, d := range v.Diagnostics {
+		if d.Code == CodeInstrumentationDegraded {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want one degradation diagnostic, got %d: %v", n, codesOf(v))
+	}
+}
+
+// An operand that cannot be read does not explain the result when the other side
+// already decided it.
+func TestIrrelevantOperandCauseIsDropped(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "(field(route.select, hit) == true || true) && field(worker.execute, ok) == true"
+    requires: [job.complete]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":1,"data":{"other":1}}`,
+		`{"type":"event","id":"b-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":2}`))
+	v := verdictByID(t, rep, "r")
+	if hasCode(v, CodeFieldMissing) {
+		t.Fatalf("the left side is decided by `|| true`; its missing field is not the blocker: %v", codesOf(v))
+	}
+}

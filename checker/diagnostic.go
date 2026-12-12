@@ -198,15 +198,23 @@ func (s *causeSink) add(c cause) {
 	}
 	// The same cause can be reached twice (a cell shared by two branches); one
 	// entry per (code, scope, event, path, message) is enough.
-	key := c.code + "\x00" + c.scopeID + "\x00" + c.event + "\x00" + fmt.Sprintf("%q", c.path) + "\x00" + c.message
 	if s.seen == nil {
 		s.seen = make(map[string]bool, 8)
 	}
+	key := causeKey(c)
 	if s.seen[key] {
 		return
 	}
 	s.seen[key] = true
 	s.list = append(s.list, c)
+}
+
+func (s *causeSink) index(c cause) {
+	s.seen[causeKey(c)] = true
+}
+
+func causeKey(c cause) string {
+	return c.code + "\x00" + c.scopeID + "\x00" + c.event + "\x00" + fmt.Sprintf("%q", c.path) + "\x00" + c.message
 }
 
 // diagnostics returns the collected causes in the order they were found, without
@@ -256,6 +264,31 @@ func onlyIfSilent(s *causeSink, before int, c cause) cause {
 	return c
 }
 
+// causeMark remembers how many causes are recorded, so one operand's causes can
+// be dropped when that operand turns out not to affect the result.
+func (c *evalCtx) causeMark() int {
+	if c == nil || c.causes == nil {
+		return 0
+	}
+	return len(c.causes.list)
+}
+
+// causeRollback drops every cause recorded since mark.
+func (c *evalCtx) causeRollback(mark int) {
+	if c == nil || c.causes == nil {
+		return
+	}
+	s := c.causes
+	if mark < 0 || mark >= len(s.list) {
+		return
+	}
+	s.list = s.list[:mark]
+	s.seen = nil
+	for _, kept := range s.list {
+		s.index(kept)
+	}
+}
+
 // reportCause records a cause found while reading a value, filling in the scope
 // the context is evaluating. A nil context or sink is ignored, so readers that do
 // not care about causes pay nothing.
@@ -267,6 +300,17 @@ func (c *evalCtx) reportCause(cs cause) {
 		cs.scopeID, cs.traceID = c.sub.ScopeID, c.sub.TraceID
 	}
 	c.causes.add(cs)
+}
+
+// hasDiagnostic reports whether the same code about the same event is already
+// listed, so a downgrade reached from two loops is recorded once.
+func hasDiagnostic(list []Diagnostic, code, event string) bool {
+	for _, d := range list {
+		if d.Code == code && d.Event == event {
+			return true
+		}
+	}
+	return false
 }
 
 func samePath(a, b []string) bool {

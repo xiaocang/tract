@@ -1545,9 +1545,11 @@ func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Rep
 				continue
 			}
 			msg := fmt.Sprintf("verdict depends on %q, whose instrumentation was reported degraded in meta", name)
-			v.Diagnostics = append(v.Diagnostics, Diagnostic{
-				Code: CodeInstrumentationDegraded, Event: name, Message: msg,
-			})
+			if !hasDiagnostic(v.Diagnostics, CodeInstrumentationDegraded, name) {
+				v.Diagnostics = append(v.Diagnostics, Diagnostic{
+					Code: CodeInstrumentationDegraded, Event: name, Message: msg,
+				})
+			}
 			for j := range v.Scopes {
 				out := &v.Scopes[j]
 				if out.State == StateEvaluated && out.Status != Fail {
@@ -1563,9 +1565,13 @@ func applyDegraded(pc *preparedContract, ev *Evidence, subs []*Subtree, rep *Rep
 		for _, name := range refs[v.ID] {
 			if degraded[name] {
 				msg := fmt.Sprintf("verdict depends on %q, whose instrumentation was reported degraded in meta", name)
-				v.Diagnostics = append(v.Diagnostics, Diagnostic{
-					Code: CodeInstrumentationDegraded, Event: name, Message: msg,
-				})
+				// One downgrade, one diagnostic: the loop above may already have
+				// recorded it for the same verdict.
+				if !hasDiagnostic(v.Diagnostics, CodeInstrumentationDegraded, name) {
+					v.Diagnostics = append(v.Diagnostics, Diagnostic{
+						Code: CodeInstrumentationDegraded, Event: name, Message: msg,
+					})
+				}
 				if v.Status == Insuf && v.Reason != "" {
 					v.Reason = v.Reason + "; " + msg
 				} else {
