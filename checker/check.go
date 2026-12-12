@@ -1083,7 +1083,20 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 	if inv.kind == primOnError && !onErrorExercised && len(insufs) == 0 {
 		v.Status = Insuf
 		v.Reason = fmt.Sprintf("%q never carried an error matching when %q anywhere in this run", inv.onError, inv.when)
-		sink.add(cause{code: CodeEventAbsent, event: inv.onError, expr: inv.when, message: v.Reason})
+		// Distinguish "the event never happened" from "it happened with errors
+		// this filter did not select": only the first is missing instrumentation.
+		appeared := false
+		for _, sub := range subs {
+			if len(sub.named(inv.onError)) > 0 {
+				appeared = true
+				break
+			}
+		}
+		code := CodeEventAbsent
+		if appeared {
+			code = CodeConditionUnmet
+		}
+		sink.add(cause{code: code, event: inv.onError, expr: inv.when, message: v.Reason})
 		v.Diagnostics = sink.diagnostics()
 		return v
 	}

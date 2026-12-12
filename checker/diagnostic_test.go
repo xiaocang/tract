@@ -671,3 +671,25 @@ rules:
 		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":1}`))
 	diagnosticWithCode(t, verdictByID(t, rep, "shadowed"), CodeBranchPreempted)
 }
+
+// An error filter that selected nothing is not an absent event: the target
+// happened, with errors the condition did not select.
+func TestUnmatchedErrorFilterIsConditionUnmet(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_retry
+    on_error: worker.execute
+    when: "err.status == 429"
+    requires: [worker.retry]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"worker.execute","seq":1,"err":{"status":503}}`,
+		`{"type":"event","id":"b-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"worker.retry","seq":2}`))
+	v := verdictByID(t, rep, "i_retry")
+	if hasCode(v, CodeEventAbsent) {
+		t.Fatalf("worker.execute occurred; EVENT_ABSENT misattributes the cause: %v", codesOf(v))
+	}
+	diagnosticWithCode(t, v, CodeConditionUnmet)
+}
