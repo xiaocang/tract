@@ -610,3 +610,25 @@ rules:
 		t.Fatalf("the surviving cause should be a.start.x: %v", codesOf(v))
 	}
 }
+
+// One matching occurrence decides any(...): causes from the iterations before it
+// no longer explain the outcome.
+func TestAnyDiscardsFailedIterationCauses(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "any(item.seen, it.data.ok == true || field(route.select, hit) == true) && field(worker.execute, ok) == true"
+    requires: [job.complete]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"item.seen","seq":1,"data":{"ok":false}}`,
+		`{"type":"event","id":"a-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"item.seen","seq":2,"data":{"ok":true}}`,
+		`{"type":"event","id":"b-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"route.select","seq":3,"data":{"other":1}}`,
+		`{"type":"event","id":"c-4","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":4}`))
+	v := verdictByID(t, rep, "r")
+	if hasCode(v, CodeFieldMissing) {
+		t.Fatalf("a later occurrence satisfied any(...); the earlier missing field is not the blocker: %v", codesOf(v))
+	}
+}

@@ -460,11 +460,15 @@ func (n anyNode) eval(c *evalCtx) (any, resolve) {
 	hadAmbiguous := false
 	child := *c
 	mark := c.trace.mark()
+	causeMark := c.causeMark()
 	for _, e := range events {
 		c.trace.add(e)
 		child.it = e
 		ok, st := evalBool(n.pred, &child)
 		if st == resolveFound && ok {
+			// One matching occurrence decides the whole any(...), so whatever the
+			// iterations before it could not read no longer explains anything.
+			c.causeRollback(causeMark)
 			return true, resolveFound
 		}
 		c.trace.rollback(mark)
