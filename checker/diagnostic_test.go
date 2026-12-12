@@ -513,3 +513,32 @@ invariants:
 		t.Fatalf("diagnostic blames %q; only b.done repeats", d.Event)
 	}
 }
+
+// The on_error filter is evaluated per error event; a cause recorded while
+// reading that filter must survive the same way it does for `when` elsewhere.
+func TestOnErrorFilterKeepsFieldCause(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+invariants:
+  - id: i_retry
+    on_error: worker.execute
+    when: "field(worker.execute, status) == 503"
+    requires: [worker.retry]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"worker.execute","seq":1,"data":{"other":1},"err":{"status":503}}`,
+		`{"type":"event","id":"b-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"worker.retry","seq":2}`))
+	v := verdictByID(t, rep, "i_retry")
+	if !hasCode(v, CodeFieldMissing) {
+		t.Fatalf("on_error filter lost its field cause: %v", codesOf(v))
+	}
+	for _, d := range v.Diagnostics {
+		if d.Code == CodeFieldMissing && (d.Event != "worker.execute" || len(d.Path) != 1) {
+			t.Fatalf("diagnostic does not name the field: %+v", d)
+		}
+		if d.Message == "" {
+			t.Fatalf("diagnostic has no message and would be dropped: %+v", d)
+		}
+	}
+}

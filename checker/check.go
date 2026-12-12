@@ -1302,6 +1302,7 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 		}
 		if inv.whenAST != nil {
 			ctx.err, ctx.errEvent = e.Err, e
+			before := len(sink.list)
 			ok, st := evalBool(inv.whenAST, &ctx)
 			if st != resolveFound {
 				// The filter cannot be read for this error, so whether it
@@ -1309,10 +1310,13 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 				// would let an unreadable error slip past the invariant.
 				msg := fmt.Sprintf("scope %s: when %q could not be evaluated for one %q error event (%s); whether a retry was required is unknown",
 					sub.ScopeID, inv.when, inv.onError, resolveLabel(st))
-				sink.add(cause{
+				// The reader may already have named the cause (a missing key, values
+				// that disagree); give it this sentence and skip the generic code.
+				attachReasonFragment(sink, before, msg)
+				sink.add(onlyIfSilent(sink, before, cause{
 					code: CodeExprUnevaluable, scopeID: sub.ScopeID, traceID: sub.TraceID,
 					event: inv.onError, expr: inv.when, message: msg,
-				})
+				}))
 				insufs = append(insufs, msg)
 				continue
 			}
