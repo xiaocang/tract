@@ -588,3 +588,25 @@ rules:
 		t.Fatalf("the left side is decided by `|| true`; its missing field is not the blocker: %v", codesOf(v))
 	}
 }
+
+// Rolling back an operand's causes rebuilds the deduplication index. It runs on
+// the ordinary path (any && or || where one side decides the result), so a nil
+// index here aborts Check rather than returning a verdict.
+func TestRollbackKeepsEarlierCausesWithoutPanicking(t *testing.T) {
+	const c = `
+spec: tract/0.1
+scope: job.process
+rules:
+  - id: r
+    when: "field(a.start, x) == true && (true || field(b.done, y) == true)"
+    requires: [job.complete]
+`
+	rep := report(t, c, scoped(closedOK,
+		`{"type":"event","id":"a-1","kind":"emit","scope_id":"s1","trace_id":"t1","name":"a.start","seq":1,"data":{"z":1}}`,
+		`{"type":"event","id":"b-2","kind":"emit","scope_id":"s1","trace_id":"t1","name":"b.done","seq":2,"data":{"z":1}}`,
+		`{"type":"event","id":"c-3","kind":"emit","scope_id":"s1","trace_id":"t1","name":"job.complete","seq":3}`))
+	v := verdictByID(t, rep, "r")
+	if !hasCode(v, CodeFieldMissing) {
+		t.Fatalf("the surviving cause should be a.start.x: %v", codesOf(v))
+	}
+}

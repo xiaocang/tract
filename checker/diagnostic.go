@@ -283,7 +283,10 @@ func (c *evalCtx) causeRollback(mark int) {
 		return
 	}
 	s.list = s.list[:mark]
-	s.seen = nil
+	// Rebuild the index from what survived. The map must exist before indexing:
+	// rollback runs whenever an operand turns out not to matter, which is the
+	// common path, not an error path.
+	s.seen = make(map[string]bool, len(s.list)+1)
 	for _, kept := range s.list {
 		s.index(kept)
 	}
