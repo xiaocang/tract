@@ -1506,6 +1506,8 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 		case "err":
 			c.observe(ReadField, c.it.Name, n.segs[2:], st == resolveFound, true)
 		}
+	} else if n.segs[0] == "err" && c.errEvent != nil {
+		c.observe(ReadField, c.errEvent.Name, n.segs[1:], st == resolveFound, true)
 	} else if c.probe != nil {
 		attribution := "unresolved"
 		for cut := len(n.segs); cut >= 1; cut-- {

@@ -278,6 +278,108 @@ invariants:
 	}
 }
 
+func TestInvariantPrimitiveAccesses(t *testing.T) {
+	const evidence = `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"r1","trace_id":"ta","scope_id":"a","seq":2,"name":"job.req","kind":"emit","data":{"id":1},"parent_id":"a"}
+{"type":"event","id":"r2","trace_id":"ta","scope_id":"a","seq":3,"name":"job.req","kind":"emit","data":{"id":1},"parent_id":"a"}
+{"type":"event","id":"done","trace_id":"ta","scope_id":"a","seq":4,"name":"job.done","kind":"emit","data":{"id":1},"parent_id":"a"}
+{"type":"event","id":"spawn","trace_id":"ta","scope_id":"a","seq":5,"name":"job.spawn","kind":"spawn","parent_id":"a"}
+{"type":"event","id":"child","trace_id":"ta","scope_id":"a","seq":6,"name":"job.child","kind":"emit","parent_id":"spawn"}
+`
+	for _, tc := range []struct {
+		name, invariant string
+		dependencies    []struct {
+			kind   DepKind
+			event  string
+			path   []string
+			origin Origin
+		}
+	}{
+		{"count", "count: job.req\n    bound: '<= 1'", []struct {
+			kind   DepKind
+			event  string
+			path   []string
+			origin Origin
+		}{{DepEvent, "job.req", nil, OriginObserved}}},
+		{"precedes", "precedes: [job.done, job.spawn]", []struct {
+			kind   DepKind
+			event  string
+			path   []string
+			origin Origin
+		}{{DepOrdering, "job.done", nil, OriginObserved}, {DepOrdering, "job.spawn", nil, OriginObserved}}},
+		{"preserve", "preserve: [id]\n    from: job.done\n    to: job.req", []struct {
+			kind   DepKind
+			event  string
+			path   []string
+			origin Origin
+		}{{DepEvent, "job.done", nil, OriginObserved}, {DepEvent, "job.req", nil, OriginObserved}, {DepField, "job.done", []string{"id"}, OriginStatic}, {DepField, "job.req", []string{"id"}, OriginStatic}}},
+		{"async", "async_from: job.spawn\n    target: job.child", []struct {
+			kind   DepKind
+			event  string
+			path   []string
+			origin Origin
+		}{{DepEvent, "job.spawn", nil, OriginObserved}, {DepEvent, "job.child", nil, OriginObserved}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, _ := analyzeInline(t, "spec: tract/0.1\nscope: work\ninvariants:\n  - id: i\n    "+tc.invariant+"\n", evidence)
+			for _, dep := range tc.dependencies {
+				assertOrigin(t, deps, dep.kind, dep.event, dep.path, dep.origin)
+			}
+		})
+	}
+}
+
+func TestPreserveRecordsOnlyFieldsActuallyRead(t *testing.T) {
+	deps, _ := analyzeInline(t, `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    preserve: [id]
+    from: job.req
+    to: job.done
+`, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"r","trace_id":"ta","scope_id":"a","seq":2,"name":"job.req","kind":"emit","data":{"id":1},"parent_id":"a"}
+{"type":"event","id":"d","trace_id":"ta","scope_id":"a","seq":3,"name":"job.done","kind":"emit","data":{},"parent_id":"a"}
+`)
+	assertOrigin(t, deps, DepField, "job.req", []string{"id"}, OriginObserved)
+	assertOrigin(t, deps, DepField, "job.done", []string{"id"}, OriginObserved)
+}
+
+func TestOnErrorAttributesFilterAndOrdering(t *testing.T) {
+	const contract = `spec: tract/0.1
+scope: work
+invariants:
+  - id: i
+    on_error: job.req
+    when: 'err.status == 503'
+    requires: [job.retry]
+`
+	for _, tc := range []struct {
+		name, status string
+		order        Origin
+	}{
+		{"matched", "503", OriginObserved},
+		{"not matched", "400", OriginStatic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, report := analyzeInline(t, contract, `
+{"type":"event","id":"a","trace_id":"ta","scope_id":"a","seq":1,"name":"work","kind":"scope"}
+{"type":"event","id":"r","trace_id":"ta","scope_id":"a","seq":2,"name":"job.req","kind":"emit","err":{"status":`+tc.status+`},"parent_id":"a"}
+`)
+			assertOrigin(t, deps, DepField, "job.req", []string{"status"}, OriginObserved)
+			assertOrigin(t, deps, DepOrdering, "job.retry", nil, tc.order)
+			for _, read := range report.Observed {
+				if read.Event == "job.req" && read.Err && strings.Join(read.Path, ".") == "status" && read.Found {
+					return
+				}
+			}
+			t.Fatalf("error filter read not attributed: %+v", report.Observed)
+		})
+	}
+}
+
 func assertOrigin(t *testing.T, deps *ContractDeps, kind DepKind, event string, path []string, want Origin) {
 	t.Helper()
 	for _, ch := range deps.Checks {

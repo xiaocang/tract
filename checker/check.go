@@ -1011,16 +1011,16 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		exercised := true
 		switch inv.kind {
 		case primPrecedes:
-			f, i = evalPrecedes(sub, inv, sink)
+			f, i = evalPrecedes(sub, inv, sink, &ctx)
 		case primPreserve:
-			f, i = evalPreserve(sub, inv, sink)
+			f, i = evalPreserve(sub, inv, sink, &ctx)
 		case primCount:
-			f, i = evalCount(sub, inv, degraded, sink)
+			f, i = evalCount(sub, inv, degraded, sink, &ctx)
 		case primOnError:
 			f, i, exercised, out.Events = evalOnError(sub, idx, inv, degraded, sink, probe)
 			onErrorExercised = onErrorExercised || exercised
 		case primAsyncFrom:
-			f, i = evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded, sink)
+			f, i = evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded, sink, &ctx)
 		case primRequires:
 			for _, name := range inv.requires {
 				// Whether the event happened is exactly what this judgement
@@ -1152,9 +1152,11 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 	return v
 }
 
-func evalPrecedes(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails []Violation, insufs []string) {
+func evalPrecedes(sub *Subtree, inv preparedInvariant, sink *causeSink, ctx *evalCtx) (fails []Violation, insufs []string) {
 	a, b := inv.precedes[0], inv.precedes[1]
 	as, bs := sub.named(a), sub.named(b)
+	ctx.observe(ReadEvent, a, nil, len(as) > 0, false)
+	ctx.observe(ReadEvent, b, nil, len(bs) > 0, false)
 	if len(as) == 0 || len(bs) == 0 {
 		missing := a
 		if len(as) > 0 {
@@ -1179,6 +1181,8 @@ func evalPrecedes(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails [
 		}
 		return nil, []string{msg}
 	}
+	ctx.observe(ReadOrder, a, nil, true, false)
+	ctx.observe(ReadOrder, b, nil, true, false)
 	if as[0].Seq >= bs[0].Seq {
 		return []Violation{sink.failBecause(sub, CodeOrderViolated, a,
 			"scope %s: %q (seq %d) did not precede %q (seq %d)",
@@ -1187,8 +1191,10 @@ func evalPrecedes(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails [
 	return nil, nil
 }
 
-func evalPreserve(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails []Violation, insufs []string) {
+func evalPreserve(sub *Subtree, inv preparedInvariant, sink *causeSink, ctx *evalCtx) (fails []Violation, insufs []string) {
 	froms, tos := sub.named(inv.from), sub.named(inv.to)
+	ctx.observe(ReadEvent, inv.from, nil, len(froms) > 0, false)
+	ctx.observe(ReadEvent, inv.to, nil, len(tos) > 0, false)
 	if len(froms) == 0 || len(tos) == 0 {
 		which := inv.from
 		if len(froms) > 0 {
@@ -1215,6 +1221,8 @@ func evalPreserve(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails [
 	for _, field := range inv.preserve {
 		fv, fst := walk(f.Data, []string{field})
 		tv, tst := walk(t.Data, []string{field})
+		ctx.observe(ReadField, inv.from, []string{field}, fst == resolveFound, false)
+		ctx.observe(ReadField, inv.to, []string{field}, tst == resolveFound, false)
 		fok, tok := fst == resolveFound, tst == resolveFound
 		if !fok || !tok {
 			side := inv.from
@@ -1246,9 +1254,10 @@ func evalPreserve(sub *Subtree, inv preparedInvariant, sink *causeSink) (fails [
 	return fails, insufs
 }
 
-func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool, sink *causeSink) (fails []Violation, insufs []string) {
+func evalCount(sub *Subtree, inv preparedInvariant, degraded map[string]bool, sink *causeSink, ctx *evalCtx) (fails []Violation, insufs []string) {
 	op, bound := inv.boundOp, inv.boundVal
 	n := len(sub.named(inv.count))
+	ctx.observe(ReadEvent, inv.count, nil, n > 0, false)
 	closed := sub.Closed()
 	report := func() Violation {
 		return sink.failBecause(sub, CodeCountOutOfBound, inv.count,
@@ -1336,7 +1345,9 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 	var triggers []*Event
 	var trace exprTrace
 	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace, causes: sink, probe: probe, check: inv.id, scopeID: sub.ScopeID}
+	ctx.observe(ReadEvent, inv.onError, nil, len(idx.byName[inv.onError]) > 0, false)
 	for _, e := range idx.byName[inv.onError] {
+		ctx.observe(ReadField, inv.onError, nil, e.Err != nil, true)
 		if e.Err == nil {
 			continue
 		}
@@ -1379,6 +1390,8 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 		collect := ti == 0
 		for _, name := range inv.requires {
 			named := idx.byName[name]
+			ctx.observe(ReadOrder, inv.onError, nil, true, false)
+			ctx.observe(ReadOrder, name, nil, len(named) > 0, false)
 			if collect {
 				for _, e := range named {
 					if e.Seq > t.Seq {
@@ -1399,6 +1412,8 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 		}
 		for _, name := range inv.forbids {
 			named := idx.byName[name]
+			ctx.observe(ReadOrder, inv.onError, nil, true, false)
+			ctx.observe(ReadOrder, name, nil, len(named) > 0, false)
 			if collect {
 				for _, e := range named {
 					if e.Seq > t.Seq {
@@ -1428,8 +1443,9 @@ func resolveLabel(st resolve) string {
 	return "missing data"
 }
 
-func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool, sink *causeSink) (fails []Violation, insufs []string) {
+func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool, sink *causeSink, ctx *evalCtx) (fails []Violation, insufs []string) {
 	targets := sub.named(inv.Target)
+	ctx.observe(ReadEvent, inv.Target, nil, len(targets) > 0, false)
 	if len(targets) == 0 {
 		msg := fmt.Sprintf("scope %s: %q never appeared, async lineage is unprovable", sub.ScopeID, inv.Target)
 		sink.add(cause{code: CodeEventAbsent, scopeID: sub.ScopeID, traceID: sub.TraceID, event: inv.Target, message: msg})
@@ -1451,7 +1467,9 @@ func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool, sink *
 		return nil, []string{msg}
 	}
 	spawns := map[string]bool{}
-	for _, e := range sub.named(inv.AsyncFrom) {
+	sources := sub.named(inv.AsyncFrom)
+	ctx.observe(ReadEvent, inv.AsyncFrom, nil, len(sources) > 0, false)
+	for _, e := range sources {
 		if e.Kind == "spawn" && e.ID != "" {
 			spawns[e.ID] = true
 		}
