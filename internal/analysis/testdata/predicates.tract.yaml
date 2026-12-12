@@ -1,0 +1,12 @@
+spec: tract/0.1
+scope: payout.run
+description: A predicate chain, so the Via attribution has something to carry.
+facts:
+  paid_amount: { from: payout.settled, path: amount }
+predicates:
+  p_settled: 'exists(payout.settled)'
+  p_paid: 'p_settled and field(payout.settled, amount) > 0'
+rules:
+  - id: r1
+    when: 'p_paid'
+    requires: [payout.receipt]

@@ -1,0 +1,7 @@
+spec: tract/0.1
+scope: order.process
+description: One bare dotted path that cannot be attributed without evidence.
+rules:
+  - id: r1
+    when: 'order.response.body != ""'
+    requires: [order.recorded]

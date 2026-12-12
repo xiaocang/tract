@@ -1,0 +1,6 @@
+{"type": "meta", "spec": "tract-evidence/0.1", "run_id": "cache-example", "sdk": "example/0.1", "ts": 0}
+{"type": "event", "id": "cache-1", "seq": 1, "name": "cache.op", "kind": "scope", "trace_id": "t1", "scope_id": "cache-1"}
+{"type": "event", "id": "a", "seq": 2, "name": "cache.a", "kind": "emit", "data": {}, "trace_id": "t1", "scope_id": "cache-1"}
+{"type": "event", "id": "ab", "seq": 3, "name": "cache.a.b", "kind": "emit", "data": {}, "trace_id": "t1", "scope_id": "cache-1"}
+{"type": "event", "id": "res", "seq": 4, "name": "cache.result", "kind": "emit", "data": {}, "trace_id": "t1", "scope_id": "cache-1"}
+{"type": "close", "complete": true, "pending_async": 0, "trace_id": "t1", "scope_id": "cache-1"}

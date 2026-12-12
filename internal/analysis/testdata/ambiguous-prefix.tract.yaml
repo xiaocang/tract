@@ -1,0 +1,7 @@
+spec: tract/0.1
+scope: cache.op
+description: A bare path whose event-name attribution flips with the evidence.
+rules:
+  - id: r1
+    when: 'cache.a.b == 1'
+    requires: [cache.result]
