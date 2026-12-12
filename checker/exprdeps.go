@@ -201,6 +201,12 @@ func dedupeDeps(deps []ExprDep) []ExprDep {
 			continue
 		}
 		seen[key] = true
+		// An empty path means "no field below the event". Normalising it to nil
+		// keeps the value comparable and stops a nil/empty distinction reaching
+		// JSON as null versus [].
+		if len(d.Path) == 0 {
+			d.Path = nil
+		}
 		out = append(out, d)
 	}
 	return out
