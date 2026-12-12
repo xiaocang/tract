@@ -1,6 +1,8 @@
 package checker
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -692,4 +694,98 @@ invariants:
 		t.Fatalf("worker.execute occurred; EVENT_ABSENT misattributes the cause: %v", codesOf(v))
 	}
 	diagnosticWithCode(t, v, CodeConditionUnmet)
+}
+
+// A successful field read must not build anything proportional to the number of
+// occurrences. Measured bytes cannot show it: the expression trace already grows
+// with the occurrence count, so both the fixed and the broken reader scale. The
+// guard is structural instead: the id list may only be built inside the two
+// branches that actually record a cause.
+func TestOccurrenceIDsAreOnlyBuiltWhenRecordingACause(t *testing.T) {
+	src, err := os.ReadFile("expr.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	calls := 0
+	for i := 0; ; {
+		j := strings.Index(text[i:], "eventIDs(events)")
+		if j < 0 {
+			break
+		}
+		at := i + j
+		calls++
+		before := text[:at]
+		if len(before) > 400 {
+			before = before[len(before)-400:]
+		}
+		if !strings.Contains(before, "resolveFound") && !strings.Contains(before, "deepEqual") {
+			t.Fatalf("eventIDs(events) is called outside a cause-recording branch; a successful read would pay for it:\n%s", before)
+		}
+		i = at + 1
+	}
+	if calls == 0 {
+		t.Fatal("eventIDs is never called; the cause branches lost their occurrence list")
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
+// CheckAllocs reports the allocations one Check performs.
+func CheckAllocs(t *testing.T, c *Contract, ev *Evidence) float64 {
+	t.Helper()
+	return testing.AllocsPerRun(5, func() {
+		if _, err := Check(c, ev); err != nil {
+			t.Fatalf("check: %v", err)
+		}
+	})
+}
+
+// A code nobody emits is a claim the report cannot make: it exists in the enum
+// but no verdict can ever carry it. Every constant must be produced by a real
+// site. The reverse (a site inventing a code) is caught by
+// TestEveryDiagnosticCodeIsKnown.
+func TestEveryCodeHasAProducingSite(t *testing.T) {
+	defs, err := os.ReadFile("diagnostic.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	producers := ""
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "diagnostic.go" {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		producers += string(b)
+	}
+	for _, line := range strings.Split(string(defs), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "Code") || !strings.Contains(line, "= \"") {
+			continue
+		}
+		name := strings.Fields(line)[0]
+		if !strings.Contains(producers, name+",") && !strings.Contains(producers, name+":") && !strings.Contains(producers, name+"\n") {
+			t.Errorf("%s is declared but no site emits it", name)
+		}
+	}
+	if strings.Contains(string(defs), "UNSPECIFIED") || strings.Contains(string(defs), `CodeOther = `) {
+		t.Error("a fallback code exists; every cause must name a specific one")
+	}
 }

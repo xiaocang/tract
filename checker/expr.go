@@ -298,17 +298,8 @@ func (n notNode) eval(c *evalCtx) (any, resolve) {
 type andNode struct{ l, r node }
 
 func (n andNode) eval(c *evalCtx) (any, resolve) {
-	markL, markR := c.causeMark(), 0
 	lv, lSt := evalBool(n.l, c)
-	markR = c.causeMark()
 	rv, rSt := evalBool(n.r, c)
-	// A side that cannot be read does not explain the outcome when the other side
-	// already decided it. Keeping its cause would report a blocker that is not one.
-	if lSt == resolveFound && !lv {
-		c.causeRollback(markR)
-	} else if rSt == resolveFound && !rv {
-		c.causeRollback(markL)
-	}
 	// A definite false decides && regardless of what the other side could not read.
 	if lSt == resolveFound && !lv {
 		return false, resolveFound
@@ -328,17 +319,8 @@ func (n andNode) eval(c *evalCtx) (any, resolve) {
 type orNode struct{ l, r node }
 
 func (n orNode) eval(c *evalCtx) (any, resolve) {
-	markL := c.causeMark()
 	lv, lSt := evalBool(n.l, c)
-	markR := c.causeMark()
 	rv, rSt := evalBool(n.r, c)
-	// Same for ||: a decided side makes the other side's unreadable data
-	// irrelevant, so its cause must not survive.
-	if lSt == resolveFound && lv {
-		c.causeRollback(markR)
-	} else if rSt == resolveFound && rv {
-		c.causeRollback(markL)
-	}
 	// Symmetrically, a definite true decides ||.
 	if lSt == resolveFound && lv {
 		return true, resolveFound
@@ -361,8 +343,8 @@ type cmpNode struct {
 }
 
 func (n cmpNode) eval(c *evalCtx) (any, resolve) {
-	lv, lSt := n.l.eval(c)
-	rv, rSt := n.r.eval(c)
+	lv, lSt := evalNode(n.l, c)
+	rv, rSt := evalNode(n.r, c)
 	if lSt != resolveFound {
 		return nil, lSt
 	}
@@ -384,11 +366,11 @@ type addNode struct {
 }
 
 func (n addNode) eval(c *evalCtx) (any, resolve) {
-	lv, lSt := n.l.eval(c)
+	lv, lSt := evalNode(n.l, c)
 	if lSt != resolveFound {
 		return nil, lSt
 	}
-	rv, rSt := n.r.eval(c)
+	rv, rSt := evalNode(n.r, c)
 	if rSt != resolveFound {
 		return nil, rSt
 	}
@@ -460,15 +442,13 @@ func (n anyNode) eval(c *evalCtx) (any, resolve) {
 	hadAmbiguous := false
 	child := *c
 	mark := c.trace.mark()
-	causeMark := c.causeMark()
 	for _, e := range events {
 		c.trace.add(e)
 		child.it = e
 		ok, st := evalBool(n.pred, &child)
 		if st == resolveFound && ok {
-			// One matching occurrence decides the whole any(...), so whatever the
-			// iterations before it could not read no longer explains anything.
-			c.causeRollback(causeMark)
+			// A matching occurrence decides the whole any(...); evalNode drops the
+			// causes of everything recorded beneath this node.
 			return true, resolveFound
 		}
 		c.trace.rollback(mark)
@@ -571,7 +551,7 @@ func (n extremaNode) eval(c *evalCtx) (any, resolve) {
 type absNode struct{ value node }
 
 func (n absNode) eval(c *evalCtx) (any, resolve) {
-	value, status := n.value.eval(c)
+	value, status := evalNode(n.value, c)
 	if status != resolveFound {
 		return nil, status
 	}
@@ -587,11 +567,11 @@ type containsNode struct {
 }
 
 func (n containsNode) eval(c *evalCtx) (any, resolve) {
-	tv, tSt := n.text.eval(c)
+	tv, tSt := evalNode(n.text, c)
 	if tSt != resolveFound {
 		return nil, tSt
 	}
-	fv, fSt := n.fragment.eval(c)
+	fv, fSt := evalNode(n.fragment, c)
 	if fSt != resolveFound {
 		return nil, fSt
 	}
@@ -603,8 +583,23 @@ func (n containsNode) eval(c *evalCtx) (any, resolve) {
 	return strings.Contains(ts, fs), resolveFound
 }
 
-func evalBool(n node, c *evalCtx) (bool, resolve) {
+// evalNode is the one place a node's eval is called. A node that reaches a
+// definite result drops every cause recorded beneath it: what a decided
+// subexpression could not read did not change its result, so reporting it would
+// blame evidence that was not the blocker. Doing this here, instead of at each
+// composition site, is what keeps `&&`, `||`, any(...) and predicates from each
+// having to remember the rule -- and from disagreeing about it.
+func evalNode(n node, c *evalCtx) (any, resolve) {
+	mark := c.causeMark()
 	v, st := n.eval(c)
+	if st == resolveFound {
+		c.causeRollback(mark)
+	}
+	return v, st
+}
+
+func evalBool(n node, c *evalCtx) (bool, resolve) {
+	v, st := evalNode(n, c)
 	if st != resolveFound {
 		return false, st
 	}
