@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/xiaocang/tract/checker"
-	"github.com/xiaocang/tract/internal/dialect"
 )
 
 // Gate A: every event name a real run referenced must already be in the static
@@ -56,7 +55,25 @@ func TestGateA_RuntimeRefsSubsetOfStatic(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(withoutEvidence) != len(static) {
+		// Compare membership, not length: two different sets can be the same
+		// size (one name dropped, another added), which would make a length
+		// check pass while the bare-path class went uncovered.
+		differ := false
+		for name := range static {
+			if !withoutEvidence[name] {
+				differ = true
+				break
+			}
+		}
+		if !differ {
+			for name := range withoutEvidence {
+				if !static[name] {
+					differ = true
+					break
+				}
+			}
+		}
+		if differ {
 			legacyCovered++
 		}
 	}
@@ -117,7 +134,7 @@ func TestGateC_FieldPathsComplete(t *testing.T) {
 	for _, path := range contractFiles(t) {
 		// Load the way the CLI does, so dialect-sugar contracts are covered too:
 		// skipping them would quietly shrink the gate's scope.
-		c, err := loadWithDialect(path)
+		c, err := LoadContractFile(path, siblingDialectDir(path))
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
@@ -290,37 +307,4 @@ func contractFiles(t *testing.T) []string {
 		t.Fatal("no contracts found: the gate would pass vacuously")
 	}
 	return files
-}
-
-// loadWithDialect expands dialect sugar before parsing, matching what
-// `tract check` does. Without this a sugar contract fails to parse and would
-// have to be skipped, which would silently narrow gate C.
-func loadWithDialect(path string) (*checker.Contract, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	needs, err := dialect.HasDialectMeta(data)
-	if err != nil {
-		return nil, err
-	}
-	if !needs {
-		return checker.ParseContract(data)
-	}
-	// A contract may name a dialect that ships next to it (the CLI's
-	// --dialect-dir). Look for a sibling "local" directory and load it, so the
-	// gate covers those contracts instead of skipping them.
-	set, err := dialect.Load(siblingDialectDir(path))
-	if err != nil {
-		return nil, err
-	}
-	expanded, lines, err := checker.ExpandInvariantGroups(data)
-	if err != nil {
-		return nil, err
-	}
-	result, err := dialect.Desugar(expanded, set)
-	if err != nil {
-		return nil, checker.RemapContractLines(err, lines)
-	}
-	return checker.ParseContract(result.Data)
 }
