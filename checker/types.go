@@ -178,6 +178,12 @@ type Report struct {
 	// is what is missing - surfaced separately so the caller can tell the
 	// difference even though the verdict stays INSUF.
 	ClosureMissing []string `json:"closure_missing,omitempty"`
+
+	// Observed lists the values the run actually read, and only when the caller
+	// asked for it (Options.ObserveDeps). It is added beside the existing fields
+	// and never changes a verdict: a caller that does not ask sees the same JSON
+	// as before.
+	Observed []ObservedRead `json:"observed,omitempty"`
 }
 
 // Pos returns an indexed verdict slice of only the non-PASS entries.

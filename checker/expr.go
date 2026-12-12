@@ -92,6 +92,10 @@ type evalCtx struct {
 	preds    map[string]predicateResult // per-scope memo; nil disables memoization
 	groups   map[string]*eventGroup     // per-scope event sets, so a repeated reference stays cheap
 	trace    *exprTrace
+	// probe records what was read, for a caller that wants to know which
+	// dependencies this run really used. Nil means nobody is listening; it is
+	// never read back into an answer.
+	probe *probeSink
 	// causes records why a value could not be read, so the verdict can name the
 	// cause instead of only saying "missing or ambiguous data". It never changes
 	// what is returned.
@@ -237,10 +241,14 @@ func (n factNode) eval(c *evalCtx) (any, resolve) {
 	c.trace.addGroup(c.groupFor(n.event))
 	switch len(events) {
 	case 0:
+		c.probe.observe(n.event, n.path, false)
 		return nil, resolveMissing
 	case 1:
-		return walk(events[0].Data, n.path)
+		v, st := walk(events[0].Data, n.path)
+		c.probe.observe(n.event, n.path, st == resolveFound)
+		return v, st
 	default:
+		c.probe.observe(n.event, n.path, false)
 		return nil, resolveAmbiguous
 	}
 }
@@ -265,7 +273,7 @@ func (n predicateNode) eval(c *evalCtx) (any, resolve) {
 	// The predicate's own evaluation records why a value could not be read, so it
 	// must reach the same sink: a field(..) inside a predicate has the same cause
 	// as the identical inline expression.
-	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds, causes: c.causes}
+	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds, causes: c.causes, probe: c.probe}
 	if c.trace != nil {
 		scope.trace = &trace
 	}
@@ -1461,6 +1469,14 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 	if c == nil || c.sub == nil {
 		return nil, resolveMissing
 	}
+	v, st := n.read(c)
+	c.probe.observe("", n.segs, st == resolveFound)
+	return v, st
+}
+
+// read is pathNode.eval without the probe hook: the hook must be applied on
+// every path out of the function, including the ones below.
+func (n pathNode) read(c *evalCtx) (any, resolve) {
 	// `it.data` / `it.err` refer to the bound occurrence inside `any(...)`.
 	if n.segs[0] == "it" {
 		if c.it == nil || len(n.segs) < 2 {
@@ -1525,6 +1541,14 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 // single meaning for the run and the answer is ambiguous rather than "whatever
 // the last event said".
 func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, name string) (any, resolve) {
+	value, outcome := agreedFieldValue(events, path, trace, c, name)
+	c.probe.observe(name, path, outcome == resolveFound)
+	return value, outcome
+}
+
+// agreedFieldValue is agreedField without the probe hook, so the hook is applied
+// once no matter which branch decides the outcome.
+func agreedFieldValue(events []*Event, path []string, trace *exprTrace, c *evalCtx, name string) (any, resolve) {
 	var first any
 	haveFirst := false
 	for i, e := range events {

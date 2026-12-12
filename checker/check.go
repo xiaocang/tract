@@ -80,6 +80,10 @@ type Options struct {
 	// off by default: those values come from the business data under test, and a
 	// report is often shipped to a CI log.
 	ShowValues bool
+	// ObserveDeps records which declared values the run actually read, in
+	// Report.Observed. Off by default: it costs an allocation per run and is only
+	// wanted by callers that compare static dependencies with the ones used.
+	ObserveDeps bool
 }
 
 // CheckWithOptions is Check with the report's detail level chosen by the caller.
@@ -97,6 +101,10 @@ func CheckWithOptions(c *Contract, ev *Evidence, opts Options) (*Report, error) 
 		}
 	}
 
+	var probe *probeSink
+	if opts.ObserveDeps {
+		probe = &probeSink{}
+	}
 	rep := &Report{Scope: pc.scope}
 	subs := selectSubtrees(pc.scope, ev)
 	rep.Scopes = len(subs)
@@ -140,12 +148,13 @@ func CheckWithOptions(c *Contract, ev *Evidence, opts Options) (*Report, error) 
 		}
 		return indices[i]
 	}
-	rep.Rules = append(rep.Rules, checkRules(pc, subs, degraded, indexFor, opts)...)
+	rep.Rules = append(rep.Rules, checkRules(pc, subs, degraded, indexFor, opts, probe)...)
 	for _, inv := range pc.invariants {
-		rep.Rules = append(rep.Rules, checkInvariant(inv, subs, degraded, indexFor, opts))
+		rep.Rules = append(rep.Rules, checkInvariant(inv, subs, degraded, indexFor, opts, probe))
 	}
 	applyDegraded(pc, ev, subs, rep)
 	rep.Code = rep.exitCode()
+	rep.Observed = probe.observed()
 	return rep, nil
 }
 
@@ -684,7 +693,7 @@ func reasons(vs []Violation) string {
 
 // ---- rules ----
 
-func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex, opts Options) []Verdict {
+func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex, opts Options, probe *probeSink) []Verdict {
 	unique := pc.hitPolicy == "unique"
 	firstWins := !unique // "first" is the default policy
 	type acc struct {
@@ -727,7 +736,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 	for subIdx, sub := range subs {
 		var hits []string
 		earlierUnknown := false
-		ctx := evalCtx{sub: sub, degraded: degraded, preds: map[string]predicateResult{}}
+		ctx := evalCtx{sub: sub, degraded: degraded, preds: map[string]predicateResult{}, probe: probe}
 		for _, r := range pc.rules {
 			ctx.causes = agg[r.id].diags
 			ctx.idx = nil
@@ -943,7 +952,7 @@ func hasAfter(events []*Event, seq int64) bool {
 
 // ---- invariants ----
 
-func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex, opts Options) Verdict {
+func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]bool, indexFor func(int) *subtreeIndex, opts Options, probe *probeSink) Verdict {
 	v := Verdict{ID: inv.id, Kind: "invariant"}
 
 	var fails []Violation
@@ -959,7 +968,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		}
 		out := &ScopeOutcome{ScopeID: sub.ScopeID, TraceID: sub.TraceID}
 		outcomes[subIdx] = out
-		ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, causes: sink}
+		ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, causes: sink, probe: probe}
 		// on_error's `when` is evaluated per error event inside evalOnError, not
 		// here: at subtree level there is no error object to read err.<field> from.
 		if inv.whenAST != nil && inv.kind != primOnError {
@@ -1002,7 +1011,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		case primCount:
 			f, i = evalCount(sub, inv, degraded, sink)
 		case primOnError:
-			f, i, exercised, out.Events = evalOnError(sub, idx, inv, degraded, sink)
+			f, i, exercised, out.Events = evalOnError(sub, idx, inv, degraded, sink, probe)
 			onErrorExercised = onErrorExercised || exercised
 		case primAsyncFrom:
 			f, i = evalAsyncFrom(sub, Invariant{AsyncFrom: inv.asyncFrom, Target: inv.target}, degraded, sink)
@@ -1307,13 +1316,13 @@ func parseBound(s string) (string, int, error) {
 	return "", 0, fmt.Errorf("bound %q has no comparison operator", s)
 }
 
-func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool, sink *causeSink) (fails []Violation, insufs []string, exercised bool, refs []EventRef) {
+func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degraded map[string]bool, sink *causeSink, probe *probeSink) (fails []Violation, insufs []string, exercised bool, refs []EventRef) {
 	if idx == nil {
 		idx = newSubtreeIndex(sub)
 	}
 	var triggers []*Event
 	var trace exprTrace
-	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace, causes: sink}
+	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace, causes: sink, probe: probe}
 	for _, e := range idx.byName[inv.onError] {
 		if e.Err == nil {
 			continue
