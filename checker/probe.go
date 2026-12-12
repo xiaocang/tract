@@ -8,11 +8,21 @@ import "sort"
 // ("static") from one this run really used ("observed"). It is a bypass: it
 // records what the evaluator read and never feeds anything back into an answer.
 type ObservedRead struct {
-	// Event is the event the value was read from, or "" for a bare path that
-	// does not name an event.
+	// Check is the rule or invariant whose evaluation made this read. Without it
+	// the record would only say "this contract touched the event somewhere",
+	// which is not enough to mark a single check's dependency as used.
+	Check string `json:"check,omitempty"`
+	// Scope is the subtree the read happened in.
+	Scope string `json:"scope,omitempty"`
+	// Event is the event the value came from. A read inside any(...) names the
+	// bound occurrence's event, not an empty string: an unattributable read
+	// cannot mark any dependency.
 	Event string `json:"event,omitempty"`
-	// Path is the field path that was read.
+	// Path is the field path that was read, relative to the data object.
 	Path []string `json:"path,omitempty"`
+	// Err is true when the read was of the event's error object rather than its
+	// data, so a contract that reads both does not collapse them into one.
+	Err bool `json:"err,omitempty"`
 	// Found is false when the read failed, which is still worth knowing: a rule
 	// that could not decide still looked there.
 	Found bool `json:"found"`
@@ -23,33 +33,37 @@ type probeSink struct {
 	seen  map[string]bool
 }
 
-func keyOf(event string, path []string) string {
-	k := event
-	for _, s := range path {
+func keyOf(r ObservedRead) string {
+	k := r.Check + "\x00" + r.Scope + "\x00" + r.Event + "\x00"
+	if r.Err {
+		k += "err"
+	}
+	for _, s := range r.Path {
 		k += "\x00" + s
+	}
+	// Found belongs in the key: two occurrences of one event can disagree (the
+	// first lacks the key, the second has it), and merging them would report a
+	// successful read as a failed one depending on the order they were seen.
+	if r.Found {
+		k += "\x00found"
 	}
 	return k
 }
 
-// observe records one read. A nil receiver is a no-op, so every call site can
-// stay a single line and a run without a probe pays one nil check.
-func (p *probeSink) observe(event string, path []string, found bool) {
+func (p *probeSink) add(r ObservedRead) {
 	if p == nil {
 		return
 	}
-	k := keyOf(event, path)
 	if p.seen == nil {
 		p.seen = make(map[string]bool, 8)
 	}
+	k := keyOf(r)
 	if p.seen[k] {
 		return
 	}
 	p.seen[k] = true
-	p.reads = append(p.reads, ObservedRead{
-		Event: event,
-		Path:  append([]string(nil), path...),
-		Found: found,
-	})
+	r.Path = append([]string(nil), r.Path...)
+	p.reads = append(p.reads, r)
 }
 
 // observed returns the reads in a stable order. Evaluation order depends on the
@@ -61,10 +75,35 @@ func (p *probeSink) observed() []ObservedRead {
 	}
 	out := append([]ObservedRead(nil), p.reads...)
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].Check != out[j].Check {
+			return out[i].Check < out[j].Check
+		}
+		if out[i].Scope != out[j].Scope {
+			return out[i].Scope < out[j].Scope
+		}
 		if out[i].Event != out[j].Event {
 			return out[i].Event < out[j].Event
 		}
-		return keyOf("", out[i].Path) < keyOf("", out[j].Path)
+		if out[i].Err != out[j].Err {
+			return !out[i].Err
+		}
+		return keyOf(out[i]) < keyOf(out[j])
 	})
 	return out
+}
+
+// observe records one read against the check and scope it happened in. A nil
+// context or a nil sink is a no-op, so a run without a probe pays one check.
+func (c *evalCtx) observe(event string, path []string, found, isErr bool) {
+	if c == nil || c.probe == nil {
+		return
+	}
+	c.probe.add(ObservedRead{
+		Check: c.check,
+		Scope: c.scopeID,
+		Event: event,
+		Path:  path,
+		Err:   isErr,
+		Found: found,
+	})
 }

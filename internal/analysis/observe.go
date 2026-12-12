@@ -8,6 +8,10 @@ import "github.com/xiaocang/tract/checker"
 // declares and the run did not touch stays static, which is the whole point of
 // having two values. Nothing here can drop a dependency, so a caller that ignores
 // the result still sees the static set.
+//
+// reads must already belong to the check being marked. Attribution to one check is
+// the caller's job because a dependency only means "this check needs it": a read
+// made by another check says nothing about this one.
 func ObserveIn(deps []Dependency, reads []checker.ObservedRead) {
 	if len(deps) == 0 || len(reads) == 0 {
 		return
@@ -23,9 +27,7 @@ func ObserveIn(deps []Dependency, reads []checker.ObservedRead) {
 		// Reading a field of an event is also reading that event, so a declared
 		// event dependency is satisfied by either kind of read.
 		byEvent[r.Event] = true
-		if len(r.Path) > 0 {
-			byField[fieldKey(r.Event, r.Path)] = true
-		}
+		byField[fieldKey(r.Event, r.Path, r.Err)] = true
 	}
 	for i := range deps {
 		d := &deps[i]
@@ -33,25 +35,26 @@ func ObserveIn(deps []Dependency, reads []checker.ObservedRead) {
 			continue
 		}
 		switch d.Kind {
-		case DepEvent:
+		case DepEvent, DepOrdering:
+			// An ordering dependency is about events, not a field.
 			if byEvent[d.Event] {
 				d.Origin = OriginObserved
 			}
 		case DepField, DepFact:
-			if byField[fieldKey(d.Event, d.Path)] {
-				d.Origin = OriginObserved
-			}
-		case DepOrdering:
-			// An ordering dependency is about events, not a field.
-			if byEvent[d.Event] {
+			if byField[fieldKey(d.Event, d.Path, d.ErrObject)] {
 				d.Origin = OriginObserved
 			}
 		}
 	}
 }
 
-func fieldKey(event string, path []string) string {
+func fieldKey(event string, path []string, isErr bool) string {
 	k := event
+	if isErr {
+		// The error object and the data object are different places: a contract
+		// that reads both must not mark the other one used.
+		k += "\x00err"
+	}
 	for _, s := range path {
 		k += "\x00" + s
 	}
@@ -73,9 +76,16 @@ func AnalyzeObserved(c *checker.Contract, reads []checker.ObservedRead) (*Contra
 	if len(reads) == 0 {
 		return deps, nil
 	}
-	for i := range deps.Checks {
-		ObserveIn(deps.Checks[i].Deps, reads)
+	byCheck := make(map[string][]checker.ObservedRead, len(deps.Checks))
+	for _, r := range reads {
+		byCheck[r.Check] = append(byCheck[r.Check], r)
 	}
+	for i := range deps.Checks {
+		ObserveIn(deps.Checks[i].Deps, byCheck[deps.Checks[i].ID])
+	}
+	// Facts and predicates are evaluated inside whichever check first needs them,
+	// so they are marked from every read: their dependency is the contract's, not
+	// one check's.
 	ObserveIn(deps.Facts, reads)
 	ObserveIn(deps.Predicates, reads)
 	return deps, nil

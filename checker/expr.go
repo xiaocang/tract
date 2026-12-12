@@ -96,6 +96,10 @@ type evalCtx struct {
 	// dependencies this run really used. Nil means nobody is listening; it is
 	// never read back into an answer.
 	probe *probeSink
+	// check and scopeID say which check is being evaluated, so a recorded read
+	// can be attributed to one check rather than to the whole contract.
+	check   string
+	scopeID string
 	// causes records why a value could not be read, so the verdict can name the
 	// cause instead of only saying "missing or ambiguous data". It never changes
 	// what is returned.
@@ -241,14 +245,14 @@ func (n factNode) eval(c *evalCtx) (any, resolve) {
 	c.trace.addGroup(c.groupFor(n.event))
 	switch len(events) {
 	case 0:
-		c.probe.observe(n.event, n.path, false)
+		c.observe(n.event, n.path, false, false)
 		return nil, resolveMissing
 	case 1:
 		v, st := walk(events[0].Data, n.path)
-		c.probe.observe(n.event, n.path, st == resolveFound)
+		c.observe(n.event, n.path, st == resolveFound, false)
 		return v, st
 	default:
-		c.probe.observe(n.event, n.path, false)
+		c.observe(n.event, n.path, false, false)
 		return nil, resolveAmbiguous
 	}
 }
@@ -273,7 +277,7 @@ func (n predicateNode) eval(c *evalCtx) (any, resolve) {
 	// The predicate's own evaluation records why a value could not be read, so it
 	// must reach the same sink: a field(..) inside a predicate has the same cause
 	// as the identical inline expression.
-	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds, causes: c.causes, probe: c.probe}
+	scope := evalCtx{sub: c.sub, idx: c.idx, degraded: c.degraded, preds: c.preds, causes: c.causes, probe: c.probe, check: c.check, scopeID: c.scopeID}
 	if c.trace != nil {
 		scope.trace = &trace
 	}
@@ -427,10 +431,15 @@ type fieldNode struct {
 
 func (n fieldNode) eval(c *evalCtx) (any, resolve) {
 	if c == nil || c.sub == nil || c.degraded[n.event] {
+		c.observe(n.event, n.path, false, false)
 		return nil, resolveMissing
 	}
 	events := c.named(n.event)
 	if len(events) == 0 {
+		// The event never appeared. agreedField is never reached, so the read has
+		// to be recorded here or a rule that failed on a missing event would show
+		// an empty observed set - it did look.
+		c.observe(n.event, n.path, false, false)
 		return nil, resolveMissing
 	}
 	return agreedField(events, n.path, c.trace, c, n.event)
@@ -1470,7 +1479,19 @@ func (n pathNode) eval(c *evalCtx) (any, resolve) {
 		return nil, resolveMissing
 	}
 	v, st := n.read(c)
-	c.probe.observe("", n.segs, st == resolveFound)
+	// A bound read names the occurrence's event: recording it with an empty event
+	// made it impossible to attribute, so every dependency decided inside any(...)
+	// stayed static.
+	if len(n.segs) >= 2 && n.segs[0] == "it" && c.it != nil {
+		switch n.segs[1] {
+		case "data":
+			c.observe(c.it.Name, n.segs[2:], st == resolveFound, false)
+		case "err":
+			c.observe(c.it.Name, n.segs[2:], st == resolveFound, true)
+		}
+	} else {
+		c.observe("", n.segs, st == resolveFound, false)
+	}
 	return v, st
 }
 
@@ -1542,7 +1563,7 @@ func (n pathNode) read(c *evalCtx) (any, resolve) {
 // the last event said".
 func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, name string) (any, resolve) {
 	value, outcome := agreedFieldValue(events, path, trace, c, name)
-	c.probe.observe(name, path, outcome == resolveFound)
+	c.observe(name, path, outcome == resolveFound, false)
 	return value, outcome
 }
 

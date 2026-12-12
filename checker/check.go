@@ -736,9 +736,10 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 	for subIdx, sub := range subs {
 		var hits []string
 		earlierUnknown := false
-		ctx := evalCtx{sub: sub, degraded: degraded, preds: map[string]predicateResult{}, probe: probe}
+		ctx := evalCtx{sub: sub, degraded: degraded, preds: map[string]predicateResult{}, probe: probe, scopeID: sub.ScopeID}
 		for _, r := range pc.rules {
 			ctx.causes = agg[r.id].diags
+			ctx.check = r.id
 			ctx.idx = nil
 			if r.refs.hasOccur {
 				ctx.idx = indexFor(subIdx)
@@ -968,7 +969,7 @@ func checkInvariant(inv preparedInvariant, subs []*Subtree, degraded map[string]
 		}
 		out := &ScopeOutcome{ScopeID: sub.ScopeID, TraceID: sub.TraceID}
 		outcomes[subIdx] = out
-		ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, causes: sink, probe: probe}
+		ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, causes: sink, probe: probe, check: inv.id, scopeID: sub.ScopeID}
 		// on_error's `when` is evaluated per error event inside evalOnError, not
 		// here: at subtree level there is no error object to read err.<field> from.
 		if inv.whenAST != nil && inv.kind != primOnError {
@@ -1322,7 +1323,7 @@ func evalOnError(sub *Subtree, idx *subtreeIndex, inv preparedInvariant, degrade
 	}
 	var triggers []*Event
 	var trace exprTrace
-	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace, causes: sink, probe: probe}
+	ctx := evalCtx{sub: sub, idx: idx, degraded: degraded, preds: map[string]predicateResult{}, trace: &trace, causes: sink, probe: probe, check: inv.id, scopeID: sub.ScopeID}
 	for _, e := range idx.byName[inv.onError] {
 		if e.Err == nil {
 			continue

@@ -20,17 +20,17 @@ func TestObserveInMarksOnlyWhatWasRead(t *testing.T) {
 	ObserveIn(deps, reads)
 
 	want := map[string]Origin{
-		"event:cache.lookup":                       OriginObserved,
-		"event:cache.write":                        OriginStatic,
-		fieldKey("cache.lookup", []string{"hit"}):  OriginObserved,
-		fieldKey("cache.lookup", []string{"rate"}): OriginStatic,
+		"event:cache.lookup":                              OriginObserved,
+		"event:cache.write":                               OriginStatic,
+		fieldKey("cache.lookup", []string{"hit"}, false):  OriginObserved,
+		fieldKey("cache.lookup", []string{"rate"}, false): OriginStatic,
 	}
 	for _, d := range deps {
 		var k string
 		if d.Kind == DepEvent {
 			k = "event:" + d.Event
 		} else {
-			k = fieldKey(d.Event, d.Path)
+			k = fieldKey(d.Event, d.Path, d.ErrObject)
 		}
 		if got := want[k]; got != d.Origin {
 			t.Errorf("%s origin = %q, want %q", k, d.Origin, got)
@@ -80,7 +80,7 @@ invariants:
 		t.Fatal(err)
 	}
 	observed, err := AnalyzeObserved(c, []checker.ObservedRead{
-		{Event: "probe", Path: []string{"ok"}, Found: true},
+		{Check: "check", Event: "probe", Path: []string{"ok"}, Found: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ rules:
 		t.Fatal(err)
 	}
 	observed, err := AnalyzeObserved(c, []checker.ObservedRead{
-		{Event: "input", Path: []string{"ready"}, Found: true},
+		{Check: "r", Event: "input", Path: []string{"ready"}, Found: true},
 	})
 	if err != nil {
 		t.Fatal(err)

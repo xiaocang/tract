@@ -153,11 +153,15 @@ func TestProbeRecordsWhatTheRunRead(t *testing.T) {
 	if len(rep.Observed) == 0 {
 		t.Fatal("ObserveDeps was set and nothing was recorded: the hook is not on the read path")
 	}
-	// Every read names where it looked. A read with neither an event nor a path
-	// tells the caller nothing it can match a dependency against.
+	// Every read names where it looked, and which check looked. A record with no
+	// check can only be attributed to the contract as a whole, which is not enough
+	// to mark one check's dependency as used.
 	for _, r := range rep.Observed {
 		if r.Event == "" && len(r.Path) == 0 {
 			t.Fatalf("a recorded read names neither an event nor a path: %+v", r)
+		}
+		if r.Check == "" {
+			t.Fatalf("a recorded read names no check: %+v", r)
 		}
 	}
 }
@@ -280,15 +284,23 @@ func TestProbeSurvivesNestedEvaluation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A predicate reads its bound occurrence as `it.data...` / `it.err...`, which
-	// only exists inside the child context the predicate is evaluated in. Seeing
-	// one recorded is what proves the child carried the probe.
-	var insidePredicate bool
+	// only exists inside the child context the predicate is evaluated in. Such a
+	// read must be attributed to the occurrence's EVENT: recording it with an
+	// empty event made it impossible to mark any dependency, and the whole
+	// predicate-internal half of a contract stayed static.
+	var boundData, boundErr bool
 	for _, r := range rep.Observed {
-		if r.Event == "" && len(r.Path) >= 2 && r.Path[0] == "it" {
-			insidePredicate = true
+		if r.Event == "order.line" && !r.Err && len(r.Path) > 0 {
+			boundData = true
+		}
+		if r.Event == "payment.attempt" && r.Err {
+			boundErr = true
 		}
 	}
-	if !insidePredicate {
-		t.Fatalf("nothing was recorded for the reads a predicate makes on its bound occurrence: %+v", rep.Observed)
+	if !boundData {
+		t.Errorf("no it.data read was attributed to its occurrence's event: %+v", rep.Observed)
+	}
+	if !boundErr {
+		t.Errorf("no it.err read was attributed to its occurrence's event: %+v", rep.Observed)
 	}
 }
