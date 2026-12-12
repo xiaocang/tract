@@ -882,7 +882,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 	verdicts := make([]Verdict, 0, len(pc.rules))
 	for _, r := range pc.rules {
 		a := agg[r.id]
-		v := Verdict{ID: r.id, Kind: "rule", Scopes: finalizeOutcomes(subs, a.outcomes), Diagnostics: a.diags.diagnostics()}
+		v := Verdict{ID: r.id, Kind: "rule", Scopes: finalizeOutcomes(subs, a.outcomes)}
 		if a.firstSub != nil {
 			v.TraceID, v.ScopeID = a.firstSub.TraceID, a.firstSub.ScopeID
 		}
@@ -902,12 +902,16 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 		case a.matched == 0 && a.preempted > 0:
 			v.Status = Insuf
 			v.Reason = "not covered: an earlier branch matched this scope under hit_policy: first"
+			a.diags.add(cause{code: CodeBranchPreempted, expr: r.when, message: v.Reason})
 		case a.matched == 0:
 			v.Status = Insuf
 			if len(a.insufs) > 0 {
 				v.Reason = strings.Join(a.insufs, "; ")
 			} else {
 				v.Reason = fmt.Sprintf("no scope subtree matched when %q", r.when)
+				// The rule was never exercised; that is a different cause from a
+				// missing scope, and a consumer needs to tell them apart.
+				a.diags.add(cause{code: CodeConditionUnmet, expr: r.when, message: v.Reason})
 			}
 		case len(a.insufs) > 0:
 			v.Status = Insuf
@@ -916,6 +920,7 @@ func checkRules(pc *preparedContract, subs []*Subtree, degraded map[string]bool,
 			v.Status = Pass
 			v.Reason = fmt.Sprintf("%d matching subtree(s) satisfied the branch", a.matched)
 		}
+		v.Diagnostics = a.diags.diagnostics()
 		verdicts = append(verdicts, v)
 	}
 	return verdicts

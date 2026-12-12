@@ -107,6 +107,9 @@ const (
 	// it was never evaluated. Distinct from CodeScopeAbsent, which means the
 	// evidence held no such scope at all.
 	CodeConditionUnmet = "CONDITION_UNMET"
+	// CodeBranchPreempted: under hit_policy: first an earlier branch already
+	// matched this scope, so this one was not judged. Not a data problem.
+	CodeBranchPreempted = "BRANCH_PREEMPTED"
 )
 
 // knownCodes lists every code, so a test can assert that no site invents one.
@@ -129,6 +132,7 @@ var knownCodes = map[string]bool{
 	CodeCountOutOfBound:         true,
 	CodeLineageBroken:           true,
 	CodeConditionUnmet:          true,
+	CodeBranchPreempted:         true,
 }
 
 // cause is one reason a check did not pass, before it is rendered. Every site
