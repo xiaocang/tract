@@ -91,13 +91,14 @@ func TestPreserveUsesEndpointsAndFields(t *testing.T) {
 // does not. Kind alone cannot tell them apart, so the closure answer has to come
 // from the operator that produced the dependency.
 func TestFieldReadIsNotClosureDependent(t *testing.T) {
+	// Assert isolates the expression: no requires that would themselves need a
+	// closed scope to prove an absence.
 	plain := &checker.Contract{
 		Spec:  checker.ContractSpec,
 		Scope: "s",
-		Rules: []checker.Rule{{
-			ID:       "r1",
-			When:     "field(order.recorded, total) == 1",
-			Requires: []string{"order.rejected"},
+		Invariants: []checker.Invariant{{
+			ID:     "i1",
+			Assert: "field(order.recorded, total) == 1",
 		}},
 	}
 	deps, err := AnalyzeContract(plain)
@@ -111,10 +112,9 @@ func TestFieldReadIsNotClosureDependent(t *testing.T) {
 	agg := &checker.Contract{
 		Spec:  checker.ContractSpec,
 		Scope: "s",
-		Rules: []checker.Rule{{
-			ID:       "r1",
-			When:     "sum(order.line, amount) > 0",
-			Requires: []string{"order.rejected"},
+		Invariants: []checker.Invariant{{
+			ID:     "i1",
+			Assert: "sum(order.line, amount) > 0",
 		}},
 	}
 	deps, err = AnalyzeContract(agg)
@@ -174,5 +174,138 @@ func TestNestedPredicatesKeepNames(t *testing.T) {
 	}
 	if !foundChain {
 		t.Errorf("expected order.line through the predicate chain; got %v", cd.Deps)
+	}
+}
+
+// An assert invariant is one of the eight primitives; reporting an empty
+// Prim hid that from every consumer of the model.
+func TestAssertPrimitiveIsRecognized(t *testing.T) {
+	c := load(t, "../../examples/order.tract.yaml")
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cd := range deps.Checks {
+		if cd.Kind != "invariant" {
+			continue
+		}
+		if cd.Prim == "" {
+			t.Errorf("invariant %q has no primitive", cd.ID)
+		}
+	}
+	seen := map[string]bool{}
+	for _, cd := range deps.Checks {
+		seen[cd.Prim] = true
+	}
+	if !seen["assert"] {
+		t.Errorf("expected an assert primitive among %v", seen)
+	}
+}
+
+// preserve compares two occurrences and their data; it never consults the scope
+// close, so claiming otherwise sent readers looking for evidence they do not use.
+func TestPreserveDoesNotNeedClosure(t *testing.T) {
+	c := &checker.Contract{
+		Spec:  checker.ContractSpec,
+		Scope: "settings.save",
+		Invariants: []checker.Invariant{{
+			ID:       "keep",
+			Preserve: []string{"enabled"},
+			From:     "settings.before",
+			To:       "settings.after",
+		}},
+	}
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deps.Checks[0].NeedsClosure {
+		t.Error("preserve does not consult the scope close")
+	}
+}
+
+// A missing required event is only provably missing in a closed scope: the
+// checker routes that through absenceUncertain, so requires depends on closure
+// just as forbids does.
+func TestRequiresNeedsClosureForAbsence(t *testing.T) {
+	rule := &checker.Contract{
+		Spec:  checker.ContractSpec,
+		Scope: "s",
+		Rules: []checker.Rule{{ID: "r1", When: "exists(order.line)", Requires: []string{"order.rejected"}}},
+	}
+	deps, err := AnalyzeContract(rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !deps.Checks[0].NeedsClosure {
+		t.Error("a rule with requires needs a closed scope to prove the absence")
+	}
+
+	inv := &checker.Contract{
+		Spec:       checker.ContractSpec,
+		Scope:      "s",
+		Invariants: []checker.Invariant{{ID: "i1", Requires: []string{"order.rejected"}}},
+	}
+	deps, err = AnalyzeContract(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !deps.Checks[0].NeedsClosure {
+		t.Error("a requires invariant needs a closed scope to prove the absence")
+	}
+}
+
+// A field read inside any(...) is attributable to the bound event without any
+// evidence, so dropping it left the model silently incomplete.
+func TestBoundOccurrenceFieldsAreAttributed(t *testing.T) {
+	c := load(t, "../../examples/order.tract.yaml")
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ check, event, path string }{
+		{"reject_unknown_item", "order.line", "catalog_found"},
+		{"retry_transient_charge_once", "payment.attempt", "status"},
+	}
+	for _, w := range want {
+		found := false
+		for _, cd := range deps.Checks {
+			if cd.ID == w.check && hasField(cd.Deps, w.event, w.path) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("check %q missing bound field %s.%s", w.check, w.event, w.path)
+		}
+	}
+}
+
+// Inside on_error the filter reads the error object of the trigger event, which
+// only the primitive knows. Left unattributed, an err.* read vanished from the
+// model entirely.
+func TestOnErrorFilterErrFieldsAreAttributed(t *testing.T) {
+	c := &checker.Contract{
+		Spec:  checker.ContractSpec,
+		Scope: "s",
+		Invariants: []checker.Invariant{{
+			ID:       "i1",
+			OnError:  "request",
+			When:     "err.status == 503",
+			Requires: []string{"retry"},
+		}},
+	}
+	deps, err := AnalyzeContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cd := deps.Checks[0]
+	found := false
+	for _, d := range cd.Deps {
+		if d.Kind == DepField && d.Event == "request" && strings.Join(d.Path, ".") == "status" && d.ErrObject {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("err.status not attributed to the trigger event; got %v", cd.Deps)
 	}
 }

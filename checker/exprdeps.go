@@ -38,12 +38,28 @@ type ExprDep struct {
 	Event string   // ExprDepEvent/Field/Fact/Ordering
 	Path  []string // ExprDepField/Fact/BarePath: the field segments below Event
 	Name  string   // ExprDepPredicate
+	// ErrObject marks a field read from the event's error object rather than from
+	// its data. The path is the same shape; the location is not.
+	ErrObject bool
 	// NeedsClosure records whether the operator that produced this dependency
 	// consults the scope's completion. exists/count/any/followed_by/sum/extrema
 	// do (an absence or an aggregate is only provable in a closed scope);
 	// field(...) and a declared fact do not. Kind alone cannot express this:
 	// sum and field both read a field, but only one of them needs the close.
 	NeedsClosure bool
+}
+
+// ExprBinding names the events that a bound path inside an expression refers to.
+// `it.data.x` names a field of the occurrence bound by the enclosing any(...),
+// which the traversal knows on its own; `err.x` names a field of the error object
+// of the event a primitive is about, which only the caller knows.
+type ExprBinding struct {
+	// Error is the event whose error object `err.*` refers to. Empty means an
+	// err path cannot be attributed.
+	Error string
+	// Occurrence is the event bound by the enclosing any(...). The traversal sets
+	// it; callers leave it empty.
+	Occurrence string
 }
 
 // ExprDeps reports what one expression depends on, without expanding the
@@ -55,6 +71,11 @@ type ExprDep struct {
 // `cache.a` needs the set of event names in the evidence, which this function
 // does not have.
 func ExprDeps(expr string, facts FactBindings, predicates PredicateBindings) ([]ExprDep, error) {
+	return ExprDepsBound(expr, facts, predicates, ExprBinding{})
+}
+
+// ExprDepsBound is ExprDeps with the caller-supplied binding for `err.*` paths.
+func ExprDepsBound(expr string, facts FactBindings, predicates PredicateBindings, bind ExprBinding) ([]ExprDep, error) {
 	factNodes, err := prepareFacts(facts)
 	if err != nil {
 		return nil, err
@@ -68,11 +89,11 @@ func ExprDeps(expr string, facts FactBindings, predicates PredicateBindings) ([]
 		return nil, err
 	}
 	var deps []ExprDep
-	collectExprDeps(n, &deps)
+	collectExprDeps(n, &deps, bind)
 	return dedupeDeps(deps), nil
 }
 
-func collectExprDeps(n node, deps *[]ExprDep) {
+func collectExprDeps(n node, deps *[]ExprDep, bind ExprBinding) {
 	switch x := n.(type) {
 	case existsNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.name, NeedsClosure: true})
@@ -88,7 +109,7 @@ func collectExprDeps(n node, deps *[]ExprDep) {
 		*deps = append(*deps, ExprDep{Kind: ExprDepPredicate, Name: x.name})
 	case anyNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepEvent, Event: x.event, NeedsClosure: true})
-		collectExprDeps(x.pred, deps)
+		collectExprDeps(x.pred, deps, ExprBinding{Error: bind.Error, Occurrence: x.event})
 	case followedByNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepOrdering, Event: x.event, NeedsClosure: true})
 	case sumNode:
@@ -96,30 +117,57 @@ func collectExprDeps(n node, deps *[]ExprDep) {
 	case extremaNode:
 		*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: x.event, Path: x.path, NeedsClosure: true})
 	case pathNode:
-		// `it.*` and `err.*` are bound inside any(...) / on_error, not scope paths.
-		if len(x.segs) == 0 || x.segs[0] == "it" || x.segs[0] == "err" {
+		if len(x.segs) == 0 {
+			return
+		}
+		switch x.segs[0] {
+		case "it":
+			// `it.data.x` reads field x of the occurrence bound by the enclosing
+			// any(...). The event is known here, so the field is attributable
+			// without any evidence.
+			if len(x.segs) >= 3 && bind.Occurrence != "" {
+				switch x.segs[1] {
+				case "data":
+					*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: bind.Occurrence, Path: x.segs[2:]})
+				case "err":
+					// `it.err.x` reads the bound occurrence's error object.
+					*deps = append(*deps, ExprDep{
+						Kind:      ExprDepField,
+						Event:     bind.Occurrence,
+						Path:      x.segs[2:],
+						ErrObject: true,
+					})
+				}
+			}
+			return
+		case "err":
+			// `err.x` reads field x of the error object of the event the
+			// primitive is about; only the caller can name that event.
+			if len(x.segs) >= 2 && bind.Error != "" {
+				*deps = append(*deps, ExprDep{Kind: ExprDepField, Event: bind.Error, Path: x.segs[1:], ErrObject: true})
+			}
 			return
 		}
 		*deps = append(*deps, ExprDep{Kind: ExprDepBarePath, Path: x.segs})
 	case absNode:
-		collectExprDeps(x.value, deps)
+		collectExprDeps(x.value, deps, bind)
 	case containsNode:
-		collectExprDeps(x.text, deps)
-		collectExprDeps(x.fragment, deps)
+		collectExprDeps(x.text, deps, bind)
+		collectExprDeps(x.fragment, deps, bind)
 	case notNode:
-		collectExprDeps(x.x, deps)
+		collectExprDeps(x.x, deps, bind)
 	case andNode:
-		collectExprDeps(x.l, deps)
-		collectExprDeps(x.r, deps)
+		collectExprDeps(x.l, deps, bind)
+		collectExprDeps(x.r, deps, bind)
 	case orNode:
-		collectExprDeps(x.l, deps)
-		collectExprDeps(x.r, deps)
+		collectExprDeps(x.l, deps, bind)
+		collectExprDeps(x.r, deps, bind)
 	case cmpNode:
-		collectExprDeps(x.l, deps)
-		collectExprDeps(x.r, deps)
+		collectExprDeps(x.l, deps, bind)
+		collectExprDeps(x.r, deps, bind)
 	case addNode:
-		collectExprDeps(x.l, deps)
-		collectExprDeps(x.r, deps)
+		collectExprDeps(x.l, deps, bind)
+		collectExprDeps(x.r, deps, bind)
 	}
 }
 
@@ -130,6 +178,9 @@ func dedupeDeps(deps []ExprDep) []ExprDep {
 	out := make([]ExprDep, 0, len(deps))
 	for _, d := range deps {
 		key := string(d.Kind) + "\x00" + d.Event + "\x00" + strings.Join(d.Path, ".") + "\x00" + d.Name
+		if d.ErrObject {
+			key += "\x00err"
+		}
 		if d.NeedsClosure {
 			key += "\x00closure"
 		}

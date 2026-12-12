@@ -56,6 +56,9 @@ type Dependency struct {
 	Name   string   // DepFact / DepPredicate
 	Via    []string // predicate chain this dependency arrived through, if any
 	Origin Origin
+	// ErrObject marks a field read from the event's error object rather than its
+	// data.
+	ErrObject bool
 	// NeedsClosure is true when the operator behind this dependency consults the
 	// scope's completion.
 	NeedsClosure bool
@@ -259,6 +262,8 @@ func ruleDeps(c *checker.Contract, r checker.Rule) (CheckDeps, error) {
 	// requires/forbids name events directly; forbids is an absence claim.
 	for _, name := range r.Requires {
 		cd.Deps = append(cd.Deps, Dependency{Kind: DepEvent, Event: name, Origin: OriginStatic})
+		// "required event never appeared" is only provable in a closed scope.
+		needsClosure = true
 	}
 	for _, name := range r.Forbids {
 		cd.Deps = append(cd.Deps, Dependency{Kind: DepEvent, Event: name, Origin: OriginStatic})
@@ -279,6 +284,10 @@ func invariantDeps(c *checker.Contract, inv checker.Invariant) (CheckDeps, error
 		cd.Deps = append(cd.Deps, Dependency{Kind: DepEvent, Event: name, Origin: OriginStatic})
 	}
 	cd.Deps = append(cd.Deps, fields...)
+	errEvent := ""
+	if prim == "on_error" {
+		errEvent = inv.OnError
+	}
 	for _, expr := range []struct{ label, src string }{
 		{"when", inv.When},
 		{"assert", inv.Assert},
@@ -286,7 +295,7 @@ func invariantDeps(c *checker.Contract, inv checker.Invariant) (CheckDeps, error
 		if strings.TrimSpace(expr.src) == "" {
 			continue
 		}
-		deps, err := exprDeps(c, expr.src, nil)
+		deps, err := exprDepsBound(c, expr.src, nil, checker.ExprBinding{Error: errEvent})
 		if err != nil {
 			return cd, fmt.Errorf("invariant %q %s: %w", inv.ID, expr.label, err)
 		}
@@ -337,18 +346,26 @@ func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fi
 		}
 		for _, name := range inv.Forbids {
 			event(name)
-			needsClosure = true
 		}
-		return "on_error", events, fields, needsClosure
+		// Both operands answer through absenceUncertain: the required event must
+		// be shown to follow the error, and the forbidden one to be absent after
+		// it. Neither is provable in an open scope.
+		return "on_error", events, fields, true
 	case inv.AsyncFrom != "":
 		event(inv.AsyncFrom)
 		event(inv.Target)
 		return "async_from", events, fields, true
+	case inv.Assert != "":
+		// The assertion is an expression; whether it needs a closed scope is
+		// decided by the operators inside it, not by the primitive.
+		return "assert", events, fields, false
 	case len(inv.Requires) > 0:
 		for _, name := range inv.Requires {
 			event(name)
 		}
-		return "requires", events, fields, false
+		// A missing required event is only provably missing in a closed scope:
+		// the checker routes that answer through absenceUncertain.
+		return "requires", events, fields, true
 	case len(inv.Forbids) > 0:
 		for _, name := range inv.Forbids {
 			event(name)
@@ -361,7 +378,9 @@ func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fi
 			field(inv.From, key)
 			field(inv.To, key)
 		}
-		return "preserve", events, fields, true
+		// evalPreserve compares the two occurrences and their data; it never
+		// consults the scope close.
+		return "preserve", events, fields, false
 	case len(inv.Precedes) > 0:
 		for _, name := range inv.Precedes {
 			event(name)
@@ -378,7 +397,12 @@ func invariantPrimitive(inv checker.Invariant) (prim string, events []string, fi
 // predicates it names, so a check's list is transitively complete with the
 // predicate chain recorded in Via.
 func exprDeps(c *checker.Contract, expr string, via []string) ([]Dependency, error) {
-	raw, err := checker.ExprDeps(expr, c.Facts, c.Predicates)
+	return exprDepsBound(c, expr, via, checker.ExprBinding{})
+}
+
+// exprDepsBound is exprDeps with a binding for `err.*` paths.
+func exprDepsBound(c *checker.Contract, expr string, via []string, bind checker.ExprBinding) ([]Dependency, error) {
+	raw, err := checker.ExprDepsBound(expr, c.Facts, c.Predicates, bind)
 	if err != nil {
 		return nil, err
 	}
@@ -393,6 +417,7 @@ func exprDeps(c *checker.Contract, expr string, via []string) ([]Dependency, err
 			Via:          append([]string{}, via...),
 			Origin:       OriginStatic,
 			NeedsClosure: d.NeedsClosure,
+			ErrObject:    d.ErrObject,
 		}
 		if string(d.Kind) == string(checker.ExprDepBarePath) {
 			dep.Kind = DepUnresolved
@@ -408,7 +433,7 @@ func exprDeps(c *checker.Contract, expr string, via []string) ([]Dependency, err
 		if containsString(via, d.Name) {
 			continue
 		}
-		nested, err := exprDeps(c, c.Predicates[d.Name], append(append([]string{}, via...), d.Name))
+		nested, err := exprDepsBound(c, c.Predicates[d.Name], append(append([]string{}, via...), d.Name), bind)
 		if err != nil {
 			return nil, err
 		}
@@ -445,7 +470,7 @@ func mergeDeps(deps []Dependency) []Dependency {
 	for _, d := range deps {
 		key := strings.Join([]string{
 			string(d.Kind), d.Event, strings.Join(d.Path, "."), d.Name, strings.Join(d.Via, ">"),
-			fmt.Sprintf("%t", d.NeedsClosure),
+			fmt.Sprintf("%t", d.NeedsClosure), fmt.Sprintf("%t", d.ErrObject),
 		}, "\x00")
 		if seen[key] {
 			continue
