@@ -32,20 +32,43 @@ func TestObservedMarksTheDependencyThatDecidedTheVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var found bool
+	want := map[string]bool{
+		"payment.attempt.status":   false, // decided PASS inside any(...)
+		"order.line.catalog_found": false, // decided the rejection inside any(...)
+		"order.line.amount":        false, // read by sum(...) inside an assertion
+	}
 	for _, ch := range deps.Checks {
 		for _, d := range ch.Deps {
-			if d.Kind == DepField && d.Event == "payment.attempt" && len(d.Path) == 1 && d.Path[0] == "status" {
-				found = true
-				if d.Origin != OriginObserved {
-					t.Fatalf("%s/%s stayed %q although the verdict read it", ch.ID, d.String(), d.Origin)
+			if d.Kind != DepField {
+				continue
+			}
+			key := d.String()
+			if _, ok := want[key]; !ok {
+				continue
+			}
+			want[key] = true
+			if d.Origin != OriginObserved {
+				t.Fatalf("%s/%s stayed %q although the verdict read it", ch.ID, key, d.Origin)
+			}
+		}
+	}
+	for k, seen := range want {
+		if !seen {
+			t.Fatalf("dependency %s is no longer declared by the example; the assertion proved nothing", k)
+		}
+	}
+	// The two absence-shaped dependencies must stay static: requires/forbids ask
+	// whether an event happened, and read no value.
+	for _, ch := range deps.Checks {
+		for _, d := range ch.Deps {
+			if d.Kind == DepEvent && (d.Event == "order.rejected" || d.Event == "payment.attempt") && ch.ID == "reject_unknown_item" {
+				if d.Origin != OriginStatic {
+					t.Fatalf("absence-shaped dependency %s/%s became %q", ch.ID, d.String(), d.Origin)
 				}
 			}
 		}
 	}
-	if !found {
-		t.Skip("the example no longer declares payment.attempt.status; the assertion above proved nothing")
-	}
+
 }
 
 // A read made by one check says nothing about another: a check that never ran its

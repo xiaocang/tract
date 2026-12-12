@@ -522,6 +522,10 @@ func (n sumNode) eval(c *evalCtx) (any, resolve) {
 	for _, e := range c.named(n.event) {
 		c.trace.add(e)
 		v, st := walk(e.Data, n.path)
+		// Aggregate operators read each occurrence's field themselves instead of
+		// going through agreedField, so they have to record it here: without this
+		// a sum(...) that decided the verdict left its field dependency static.
+		c.observe(n.event, n.path, st == resolveFound, false)
 		if st != resolveFound {
 			return nil, resolveMissing
 		}
@@ -548,6 +552,7 @@ func (n extremaNode) eval(c *evalCtx) (any, resolve) {
 	for _, event := range c.named(n.event) {
 		c.trace.add(event)
 		value, status := walk(event.Data, n.path)
+		c.observe(n.event, n.path, status == resolveFound, false)
 		if status != resolveFound {
 			return nil, resolveMissing
 		}
