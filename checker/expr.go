@@ -1535,15 +1535,14 @@ func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, n
 			// is plainly a missing field; with several, the field's value cannot
 			// be agreed on, and saying which occurrence lacks it is the useful
 			// part.
-			c.reportCause(cause{
+			c.reportCauseFor(cause{
 				code:  CodeFieldMissing,
 				event: name,
 				path:  append([]string{}, path...),
 				observed: &Observed{
-					EventIDs: eventIDs(events),
-					Missing:  true,
+					Missing: true,
 				},
-			})
+			}, events)
 			if len(events) == 1 {
 				return nil, st
 			}
@@ -1554,15 +1553,14 @@ func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, n
 			continue
 		}
 		if !deepEqual(first, v) {
-			c.reportCause(cause{
+			c.reportCauseFor(cause{
 				code:  CodeValueDisagrees,
 				event: name,
 				path:  append([]string{}, path...),
 				observed: &Observed{
-					EventIDs: eventIDs(events),
-					Values:   []any{first, v},
+					Values: []any{first, v},
 				},
-			})
+			}, events)
 			return nil, resolveAmbiguous
 		}
 	}
@@ -1570,18 +1568,6 @@ func agreedField(events []*Event, path []string, trace *exprTrace, c *evalCtx, n
 		return nil, resolveMissing
 	}
 	return first, resolveFound
-}
-
-// eventIDs lists the occurrences that took part in a read. It is only built when
-// a cause is actually recorded: a successful read happens far more often, and
-// building the list on every read would make an any(...) over many events
-// quadratic.
-func eventIDs(events []*Event) []string {
-	ids := make([]string, 0, len(events))
-	for _, e := range events {
-		ids = append(ids, e.ID)
-	}
-	return ids
 }
 
 func walk(m map[string]any, segs []string) (any, resolve) {

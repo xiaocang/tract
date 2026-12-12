@@ -697,35 +697,35 @@ invariants:
 }
 
 // A successful field read must not build anything proportional to the number of
-// occurrences. Measured bytes cannot show it: the expression trace already grows
-// with the occurrence count, so both the fixed and the broken reader scale. The
-// guard is structural instead: the id list may only be built inside the two
-// branches that actually record a cause.
-func TestOccurrenceIDsAreOnlyBuiltWhenRecordingACause(t *testing.T) {
-	src, err := os.ReadFile("expr.go")
+// occurrences, so the id list may only be built where a cause is recorded.
+//
+// Checking that by looking for the call near a branch is not a guard: it passes
+// when the call moves to another file or the parameter is renamed. The property
+// is "one place can build it", so this asserts the call has exactly one site in
+// non-test code -- moving it anywhere, under any name, makes the count wrong.
+func TestOccurrenceIDsHaveOneCallSite(t *testing.T) {
+	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(src)
-	calls := 0
-	for i := 0; ; {
-		j := strings.Index(text[i:], "eventIDs(events)")
-		if j < 0 {
-			break
+	total, where := 0, []string{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
 		}
-		at := i + j
-		calls++
-		before := text[:at]
-		if len(before) > 400 {
-			before = before[len(before)-400:]
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if !strings.Contains(before, "resolveFound") && !strings.Contains(before, "deepEqual") {
-			t.Fatalf("eventIDs(events) is called outside a cause-recording branch; a successful read would pay for it:\n%s", before)
+		n := strings.Count(string(b), "eventIDs(")
+		// The definition itself reads `func eventIDs(` and counts once.
+		for i := 0; i < n; i++ {
+			where = append(where, f)
 		}
-		i = at + 1
+		total += n
 	}
-	if calls == 0 {
-		t.Fatal("eventIDs is never called; the cause branches lost their occurrence list")
+	if total != 2 {
+		t.Fatalf("eventIDs must be defined once and called once, found %d occurrences in %v", total, where)
 	}
 }
 

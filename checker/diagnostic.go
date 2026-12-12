@@ -292,6 +292,27 @@ func (c *evalCtx) causeRollback(mark int) {
 	s.list = s.list[:mark]
 }
 
+// reportCauseFor is reportCause for a cause about a set of occurrences: it adds
+// their ids. The id list is built here, and only here, so a read that succeeds
+// never pays for it.
+func (c *evalCtx) reportCauseFor(cs cause, events []*Event) {
+	if cs.observed != nil {
+		cs.observed.EventIDs = eventIDs(events)
+	}
+	c.reportCause(cs)
+}
+
+// eventIDs lists the occurrences that took part in a read. Its only caller is
+// reportCauseFor: building ids on every read would make an any(...) over many
+// events quadratic, so this must not move onto a hot path.
+func eventIDs(events []*Event) []string {
+	ids := make([]string, 0, len(events))
+	for _, e := range events {
+		ids = append(ids, e.ID)
+	}
+	return ids
+}
+
 // reportCause records a cause found while reading a value, filling in the scope
 // the context is evaluating. A nil context or sink is ignored, so readers that do
 // not care about causes pay nothing.
