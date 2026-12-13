@@ -50,22 +50,22 @@ const (
 
 // Dependency is one thing a check needs.
 type Dependency struct {
-	Kind   DepKind
-	Event  string   // DepEvent / DepField / DepFact / DepOrdering
-	Path   []string // DepField / DepFact / DepUnresolved
-	Name   string   // DepFact / DepPredicate
-	Via    []string // predicate chain this dependency arrived through, if any
-	Origin Origin
+	Kind   DepKind  `json:"kind"`
+	Event  string   `json:"event,omitempty"` // DepEvent / DepField / DepFact / DepOrdering
+	Path   []string `json:"path,omitempty"`  // DepField / DepFact / DepUnresolved
+	Name   string   `json:"name,omitempty"`  // DepFact / DepPredicate
+	Via    []string `json:"via,omitempty"`   // predicate chain this dependency arrived through, if any
+	Origin Origin   `json:"origin"`
 	// ErrObject marks a field read from the event's error object rather than its
 	// data.
-	ErrObject bool
+	ErrObject bool `json:"err_object,omitempty"`
 	// NeedsClosure is true when the operator behind this dependency consults the
 	// scope's completion.
-	NeedsClosure bool
+	NeedsClosure bool `json:"needs_closure,omitempty"`
 	// Ambiguity is non-empty when the attribution itself is uncertain. A reader
 	// must treat this as information, not as an error: a contract written
 	// against events named "a.b" is genuinely ambiguous without evidence.
-	Ambiguity string
+	Ambiguity string `json:"ambiguity,omitempty"`
 }
 
 // depKindRank gives each kind a fixed ordinal. Output order must not depend on
@@ -110,37 +110,37 @@ func (d Dependency) String() string {
 
 // CheckDeps is one rule's or invariant's dependency set.
 type CheckDeps struct {
-	ID   string
-	Kind string // "rule" | "invariant"
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // "rule" | "invariant"
 	// Prim is the invariant primitive (requires, forbids, ...) or "rule".
-	Prim string
+	Prim string `json:"primitive"`
 	// NeedsClosure is true when this check cannot decide in an unterminated
 	// scope. That is true for the absence-shaped primitives, and also for any
 	// check whose expressions use an operator that counts occurrences or needs
 	// the scope to be complete (exists, count, any, followed_by, sum, extrema).
-	NeedsClosure bool
-	Deps         []Dependency
+	NeedsClosure bool         `json:"needs_closure"`
+	Deps         []Dependency `json:"deps"`
 }
 
 // UnresolvedRef names a bare path whose event attribution needs evidence.
 type UnresolvedRef struct {
-	CheckID string
-	Path    []string
-	Via     []string
+	CheckID string   `json:"check_id"`
+	Path    []string `json:"path"`
+	Via     []string `json:"via,omitempty"`
 }
 
 // ContractDeps is the whole contract's dependency model.
 type ContractDeps struct {
-	Scope      string
-	Checks     []CheckDeps
-	Facts      []Dependency
-	Predicates []Dependency
+	Scope      string       `json:"scope"`
+	Checks     []CheckDeps  `json:"checks"`
+	Facts      []Dependency `json:"facts"`
+	Predicates []Dependency `json:"predicates"`
 	// ByEvent maps an event name to the check ids that depend on it.
-	ByEvent map[string][]string
+	ByEvent map[string][]string `json:"by_event"`
 	// Unresolved lists bare paths that cannot be attributed without evidence.
 	// Its presence is the signal that a dependency list is incomplete by
 	// construction rather than by bug.
-	Unresolved []UnresolvedRef
+	Unresolved []UnresolvedRef `json:"unresolved"`
 }
 
 // AnalyzeContract builds the static dependency model.

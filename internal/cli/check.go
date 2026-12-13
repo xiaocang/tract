@@ -26,6 +26,7 @@ type checkOptions struct {
 	svgPath      string
 	dialectDir   string
 	dryRun       bool
+	explain      bool
 	// formatsJSON selects the machine-readable document instead of the human
 	// report. Both carry the same verdicts and return the same exit code.
 	formatsJSON bool
@@ -54,15 +55,17 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 			continue
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
-		if name == "--dry-run" || name == "--show-values" {
+		if name == "--dry-run" || name == "--show-values" || name == "--explain" {
 			if hasValue || seen[name] {
 				return nil, fmt.Errorf("flag %q takes no value and may only be given once\n%s", name, usage)
 			}
 			seen[name] = true
 			if name == "--dry-run" {
 				out.dryRun = true
-			} else {
+			} else if name == "--show-values" {
 				out.showValues = true
+			} else {
+				out.explain = true
 			}
 			continue
 		}
@@ -111,8 +114,8 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 			}
 		}
 	}
-	if out.dryRun && (len(positional) != 1 || seen["--svg"] || seen["--format"] || seen["--src-hygiene"] || seen["--show-values"]) {
-		return nil, fmt.Errorf("--dry-run requires one contract and no evidence, --svg, --format, --src-hygiene or --show-values\n%s", usage)
+	if out.dryRun && (len(positional) != 1 || seen["--svg"] || seen["--src-hygiene"] || seen["--show-values"] || out.formatsTree) {
+		return nil, fmt.Errorf("--dry-run requires one contract and no evidence, --svg, --format tree, --src-hygiene or --show-values\n%s", usage)
 	}
 	if !out.dryRun && len(positional) < 2 {
 		return nil, fmt.Errorf("check needs a contract and at least one evidence file\n%s", usage)

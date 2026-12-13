@@ -146,7 +146,7 @@ rules:
 		case map[string]any:
 			out := make(map[string]any, len(x))
 			for k, val := range x {
-				if k == "Origin" {
+				if k == "origin" {
 					continue
 				}
 				out[k] = strip(val)

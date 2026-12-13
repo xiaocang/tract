@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/xiaocang/tract/checker"
+	"github.com/xiaocang/tract/internal/analysis"
 	"github.com/xiaocang/tract/internal/dialect"
 	"github.com/xiaocang/tract/internal/graph"
 	"github.com/xiaocang/tract/internal/lint"
@@ -20,8 +21,8 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>] [--show-values]
-  tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>] [--show-values] [--explain]
+  tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>] [--format <text|json>] [--explain]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
 
@@ -83,6 +84,17 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 		return 3, fmt.Errorf("contract %s: %w", options.contractPath, err)
 	}
 	if options.dryRun {
+		if options.explain || options.formatsJSON {
+			deps, err := analysis.AnalyzeContract(spec)
+			if err != nil {
+				return 3, fmt.Errorf("analyze contract: %w", err)
+			}
+			if options.formatsJSON {
+				return 0, writeDryRunJSON(output, options.contractPath, deps, options.explain)
+			}
+			writeDependencies(output, deps)
+			return 0, nil
+		}
 		fmt.Fprintf(output, "contract %s is valid\n", options.contractPath)
 		return 0, nil
 	}
@@ -115,14 +127,30 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 				return 3, fmt.Errorf("evidence %s: %w", path, err)
 			}
 		}
-		report, err := checker.CheckWithOptions(spec, evidence, checker.Options{ShowValues: options.showValues})
+		report, err := checker.CheckWithOptions(spec, evidence, checker.Options{ShowValues: options.showValues, ObserveDeps: options.explain})
 		if err != nil {
 			obs.stage("tract.evidence.check", map[string]any{"index": index}, err)
 			return 3, fmt.Errorf("check %s: %w", path, err)
 		}
+		sortDiagnostics(report)
 		overlay := buildSources(evidence, anchors)
+		var explanations []scopeExplanation
+		var staticDeps *analysis.ContractDeps
+		if options.explain {
+			staticDeps, err = analysis.AnalyzeContract(spec)
+			if err != nil {
+				return 3, fmt.Errorf("analyze contract: %w", err)
+			}
+			explanations, err = explainScopes(spec, evidence, report.Observed)
+			if err != nil {
+				return 3, fmt.Errorf("analyze contract: %w", err)
+			}
+		}
 		if document != nil {
-			document.Evidence = append(document.Evidence, evidenceCheckFor(path, report))
+			entry := evidenceCheckFor(path, report)
+			entry.Dependencies = staticDeps
+			entry.Explanations = explanations
+			document.Evidence = append(document.Evidence, entry)
 		} else {
 			if len(options.evidencePath) > 1 {
 				fmt.Fprintf(output, "evidence %s\n", path)
@@ -131,6 +159,14 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 				writeTree(output, report, evidence, overlay, spec)
 			} else {
 				writeReport(output, report, evidence)
+			}
+			if staticDeps != nil && len(explanations) == 0 {
+				writeDependencies(output, staticDeps)
+			}
+			for _, explanation := range explanations {
+				fmt.Fprintf(output, "scope %s:\n", explanation.Scope)
+				writeDependencies(output, explanation.Dependencies)
+				writeObserved(output, explanation.Observed)
 			}
 		}
 		if report.Code == 1 || (report.Code == 2 && code == 0) {
@@ -193,6 +229,11 @@ func writeVerdicts(output io.Writer, report *checker.Report) {
 			fmt.Fprintf(output, ": %s", verdict.Reason)
 		}
 		fmt.Fprintln(output)
+		if verdict.Status != checker.Pass {
+			for _, diagnostic := range verdict.Diagnostics {
+				writeDiagnostic(output, diagnostic)
+			}
+		}
 	}
 }
 
@@ -235,13 +276,15 @@ func newCheckDocument(contract string, evidence int) *checkDocument {
 // always arrays so a reader never has to distinguish an empty result from an
 // omitted field.
 type evidenceCheck struct {
-	Path           string            `json:"path"`
-	Scope          string            `json:"scope"`
-	Code           int               `json:"code"`
-	Events         int               `json:"events"`
-	Scopes         int               `json:"scopes"`
-	MissingClosure []string          `json:"missing_closure"`
-	Rules          []checker.Verdict `json:"rules"`
+	Path           string                 `json:"path"`
+	Scope          string                 `json:"scope"`
+	Code           int                    `json:"code"`
+	Events         int                    `json:"events"`
+	Scopes         int                    `json:"scopes"`
+	MissingClosure []string               `json:"missing_closure"`
+	Rules          []checker.Verdict      `json:"rules"`
+	Dependencies   *analysis.ContractDeps `json:"dependencies,omitempty"`
+	Explanations   []scopeExplanation     `json:"explanations,omitempty"`
 }
 
 func evidenceCheckFor(path string, report *checker.Report) evidenceCheck {

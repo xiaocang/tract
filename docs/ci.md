@@ -113,6 +113,13 @@ tract check --dry-run contracts/service.tract.yaml --dialect-dir contracts/diale
 
 This loads and desugars the contract and validates it with the same parser as
 `tract check`; it does not evaluate rules or produce a verdict.
+Add `--explain` to list the contract's static dependencies, or combine it with
+`--format json` to receive the dependency model as JSON. A normal
+`tract check contract.tract.yaml evidence.jsonl --explain` also marks dependencies
+observed during that run. `static` means the run did not record a read; it does
+not prove that the dependency was irrelevant. Observed paths and event names are
+reported without business values; `--show-values` explicitly enables values in
+diagnostics. An unresolved path or an ambiguity remains visible in the output.
 
 `tract lint` applies a fixed rule set. Errors: no uppercase RFC 2119 keyword,
 a vague term such as `properly` or `适当`, an `applies_to` field, a missing or
