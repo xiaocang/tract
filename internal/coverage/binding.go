@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/xiaocang/tract/internal/lint"
+	"gopkg.in/yaml.v3"
 )
 
 type Reference struct {
@@ -85,26 +87,30 @@ func LoadBindings(behaviorPaths, contractPaths []string) ([]Behavior, map[string
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("contract %s: %w", contract, err)
 		}
-		refs, err := lint.ParseReferences(contract, data)
-		if err != nil {
-			return nil, nil, nil, err
+		var metadata struct {
+			BehaviorRef []string `yaml:"behavior_ref"`
+		}
+		if err := yaml.Unmarshal(data, &metadata); err != nil {
+			return nil, nil, nil, fmt.Errorf("contract %s: %w", contract, err)
 		}
 		seen := map[Behavior]bool{}
-		for _, ref := range refs {
-			if ref.File == "" || ref.Rule == "" {
-				return nil, nil, nil, fmt.Errorf("contract %s: invalid behavior_ref %q", contract, ref.Raw)
+		for _, raw := range metadata.BehaviorRef {
+			file, rule, _ := strings.Cut(raw, "#")
+			file, rule = strings.TrimSpace(file), strings.TrimSpace(rule)
+			if file == "" || rule == "" {
+				return nil, nil, nil, fmt.Errorf("contract %s: invalid behavior_ref %q", contract, raw)
 			}
-			path := ref.File
+			path := file
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(filepath.Dir(contract), path)
 			}
 			canonical, err := identity(path)
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: %w", contract, ref.Raw, err)
+				return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: %w", contract, raw, err)
 			}
 			info, err := os.Stat(canonical)
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: %w", contract, ref.Raw, err)
+				return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: %w", contract, raw, err)
 			}
 			for previous, previousInfo := range fileInfos {
 				if os.SameFile(previousInfo, info) {
@@ -119,7 +125,7 @@ func LoadBindings(behaviorPaths, contractPaths []string) ([]Behavior, map[string
 			if !loaded {
 				items, err := loadBehavior(canonical)
 				if err != nil {
-					return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: %w", contract, ref.Raw, err)
+					return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: %w", contract, raw, err)
 				}
 				ids = map[string]bool{}
 				for _, item := range items {
@@ -127,10 +133,10 @@ func LoadBindings(behaviorPaths, contractPaths []string) ([]Behavior, map[string
 				}
 				cache[canonical] = ids
 			}
-			if !ids[ref.Rule] {
-				return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: rule does not exist", contract, ref.Raw)
+			if !ids[rule] {
+				return nil, nil, nil, fmt.Errorf("contract %s: behavior_ref %q: rule does not exist", contract, raw)
 			}
-			item := Behavior{File: canonical, ID: ref.Rule}
+			item := Behavior{File: canonical, ID: rule}
 			if seen[item] {
 				continue
 			}
@@ -138,7 +144,7 @@ func LoadBindings(behaviorPaths, contractPaths []string) ([]Behavior, map[string
 			if universe[item] {
 				bindings[contract] = append(bindings[contract], item)
 			} else {
-				excluded = append(excluded, Reference{Contract: contract, File: canonical, ID: ref.Rule})
+				excluded = append(excluded, Reference{Contract: contract, File: canonical, ID: rule})
 			}
 		}
 	}

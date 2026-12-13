@@ -69,6 +69,55 @@ func TestCoverageInputMatrixAndExecution(t *testing.T) {
 	}
 }
 
+func TestCoverageMergedBehaviorReferences(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, contents string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	behavior := write("behavior.yaml", "spec: tract-behavior/0.1\nkind: behavior\nrules:\n  - id: response\n    description: The system MUST respond.\n")
+	evidence := write("evidence.jsonl", `{"type":"meta","spec":"tract-evidence/0.1","run_id":"r","sdk":"test","ts":0}
+{"type":"event","id":"s","seq":1,"name":"job","kind":"scope","trace_id":"t","scope_id":"s"}
+{"type":"event","id":"done","parent_id":"s","seq":2,"name":"job.done","kind":"emit","trace_id":"t","scope_id":"s"}
+{"type":"close","complete":true,"pending_async":0,"trace_id":"t","scope_id":"s"}
+`)
+	for _, test := range []struct {
+		name     string
+		metadata string
+		code     int
+	}{
+		{"merged valid", "<<: {behavior_ref: [behavior.yaml#response]}", 0},
+		{"merged missing rule", "<<: {behavior_ref: [behavior.yaml#missing]}", 3},
+		{"explicit override", "<<: {behavior_ref: [behavior.yaml#missing]}\nbehavior_ref: [behavior.yaml#response]", 0},
+		{"explicit invalid override", "<<: {behavior_ref: [behavior.yaml#response]}\nbehavior_ref: [behavior.yaml#missing]", 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			contract := write("contract.yaml", "spec: tract/0.1\nscope: job\n"+test.metadata+"\ninvariants:\n  - id: done\n    requires: [job.done]\n")
+			var output bytes.Buffer
+			code, err := Run([]string{"coverage", "--format", "json", "--behavior", behavior, "--contract", contract, "--evidence", evidence}, &output)
+			if code != test.code || (err != nil) != (test.code == 3) {
+				t.Fatalf("code=%d err=%v output=%s", code, err, output.String())
+			}
+			if test.code == 3 {
+				if !strings.Contains(err.Error(), "missing") || output.Len() != 0 {
+					t.Fatalf("invalid reference: err=%v output=%s", err, output.String())
+				}
+				return
+			}
+			var document coverageDocument
+			if err := json.Unmarshal(output.Bytes(), &document); err != nil {
+				t.Fatal(err)
+			}
+			if len(document.Behaviors) != 1 || string(document.Behaviors[0].State) != "VERIFIED" {
+				t.Fatalf("wrong state: %s", output.String())
+			}
+		})
+	}
+}
+
 func TestCoverageRejectsBadFormat(t *testing.T) {
 	var output bytes.Buffer
 	code, err := Run([]string{"coverage", "--format", "tree"}, &output)
