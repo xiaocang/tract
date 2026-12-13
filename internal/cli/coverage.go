@@ -216,6 +216,9 @@ func coverageCommand(args []string, output io.Writer) (int, error) {
 			if !report.Matched {
 				fmt.Fprintf(&text, "unrouted evidence %s for %s\n", report.Evidence, report.Contract)
 			}
+			for _, scopeID := range report.Report.ClosureMissing {
+				fmt.Fprintf(&text, "missing closure: contract=%s evidence=%s run=%s scope=%s\n", report.Contract, report.Evidence, report.RunID, scopeID)
+			}
 		}
 		written, err := io.WriteString(output, text.String())
 		if err != nil {

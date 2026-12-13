@@ -218,6 +218,13 @@ func TestCoverageKeepsFailureAndInsufficientAcrossShards(t *testing.T) {
 			if string(document.Behaviors[0].State) != test.state || document.Metrics.Execution.Numerator != 1 {
 				t.Fatalf("wrong state or execution metric: %s", output.String())
 			}
+			if test.name == "unclosed but present" {
+				var text bytes.Buffer
+				textCode, textErr := Run([]string{"coverage", "--behavior", behavior, "--contract", contract, "--evidence", pass, "--evidence", test.shard}, &text)
+				if textCode != 0 || textErr != nil || !strings.Contains(text.String(), "VERIFIED") || !strings.Contains(text.String(), "missing closure:") || !strings.Contains(text.String(), "run=unclosed-pass scope=s") {
+					t.Fatalf("missing closure fact lost: code=%d err=%v output=%s", textCode, textErr, text.String())
+				}
+			}
 		})
 	}
 }
