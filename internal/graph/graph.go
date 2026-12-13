@@ -28,11 +28,11 @@ type SourceKey struct {
 // backfill). Keeping it per file means two evidence files can never collide on
 // the same scope_id/event_id.
 type Input struct {
-	Path     string
-	Evidence *checker.Evidence
-	Report   *checker.Report
-	Contract *checker.Contract
-	Sources  map[SourceKey]*checker.Source
+	Path         string
+	Evidence     *checker.Evidence
+	Report       *checker.Report
+	Contract     *checker.Contract
+	Sources      map[SourceKey]*checker.Source
 	EmptyMessage string
 }
 
