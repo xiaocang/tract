@@ -358,6 +358,8 @@ The exit codes are the same in every format, so a script can branch on the code 
 
 `tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|tree|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect`, and any `anchors` it validates, is loaded even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
 
+For multiple contracts, use repeated `--contract <path>` and `--evidence <path>` arguments. Each input file is checked independently against contracts whose root scope it contains; raw reports for other files remain available in JSON with `matched: false`. If no file contains a contract's scope, the batch is insufficient. Repeated files and repeated `(run_id, scope_id)` across files are input errors, including when trace IDs differ; separate runs with the same scope ID remain independent. Batch results use `--format text` or `--format json`, and accept `--dialect-dir` and `--show-values`. Exit codes are 0 for all PASS, 1 for any FAIL, 2 for insufficiency without FAIL, and 3 for an input or execution error.
+
 ## Appendix A. Source anchors (compatibility)
 
 This appendix is normative. It records the `anchors` and `anchor_pattern` mechanism, which remains supported so that contracts written before native `event.src` keep running unchanged. A new contract should carry a native `event.src` on each emitted event and rely on `tract check --src-hygiene` (§6) instead of reaching for anchors.
@@ -369,3 +371,38 @@ Omitting `anchor_pattern` in a dialect inherits `^(?P<file>.+?)::(?P<func>.+?)(?
 Every anchor value must be a string: `anchors: { work: true }` is rejected instead of being coerced to text. `anchors` needs a `dialect`, and the JSON Schema and the checker both reject `anchors` without one, even when the mapping is empty.
 
 `anchors` is an overlay, not a checker input: dropping every anchor from a contract may change what the SVG displays but never changes an exit code, a verdict or a `--format json` document.
+## Behavior coverage
+
+`tract coverage` reports coverage of the explicitly supplied behavior files:
+
+```sh
+tract coverage --behavior order.behavior.yaml \
+  --contract order.tract.yaml --evidence shard.jsonl --format json
+```
+
+Repeat each input option to provide more files. Every `behavior_ref` is
+validated, including references outside the supplied behavior files; valid
+external references are listed separately and do not expand the denominator.
+The binding is contract-wide: all rules and invariants in a referenced contract
+are obligations for each behavior it references. This does not imply a
+check-level relationship.
+
+Each behavior is classified as `UNBOUND`, `VIOLATED`, `INSUFFICIENT`,
+`UNEXERCISED`, or `VERIFIED`. Failures take precedence over insufficient
+evidence and unexercised checks. A check must execute in at least one matching
+scope; a passing check does not satisfy a different check. An actual failure or
+evidence gap in any relevant scope remains visible even when another scope
+passes. With no evidence, bound behaviors are insufficient.
+
+Binding is bound behaviors divided by all supplied behavior rules. Execution
+is bound behaviors whose every obligation executed divided by bound behaviors;
+an executed check need not pass. Verification is verified behaviors divided
+by bound behaviors. A zero denominator produces `null` in JSON and `n/a` in
+text. Reports retain per-file checker results, including missing closure and
+unrouted evidence; the explicitly supplied files do not establish that every
+expected shard was supplied.
+
+Exit codes are 0 when every behavior is verified, 1 for any violation, 2 for
+any unbound, unexercised, or insufficient behavior without a violation, and 3
+for invalid inputs or execution errors. Errors take precedence over verdicts.
+The existing single-contract `check` behavior is unchanged.

@@ -22,7 +22,9 @@ import (
 const usage = `usage:
   tract -version
   tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>] [--show-values] [--explain]
+  tract check --contract <contract.tract.yaml>... --evidence <evidence.jsonl>... [--dialect-dir <dir>] [--format <text|json>] [--show-values]
   tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>] [--format <text|json>] [--explain]
+  tract coverage --behavior <behavior.yaml>... [--contract <contract.tract.yaml>...] [--evidence <evidence.jsonl>...] [--dialect-dir <dir>] [--format <text|json>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...`
 
@@ -50,7 +52,13 @@ func runWithObserver(args []string, output io.Writer, obs *stageObserver) (int, 
 		obs.begin("tract.check.run", map[string]any{
 			"has_dialect": false, "has_anchors": false, "has_svg": false, "has_dialect_dir": false, "evidence_count": 0,
 		})
-		code, err := checkCommand(args[1:], output, obs)
+		var code int
+		var err error
+		if isBatchCheck(args[1:]) {
+			code, err = batchCheckCommand(args[1:], output, obs)
+		} else {
+			code, err = checkCommand(args[1:], output, obs)
+		}
 		obs.end(code)
 		return code, err
 	case "lint":
@@ -58,6 +66,8 @@ func runWithObserver(args []string, output io.Writer, obs *stageObserver) (int, 
 		code, err := lintCommand(args[1:], output, obs)
 		obs.end(code)
 		return code, err
+	case "coverage":
+		return coverageCommand(args[1:], output)
 	case "graph":
 		obs.begin("tract.graph.run", map[string]any{"evidence_count": 0})
 		code, err := graphCommand(args[1:], output, obs)
