@@ -168,7 +168,7 @@ Source traceability is carried by a native `event.src` on each emitted event, an
 
 A contract and a dialect file are each exactly one YAML document. A second document is a contract or configuration error (exit code `3`) rather than silently ignored, including when the desugar pass re-encodes the contract. `dialect` must be a string: `dialect: 123` is rejected instead of being coerced to text. Anchor value typing and the `anchors`-requires-`dialect` rule stay in [Appendix A](#appendix-a-source-anchors-compatibility), where they remain normative.
 
-`behavior_ref` links an executable contract to the prose it implements without letting the prose decide anything. Each entry names a behavior contract file and one rule id in it, separated by `#`, resolved relative to the executable contract. `tract check` and `tract graph` ignore the field entirely: the same contract and evidence produce the same exit code, the same verdicts and the same `--format json` document with or without it. `tract lint` is the only reader, and it is strict in three distinct ways, because a typo in an early path and a renamed rule send the reader to different files:
+`behavior_ref` links an executable contract to the prose it implements without letting the prose decide anything. Each entry names a behavior contract file and one rule id in it, separated by `#`, resolved relative to the executable contract. `tract check` and `tract graph` ignore the field: the same contract and evidence produce the same exit code, verdicts and JSON check report with or without it. `tract lint` validates references, and `tract coverage` validates and uses them to bind behaviors to executable contracts. The linter distinguishes three reference errors:
 
 | Code | Meaning |
 | --- | --- |
@@ -332,6 +332,15 @@ The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands wri
               "status": "FAIL",
               "reason": "scope checkout_b: required event \"exit.zero\" never appeared"
             }
+          ],
+          "diagnostics": [
+            {
+              "code": "EVENT_ABSENT",
+              "scope_id": "checkout_b",
+              "trace_id": "trace-2",
+              "event": "exit.zero",
+              "message": "scope checkout_b: required event \"exit.zero\" never appeared"
+            }
           ]
         }
       ]
@@ -349,6 +358,7 @@ The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands wri
 | `evidence[].code` | That file's own exit code; `code` at the root is the most severe across files. |
 | `rules[].scope_id`, `rules[].trace_id` | The first scope that broke the check, not the first selected scope. Absent when nothing broke it. |
 | `rules[].violations` | Every scope that broke the check, each with the reason recorded for that scope. Present only on `FAIL`. |
+| `rules[].diagnostics` | Structured reasons, including a `code` and `message`, with scope, trace, event, path or expression when available. Observed business values are omitted by default; `--show-values` opts in. |
 | `rules[].scopes` | This rule's or invariant's result in every selected scope, in contract order. Omitted when no scope was considered. See `state` below. |
 | `rules[].scopes[].state` | `evaluated` (the primitive ran; `status` is set), `not_matched` (`when` was readable and false, or the branch was preempted but does not apply), `preempted` (`when` held or could not be decided after `hit_policy: first` selected an earlier branch), or `unevaluable` (the evidence could not decide `when`). Every state but `evaluated` is an unchecked scope, not a pass. |
 | `rules[].scopes[].policy_violation` | A scope-wide hit-policy conflict, with its scope, trace, and reason. It is present on every rule affected by a `unique` conflict, including rules whose `when` did not match. |
@@ -356,7 +366,7 @@ The linter accepts `tract lint [--strict] <behavior.yaml>...`. Both commands wri
 
 The exit codes are the same in every format, so a script can branch on the code and read the document only when it needs to know which rule and which scope to look at. Every exit code `3` case writes no document: a usage error, an invalid contract, unreadable evidence, or a failed `--svg` write reports on stderr instead. The document is only written once the whole command has succeeded, so its root `code` is always the exit code the process returns.
 
-`tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|tree|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect`, and any `anchors` it validates, is loaded even without `--svg`, so `check` never accepts a contract it cannot desugar. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
+`tract check` takes its contract first and then one or more evidence files, with `--svg <path>`, `--dialect-dir <dir>` and `--format <text|tree|json>` allowed in any position and in either `--flag value` or `--flag=value` form. A missing value, a blank value, an unknown flag and a repeated flag are usage errors. A declared `dialect`, and any `anchors` it validates, is loaded even without `--svg`, so `check` never accepts a contract it cannot desugar. `--dry-run --explain` reports static dependencies; with evidence, `--explain` also marks dependencies observed during evaluation. An observed read is not proof that it caused a verdict. `tract graph` stays in pure evidence mode: it takes evidence files and `-o <graph.svg>` only, and never reads a contract or a dialect.
 
 For multiple contracts, use repeated `--contract <path>` and `--evidence <path>` arguments. Each input file is checked independently against contracts whose root scope it contains; raw reports for other files remain available in JSON with `matched: false`. If no file contains a contract's scope, the batch is insufficient. Repeated files and repeated `(run_id, scope_id)` across files are input errors, including when trace IDs differ; separate runs with the same scope ID remain independent. Batch results use `--format text` or `--format json`, and accept `--dialect-dir` and `--show-values`. Exit codes are 0 for all PASS, 1 for any FAIL, 2 for insufficiency without FAIL, and 3 for an input or execution error.
 

@@ -26,6 +26,23 @@ Use this workflow when a change affects behavior covered by a tract contract.
    or extend a focused test if the required scenario did not run. Rerun the test
    and check the fresh evidence.
 
+For JSON output, inspect each verdict's structured `diagnostics` for its reason
+code and available scope, trace, event, field path, or expression. Use
+`tract check --dry-run --explain path/to/contract.tract.yaml` to inspect
+dependencies without evidence; add `--explain` to a check with evidence to see
+reads observed during evaluation. An observed read is not proof of causation.
+Values remain hidden by default; use `--show-values` only when appropriate for
+the evidence and report destination.
+
+For several contracts or evidence shards, use repeated `--contract` and
+`--evidence` flags with `tract check`. Do not duplicate a `(run_id, scope_id)`
+across evidence files; the batch rejects it. To inspect behavior coverage, use
+`tract coverage --behavior ... --contract ... --evidence ...`: a binding covers
+the whole executable contract, not a specific check. Coverage exit `2` includes
+unbound and unexercised behavior as well as insufficient evidence. Consult
+[coverage states and metrics](../docs/spec.md#behavior-coverage) before
+deciding whether to add a binding, test, or instrumentation.
+
 Use the exit code for automation and read the report for diagnosis. Keep the
 recording tied to actual test execution. If a blocker prevents rerunning the
 loop, report the last exit code and the blocker.

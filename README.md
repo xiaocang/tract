@@ -99,6 +99,30 @@ $ echo $?
 The samples are static demonstration data. The Go tests also execute the CLI
 and check recorded verdicts and exit codes.
 
+## Diagnose and measure behavior
+
+Use `tract check --dry-run --explain examples/order.tract.yaml` to inspect
+static dependencies before collecting evidence. Add `--explain` to a check
+with evidence to see which dependencies were observed. Observed means read
+during evaluation, not necessarily responsible for the verdict. JSON check
+reports include structured `diagnostics`; values are hidden unless
+`--show-values` is supplied.
+
+For several contracts and recordings, repeat `--contract` and `--evidence`:
+
+```sh
+tract check --contract examples/order.tract.yaml \
+  --evidence examples/order-all.jsonl --format json
+tract coverage --behavior examples/order.behavior.yaml \
+  --contract examples/order.tract.yaml --evidence examples/order-all.jsonl
+```
+
+Batch checks route evidence by root scope and reject duplicate scope identities
+across shards. Coverage binds behavior rules to entire executable contracts and
+reports binding, execution, and verification separately. The coverage example
+exits `2`: one behavior is verified and three are unbound. See
+[batch checks and coverage](docs/spec.md#behavior-coverage).
+
 ## Check a real rule
 
 This contract checks tract's own behavior: when a run reports `PASS`, it must

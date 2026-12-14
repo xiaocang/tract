@@ -120,6 +120,28 @@ observed during that run. `static` means the run did not record a read; it does
 not prove that the dependency was irrelevant. Observed paths and event names are
 reported without business values; `--show-values` explicitly enables values in
 diagnostics. An unresolved path or an ambiguity remains visible in the output.
+JSON verdicts also contain structured `diagnostics` with a reason code and
+available location fields; consumers should use these fields rather than parse
+the human-readable reason.
+
+For multi-contract checks or behavior coverage, invoke the CLI directly. The
+root composite action above accepts one contract and one evidence path per
+step; its inputs do not expose batch checking or coverage:
+
+```sh
+tract check --contract examples/order.tract.yaml \
+  --evidence examples/order-all.jsonl --format json
+tract coverage --behavior examples/order.behavior.yaml \
+  --contract examples/order.tract.yaml --evidence examples/order-all.jsonl \
+  --format json
+```
+
+Repeat the input flags for multiple files. Batch checking rejects duplicate
+`(run_id, scope_id)` identities across evidence files. Coverage exits `2` for
+unbound, unexercised or insufficient behaviors, so CI should handle that result
+explicitly. These examples use repository fixtures; replace their paths in your
+own workflow. See [behavior coverage](spec.md#behavior-coverage) for states,
+metrics, and input errors.
 
 `tract lint` applies a fixed rule set. Errors: no uppercase RFC 2119 keyword,
 a vague term such as `properly` or `适当`, an `applies_to` field, a missing or
