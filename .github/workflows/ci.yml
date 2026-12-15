@@ -24,6 +24,9 @@ jobs:
           printf '#!/usr/bin/env bash\nexit 99\n' > "$RUNNER_TEMP/no-unzip/unzip"
           chmod +x "$RUNNER_TEMP/no-unzip/unzip"
           export PATH="$RUNNER_TEMP/no-unzip:$PATH"
+          status=0
+          unzip || status=$?
+          test "$status" -eq 99
           bash scripts/prepare-action-tract.sh
           grep -qx 'runner-path=download' "$GITHUB_OUTPUT"
           binary=$(sed -n 's/^binary=//p' "$GITHUB_OUTPUT")
