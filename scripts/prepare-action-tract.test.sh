@@ -43,6 +43,45 @@ grep -qx 'runner-path=download' "$GITHUB_OUTPUT"
 binary=$(sed -n 's/^binary=//p' "$GITHUB_OUTPUT")
 test "$("$binary" --version)" = 1.2.3
 
+# GNU sha256sum prefixes a backslash when an argument contains one. Exercise
+# the Windows archive branch with that output behavior on any CI host.
+cat > "$work/bin/sha256sum" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$#" -eq 0 ]; then
+  shasum -a 256
+else
+  digest=$(shasum -a 256 < "$1")
+  case "$1" in *\\*) printf '\\' ;; esac
+  printf '%s  %s\n' "${digest%% *}" "$1"
+fi
+SCRIPT
+chmod +x "$work/bin/sha256sum"
+cp "$work/content/tract" "$work/content/tract.exe"
+(cd "$work/content" && zip -q "$work/assets/tract_1.2.3_windows_amd64.zip" tract.exe)
+(cd "$work/assets" && shasum -a 256 tract_1.2.3_windows_amd64.zip > checksums.txt)
+mkdir -p "$work/windows\\temp"
+export RUNNER_OS=Windows RUNNER_TEMP="$work/windows\\temp"
+: > "$GITHUB_OUTPUT"
+bash "$root/scripts/prepare-action-tract.sh"
+grep -qx 'runner-path=download' "$GITHUB_OUTPUT"
+binary=$(sed -n 's/^binary=//p' "$GITHUB_OUTPUT")
+test "$("$binary" --version)" = 1.2.3
+
+: > "$GITHUB_OUTPUT"
+printf 'broken' >> "$work/assets/tract_1.2.3_windows_amd64.zip"
+if bash "$root/scripts/prepare-action-tract.sh"; then
+  echo 'Corrupt Windows release was accepted' >&2
+  exit 1
+fi
+if grep -q '^runner-path=' "$GITHUB_OUTPUT"; then
+  echo 'Corrupt Windows release must not fall back to building' >&2
+  exit 1
+fi
+rm "$work/bin/sha256sum"
+export RUNNER_OS=Linux RUNNER_TEMP="$work"
+(cd "$work/assets" && shasum -a 256 tract_1.2.3_linux_amd64.tar.gz > checksums.txt)
+
 : > "$GITHUB_OUTPUT"
 export TRACT_ACTION_REF=v1
 bash "$root/scripts/prepare-action-tract.sh"
