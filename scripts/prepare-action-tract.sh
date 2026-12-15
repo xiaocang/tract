@@ -39,7 +39,15 @@ if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$actual" != "$expected" ]; then
   exit 1
 fi
 if [ "$os" = windows ]; then
-  unzip -p "$work/$archive" "$binary" > "$work/$binary"
+  if [ -n "${SYSTEMROOT:-${SystemRoot:-}}" ] && [ -f "${SYSTEMROOT:-${SystemRoot:-}}/System32/tar.exe" ]; then
+    if ! "${SYSTEMROOT:-${SystemRoot:-}}/System32/tar.exe" -xOf "$work/$archive" "$binary" > "$work/$binary"; then
+      echo "::error::Tract release extraction failed" >&2
+      exit 1
+    fi
+  elif ! unzip -p "$work/$archive" "$binary" > "$work/$binary"; then
+    echo "::error::Tract release extraction failed" >&2
+    exit 1
+  fi
 else
   tar -xOzf "$work/$archive" "$binary" > "$work/$binary"
 fi

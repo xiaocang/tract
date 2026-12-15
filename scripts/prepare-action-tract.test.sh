@@ -61,12 +61,40 @@ cp "$work/content/tract" "$work/content/tract.exe"
 (cd "$work/content" && zip -q "$work/assets/tract_1.2.3_windows_amd64.zip" tract.exe)
 (cd "$work/assets" && shasum -a 256 tract_1.2.3_windows_amd64.zip > checksums.txt)
 mkdir -p "$work/windows\\temp"
+mkdir -p "$work/Windows Root/System32"
+cat > "$work/Windows Root/System32/tar.exe" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'called\n' >> "$TAR_CALLS"
+test "$1" = -xOf
+unzip -p "$2" "$3"
+SCRIPT
+chmod +x "$work/Windows Root/System32/tar.exe"
+export SYSTEMROOT="$work/Windows Root" TAR_CALLS="$work/tar-calls"
 export RUNNER_OS=Windows RUNNER_TEMP="$work/windows\\temp"
 : > "$GITHUB_OUTPUT"
 bash "$root/scripts/prepare-action-tract.sh"
+grep -qx called "$TAR_CALLS"
 grep -qx 'runner-path=download' "$GITHUB_OUTPUT"
 binary=$(sed -n 's/^binary=//p' "$GITHUB_OUTPUT")
 test "$("$binary" --version)" = 1.2.3
+
+# Systems without the Windows tar retain the unzip path.
+real_unzip=$(command -v unzip)
+cat > "$work/bin/unzip" <<'SCRIPT'
+#!/usr/bin/env bash
+printf 'called\n' >> "$UNZIP_CALLS"
+exec "$REAL_UNZIP" "$@"
+SCRIPT
+chmod +x "$work/bin/unzip"
+export REAL_UNZIP="$real_unzip" UNZIP_CALLS="$work/unzip-calls"
+unset SYSTEMROOT SystemRoot
+: > "$GITHUB_OUTPUT"
+bash "$root/scripts/prepare-action-tract.sh"
+grep -qx called "$UNZIP_CALLS"
+grep -qx 'runner-path=download' "$GITHUB_OUTPUT"
+rm "$work/bin/unzip"
+export SYSTEMROOT="$work/Windows Root"
 
 : > "$GITHUB_OUTPUT"
 printf 'broken' >> "$work/assets/tract_1.2.3_windows_amd64.zip"
@@ -76,6 +104,30 @@ if bash "$root/scripts/prepare-action-tract.sh"; then
 fi
 if grep -q '^runner-path=' "$GITHUB_OUTPUT"; then
   echo 'Corrupt Windows release must not fall back to building' >&2
+  exit 1
+fi
+# Even a checksum-valid archive must fail if the requested executable is absent.
+(cd "$work/content" && zip -q "$work/assets/missing.zip" tract)
+cp "$work/assets/missing.zip" "$work/assets/tract_1.2.3_windows_amd64.zip"
+(cd "$work/assets" && shasum -a 256 tract_1.2.3_windows_amd64.zip > checksums.txt)
+: > "$GITHUB_OUTPUT"
+if bash "$root/scripts/prepare-action-tract.sh"; then
+  echo 'Windows release without executable was accepted' >&2
+  exit 1
+fi
+if grep -q '^runner-path=' "$GITHUB_OUTPUT"; then
+  echo 'Missing executable must not fall back to building' >&2
+  exit 1
+fi
+printf 'not a zip' > "$work/assets/tract_1.2.3_windows_amd64.zip"
+(cd "$work/assets" && shasum -a 256 tract_1.2.3_windows_amd64.zip > checksums.txt)
+: > "$GITHUB_OUTPUT"
+if bash "$root/scripts/prepare-action-tract.sh"; then
+  echo 'Malformed Windows archive was accepted' >&2
+  exit 1
+fi
+if grep -q '^runner-path=' "$GITHUB_OUTPUT"; then
+  echo 'Malformed archive must not fall back to building' >&2
   exit 1
 fi
 rm "$work/bin/sha256sum"
