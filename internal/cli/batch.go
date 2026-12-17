@@ -74,7 +74,7 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 			}
 			flag := args[index]
 			index++
-			if index >= len(args) || strings.TrimSpace(args[index]) == "" || (flag == "--svg-dir" && strings.HasPrefix(args[index], "--")) {
+			if index >= len(args) || args[index] == "" || (flag == "--svg-dir" && (strings.TrimSpace(args[index]) == "" || strings.HasPrefix(args[index], "--"))) {
 				return 3, fmt.Errorf("%s requires a value", flag)
 			}
 			switch flag {

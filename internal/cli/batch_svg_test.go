@@ -354,3 +354,34 @@ func TestBatchSVGPermissions(t *testing.T) {
 	run("077")
 	run("022")
 }
+
+func TestBatchCheckAcceptsWhitespaceEvidenceFilename(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join("..", "..", "examples", "hello", "pass.jsonl")
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A relative path consisting of a single space exercises argument parsing.
+	evidence := filepath.Join(root, " ")
+	if err := os.WriteFile(evidence, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	absoluteContract, err := filepath.Abs(filepath.Join("..", "..", "examples", "hello", "hello.tract.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	var out bytes.Buffer
+	code, err := Run([]string{"check", "--contract", absoluteContract, "--evidence", " "}, &out)
+	if code != 0 || err != nil {
+		t.Fatalf("code %d: %v, %s", code, err, out.String())
+	}
+}
