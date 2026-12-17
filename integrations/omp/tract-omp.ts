@@ -261,7 +261,7 @@ function summarize(doc: Batch, rc: number, contracts: string[], evidence: string
 async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
   if (s.busy) return result("blocked", { gate: "tract_guard", message: "Verification already running" });
   s.busy = true;
-  let temp = "", phase = "tract_guard";
+  let temp = "", phase = "tract_guard", succeeded = false;
   const info: Fields = {};
   try {
     const initial = checkGuard(s, true);
@@ -278,6 +278,7 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     temp = mkdtempSync(join(tmpdir(), "tract-verify-"));
     const dir = join(temp, "evidence"), path = join(dir, "run.jsonl");
     mkdirSync(dir, { mode: 0o700 });
+    info.evidence_dir = dir;
     phase = "workload";
     const work = await run(s.root, workload, [], {
       shell: true, tail: true, signal, env: {
@@ -316,8 +317,6 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     Object.assign(info, summary);
     if (checked.rc) {
       // Preserve failed evidence for optional inspection with tract graph/check.
-      info.evidence_dir = dir;
-      temp = "";
       return result("fail", { ...info, gate: "tract_check",
         failure_class: checked.rc === 1 ? "contract_violation" : "insufficient_evidence",
         hint: checked.rc === 1 ? "Inspect the failed rule and scope. Keep the contract fixed." :
@@ -325,6 +324,8 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     }
     if (work.rc !== 0) return result("fail", { ...info, gate: "workload", failure_class: "workload_failed_despite_tract_pass" });
     if (signal?.aborted) throw new Blocked("workload", "Cancelled");
+    delete info.evidence_dir;
+    succeeded = true;
     return result("pass", { ...info, gate: "tract_check" });
   } catch (e) {
     const gate = e instanceof Blocked ? e.gate : phase;
@@ -333,7 +334,7 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     });
   } finally {
     s.busy = false;
-    if (temp) rmSync(temp, { recursive: true, force: true });
+    if (temp && (succeeded || !info.evidence_dir)) rmSync(temp, { recursive: true, force: true });
   }
 }
 

@@ -276,3 +276,17 @@ test("a running verification excludes edits and other runs, then cancellation re
     }
     assert.equal((await f.verify()).status, "pass");
   });
+
+
+test("retains recordings after invalid evidence and workload failure", async t => {
+  const f = await fixture(t);
+  const invalid = await f.verify("invalid");
+  assert.equal(invalid.gate, "tract_check");
+  assert.equal(invalid.tract_exit_code, 3);
+  assert.match(fs.readFileSync(join(invalid.evidence_dir, "run.jsonl"), "utf8"), /broken JSON/);
+  process.env.TRACT_RUN_CMD = cmd("pass") + " && exit 7";
+  const failed = await f.verify();
+  assert.equal(failed.gate, "workload");
+  assert.equal(failed.workload_exit_code, 7);
+  assert.ok(fs.existsSync(join(failed.evidence_dir, "run.jsonl")));
+});
