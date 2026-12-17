@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -256,4 +259,98 @@ func TestBatchSVGRejectsManifestHardlinkAndSymlinkToInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBatchSVGProtectsLoadedDialectFiles(t *testing.T) {
+	for _, target := range []string{"manifest", "svg"} {
+		t.Run(target, func(t *testing.T) {
+			root := t.TempDir()
+			outDir := filepath.Join(root, "out")
+			dialectDir := filepath.Join(root, "dialects")
+			if err := os.MkdirAll(dialectDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			contract := filepath.Join("..", "..", "examples", "hello", "hello.tract.yaml")
+			evidence := filepath.Join("..", "..", "examples", "hello", "pass.jsonl")
+			args := []string{"check", "--contract", contract, "--evidence", evidence, "--svg-dir", outDir, "--dialect-dir", dialectDir}
+			var out bytes.Buffer
+			code, err := Run(args, &out)
+			if code != 0 || err != nil {
+				t.Fatalf("setup: %d %v", code, err)
+			}
+			path := filepath.Join(outDir, "manifest.json")
+			if target == "svg" {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var entries []svgManifestEntry
+				if err := json.Unmarshal(data, &entries); err != nil || len(entries) != 1 {
+					t.Fatalf("manifest: %s %v", data, err)
+				}
+				path = entries[0].SVG
+			}
+			original := []byte("name: local\n")
+			if err := os.WriteFile(path, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(path, filepath.Join(dialectDir, "local.yaml")); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			out.Reset()
+			code, err = Run(args, &out)
+			if code != 3 || err == nil || out.Len() != 0 {
+				t.Fatalf("guard: %d %v %q", code, err, out.String())
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, original) {
+				t.Fatalf("input changed: %q %v", got, err)
+			}
+		})
+	}
+}
+
+func TestBatchSVGDirMissingValue(t *testing.T) {
+	var out bytes.Buffer
+	code, err := Run([]string{"check", "--contract", "c", "--evidence", "e", "--svg-dir", "--show-values"}, &out)
+	if code != 3 || err == nil || !strings.Contains(err.Error(), "--svg-dir requires a value") {
+		t.Fatalf("got %d %v", code, err)
+	}
+}
+
+func TestBatchSVGPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX umask")
+	}
+	if os.Getenv("TRACT_PERMISSION_HELPER") == "1" {
+		root := os.Getenv("TRACT_PERMISSION_DIR")
+		contract := filepath.Join("..", "..", "examples", "hello", "hello.tract.yaml")
+		evidence := filepath.Join("..", "..", "examples", "hello", "pass.jsonl")
+		var out bytes.Buffer
+		code, err := Run([]string{"check", "--contract", contract, "--evidence", evidence, "--svg-dir", root}, &out)
+		if code != 0 || err != nil {
+			t.Fatalf("run: %d %v", code, err)
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil || len(entries) != 2 {
+			t.Fatalf("files: %v %v", entries, err)
+		}
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err != nil || info.Mode().Perm() != 0600 {
+				t.Fatalf("%s: %v %v", entry.Name(), info.Mode(), err)
+			}
+		}
+		return
+	}
+	root := t.TempDir()
+	run := func(mask string) {
+		cmd := exec.Command("sh", "-c", "umask "+mask+"; exec \"$1\" -test.run '^TestBatchSVGPermissions$'", "sh", os.Args[0])
+		cmd.Env = append(os.Environ(), "TRACT_PERMISSION_HELPER=1", "TRACT_PERMISSION_DIR="+root)
+		if data, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("child: %v %s", err, data)
+		}
+	}
+	run("077")
+	run("022")
 }

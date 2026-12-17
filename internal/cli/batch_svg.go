@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -112,14 +113,39 @@ func safeSVGName(name string) string {
 	}
 	return s
 }
-func writeAtomic(path string, data []byte) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tract-*")
-	if err != nil {
-		return err
+func writeAtomic(path string, data []byte, prior *os.FileMode) (err error) {
+	if prior == nil {
+		if info, statErr := os.Stat(path); statErr == nil {
+			mode := info.Mode().Perm()
+			prior = &mode
+		} else if !os.IsNotExist(statErr) {
+			return statErr
+		}
 	}
-	temp := f.Name()
-	defer os.Remove(temp)
-	if err = f.Chmod(0644); err == nil {
+	var f *os.File
+	for i := 0; i < 100; i++ {
+		var nonce [16]byte
+		if _, err = rand.Read(nonce[:]); err != nil {
+			return err
+		}
+		temp := filepath.Join(filepath.Dir(path), ".tract-"+hex.EncodeToString(nonce[:]))
+		f, err = os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		break
+	}
+	if f == nil {
+		return fmt.Errorf("cannot create temporary output")
+	}
+	defer os.Remove(f.Name())
+	if prior != nil {
+		err = f.Chmod(*prior)
+	}
+	if err == nil {
 		_, err = f.Write(data)
 	}
 	if closeErr := f.Close(); err == nil {
@@ -128,10 +154,17 @@ func writeAtomic(path string, data []byte) (err error) {
 	if err != nil {
 		return err
 	}
-	return os.Rename(temp, path)
+	return os.Rename(f.Name(), path)
 }
 func writeBatchSVG(dir string, plans []svgPlan, manifest string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	var manifestMode *os.FileMode
+	if info, err := os.Stat(manifest); err == nil {
+		mode := info.Mode().Perm()
+		manifestMode = &mode
+	} else if !os.IsNotExist(err) {
 		return err
 	}
 	// Do not leave an earlier manifest claiming that an interrupted run completed.
@@ -144,7 +177,7 @@ func writeBatchSVG(dir string, plans []svgPlan, manifest string) error {
 		if err != nil {
 			return err
 		}
-		if err := writeAtomic(p.entry.SVG, data); err != nil {
+		if err := writeAtomic(p.entry.SVG, data, nil); err != nil {
 			return err
 		}
 		entries = append(entries, p.entry)
@@ -154,5 +187,5 @@ func writeBatchSVG(dir string, plans []svgPlan, manifest string) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeAtomic(manifest, data)
+	return writeAtomic(manifest, data, manifestMode)
 }

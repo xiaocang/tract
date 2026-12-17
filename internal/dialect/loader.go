@@ -121,6 +121,15 @@ func (p *Primitive) ParamType(name string) string { return p.param[name] }
 type Set struct {
 	byName map[string]*Dialect
 	names  []string
+	files  []string
+}
+
+// Files returns the external files read while loading the set.
+func (s *Set) Files() []string {
+	if s == nil {
+		return nil
+	}
+	return append([]string(nil), s.files...)
 }
 
 // Get finds a dialect by name.
@@ -205,6 +214,7 @@ func Load(dir string) (*Set, error) {
 			return nil, fmt.Errorf("dialect %s: duplicate dialect %q (already declared in %s)", path, d.Name, prev)
 		}
 		seen[d.Name] = path
+		set.files = append(set.files, path)
 		set.add(d)
 	}
 	return set, nil

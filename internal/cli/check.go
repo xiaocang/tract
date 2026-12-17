@@ -130,6 +130,10 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 // contract that declares neither dialect nor anchors keeps the historical parse
 // path exactly.
 func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contract, *dialect.Dialect, error) {
+	return loadContractWithInputs(path, dialectDir, obs, nil)
+}
+
+func loadContractWithInputs(path, dialectDir string, obs *stageObserver, inputs *[]string) (*checker.Contract, *dialect.Dialect, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		obs.stage("tract.contract.parse", nil, err)
@@ -169,6 +173,9 @@ func loadContract(path, dialectDir string, obs *stageObserver) (*checker.Contrac
 		obs.stage("tract.dialect.load", nil, err)
 		if err != nil {
 			return nil, nil, err
+		}
+		if inputs != nil {
+			*inputs = append(*inputs, set.Files()...)
 		}
 	}
 	expanded, lines, err := checker.ExpandInvariantGroups(data)

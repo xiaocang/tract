@@ -74,7 +74,7 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 			}
 			flag := args[index]
 			index++
-			if index >= len(args) || args[index] == "" {
+			if index >= len(args) || strings.TrimSpace(args[index]) == "" || (flag == "--svg-dir" && strings.HasPrefix(args[index], "--")) {
 				return 3, fmt.Errorf("%s requires a value", flag)
 			}
 			switch flag {
@@ -109,8 +109,9 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 	}
 	contracts := make([]batch.ContractInput, 0, len(contractPaths))
 	dialects := make([]*dialect.Dialect, 0, len(contractPaths))
+	var dialectInputs []string
 	for _, path := range contractPaths {
-		contract, loadedDialect, err := loadContract(path, dialectDir, obs)
+		contract, loadedDialect, err := loadContractWithInputs(path, dialectDir, obs, &dialectInputs)
 		if err != nil {
 			return 3, fmt.Errorf("contract %s: %w", path, err)
 		}
@@ -144,7 +145,7 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 		return 3, err
 	}
 	if svgDir != "" {
-		inputs := append(append([]string{}, contractPaths...), evidencePaths...)
+		inputs := append(append(append([]string{}, contractPaths...), evidencePaths...), dialectInputs...)
 		plans, manifest, err := planBatchSVG(svgDir, results, dialects, inputs)
 		if err != nil {
 			return 3, fmt.Errorf("svg: %w", err)
