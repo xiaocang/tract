@@ -22,7 +22,7 @@ import (
 const usage = `usage:
   tract -version
   tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>] [--show-values] [--explain]
-  tract check --contract <contract.tract.yaml>... --evidence <evidence.jsonl>... [--dialect-dir <dir>] [--format <text|json>] [--show-values]
+  tract check --contract <contract.tract.yaml>... --evidence <evidence.jsonl>... [--dialect-dir <dir>] [--format <text|json>] [--src-hygiene <portable|strict>] [--svg-dir <dir>] [--show-values]
   tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>] [--format <text|json>] [--explain]
   tract coverage --behavior <behavior.yaml>... [--contract <contract.tract.yaml>...] [--evidence <evidence.jsonl>...] [--dialect-dir <dir>] [--format <text|json>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)

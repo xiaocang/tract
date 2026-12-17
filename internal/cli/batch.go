@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"strings"
 
 	"github.com/xiaocang/tract/checker"
 	"github.com/xiaocang/tract/internal/batch"
+	"github.com/xiaocang/tract/internal/dialect"
 )
 
 func isBatchCheck(args []string) bool {
@@ -38,11 +41,37 @@ type batchEvidenceDocument struct {
 
 func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int, error) {
 	var contractPaths, evidencePaths []string
-	format, dialectDir := "text", ""
+	format, dialectDir, svgDir := "text", "", ""
 	opts := checker.Options{}
+	var hygiene srcHygieneMode
+	hygieneSeen := false
 	for index := 0; index < len(args); index++ {
-		switch args[index] {
-		case "--contract", "--evidence", "--format", "--dialect-dir":
+		flagName, value, hasValue := strings.Cut(args[index], "=")
+		switch flagName {
+		case "--src-hygiene":
+			if hygieneSeen {
+				return 3, fmt.Errorf("flag %q given more than once", flagName)
+			}
+			hygieneSeen = true
+			if !hasValue {
+				index++
+				if index >= len(args) || strings.HasPrefix(args[index], "-") {
+					return 3, fmt.Errorf("%s requires a value", flagName)
+				}
+				value = args[index]
+			}
+			if strings.TrimSpace(value) == "" {
+				return 3, fmt.Errorf("%s requires a value", flagName)
+			}
+			var err error
+			hygiene, err = parseSrcHygiene(value)
+			if err != nil {
+				return 3, err
+			}
+		case "--contract", "--evidence", "--format", "--dialect-dir", "--svg-dir":
+			if hasValue {
+				return 3, fmt.Errorf("unknown batch check argument %q", args[index])
+			}
 			flag := args[index]
 			index++
 			if index >= len(args) || args[index] == "" {
@@ -57,8 +86,16 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 				format = args[index]
 			case "--dialect-dir":
 				dialectDir = args[index]
+			case "--svg-dir":
+				if svgDir != "" {
+					return 3, fmt.Errorf("--svg-dir given more than once")
+				}
+				svgDir = args[index]
 			}
 		case "--show-values":
+			if hasValue {
+				return 3, fmt.Errorf("unknown batch check argument %q", args[index])
+			}
 			opts.ShowValues = true
 		default:
 			return 3, fmt.Errorf("unknown batch check argument %q", args[index])
@@ -71,12 +108,14 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 		return 3, fmt.Errorf("batch check format must be text or json")
 	}
 	contracts := make([]batch.ContractInput, 0, len(contractPaths))
+	dialects := make([]*dialect.Dialect, 0, len(contractPaths))
 	for _, path := range contractPaths {
-		contract, _, err := loadContract(path, dialectDir, obs)
+		contract, loadedDialect, err := loadContract(path, dialectDir, obs)
 		if err != nil {
 			return 3, fmt.Errorf("contract %s: %w", path, err)
 		}
 		contracts = append(contracts, batch.ContractInput{Path: path, Contract: contract})
+		dialects = append(dialects, loadedDialect)
 	}
 	evidence := make([]batch.EvidenceInput, 0, len(evidencePaths))
 	for _, path := range evidencePaths {
@@ -86,9 +125,33 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 		}
 		evidence = append(evidence, batch.EvidenceInput{Path: path, Evidence: input})
 	}
+	if hygiene != "" && hygiene != srcHygieneOff {
+		hygieneOutput := output
+		if format == "json" {
+			hygieneOutput = os.Stderr
+		}
+		for index, item := range evidence {
+			violations := validateEvidenceHygiene(item.Evidence, hygiene, evidenceLineIndex(item.Path))
+			if len(violations) > 0 {
+				obs.stage("tract.evidence.hygiene", map[string]any{"index": index, "violations": len(violations)}, nil)
+				writeHygieneReport(hygieneOutput, item.Path, violations)
+				return 3, fmt.Errorf("evidence hygiene: %d violation(s) in %s", len(violations), item.Path)
+			}
+		}
+	}
 	results, err := batch.Evaluate(contracts, evidence, opts)
 	if err != nil {
 		return 3, err
+	}
+	if svgDir != "" {
+		inputs := append(append([]string{}, contractPaths...), evidencePaths...)
+		plans, manifest, err := planBatchSVG(svgDir, results, dialects, inputs)
+		if err != nil {
+			return 3, fmt.Errorf("svg: %w", err)
+		}
+		if err := writeBatchSVG(svgDir, plans, manifest); err != nil {
+			return 3, fmt.Errorf("svg: %w", err)
+		}
 	}
 	document := batchDocument{Contracts: make([]batchContractDocument, 0, len(results))}
 	for _, result := range results {
