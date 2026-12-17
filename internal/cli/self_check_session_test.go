@@ -648,14 +648,17 @@ func TestSelfCheckSourcesCarryNativeCallStacks(t *testing.T) {
 const writeEvidenceEnv = "TRACT_WRITE_SELF_CHECK_EVIDENCE"
 
 // TestSelfCheckSamples records a fresh observed session of the real pipeline
-// per command and requires each to pass its contract. By default the evidence
+// per command and requires each to pass its contract. TRACT_EVIDENCE_DIR, when
+// set, selects the caller-owned output directory. Otherwise the evidence
 // goes to a temp dir. With TRACT_WRITE_SELF_CHECK_EVIDENCE=1 it goes to the
 // git-ignored examples/self-check/evidence/*.jsonl, which is how the CI action
 // job gets evidence for the composite action to check.
 func TestSelfCheckSamples(t *testing.T) {
 	f := newFixtures(t)
 	dir := t.TempDir()
-	if os.Getenv(writeEvidenceEnv) == "1" {
+	if output := os.Getenv("TRACT_EVIDENCE_DIR"); output != "" {
+		dir = output
+	} else if os.Getenv(writeEvidenceEnv) == "1" {
 		dir = filepath.Join(f.root, "examples", "self-check", "evidence")
 	}
 	for _, kind := range []string{"check", "graph", "lint"} {

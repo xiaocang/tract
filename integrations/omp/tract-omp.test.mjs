@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -13,7 +13,7 @@ const contract = fs.readFileSync(new URL("hello.tract.yaml", hello), "utf8");
 const bin = process.env.TRACT_BIN || "tract";
 const cmd = mode => "node record.cjs " + mode;
 
-async function fixture(t, { draft = false, nested = false, selfCheck = false } = {}) {
+async function fixture(t, { draft = false, nested = false } = {}) {
   const tmp = fs.mkdtempSync(join(tmpdir(), "tract omp "));
   const root = join(tmp, "repo");
   const path = name => join(root, name);
@@ -30,7 +30,7 @@ async function fixture(t, { draft = false, nested = false, selfCheck = false } =
   process.env.TRACT_BIN = /[\\/]/.test(bin) ? resolve(bin) : bin;
   process.env.TRACT_RUN_CMD = cmd("pass");
 
-  const dir = selfCheck ? "examples/self-check/contracts" : nested ? ".tract/contracts" : "contracts";
+  const dir = nested ? ".tract/contracts" : "contracts";
   const spec = dir + "/reload.yaml";
   fs.mkdirSync(path(dir), { recursive: true });
   fs.mkdirSync(path("src"));
@@ -52,17 +52,6 @@ async function fixture(t, { draft = false, nested = false, selfCheck = false } =
     if (mode === "crash") process.exit(7);
     if (mode === "sleep") setTimeout(() => process.exit(8), 30000);
   `);
-  if (selfCheck) {
-    write("go.mod", "module github.com/xiaocang/tract\n");
-    fs.mkdirSync(path("examples/self-check/evidence"));
-    for (const name of ["check", "graph", "lint"]) {
-      fs.copyFileSync(path("pass.jsonl"), path("examples/self-check/evidence/" + name + ".jsonl"));
-    }
-    // Simulate go test succeeding without running any matching test.
-    fs.writeFileSync(join(tmp, "go"), "#!/bin/sh\ntouch started\n", { mode: 0o755 });
-    process.env.PATH = tmp + delimiter + process.env.PATH;
-    delete process.env.TRACT_RUN_CMD;
-  }
   git("init", "-q");
   git("add", ".");
   git("commit", "-qm", "fixture");
@@ -157,17 +146,16 @@ for (const [mode, gate] of Object.entries({
   });
 }
 
-for (const state of ["untracked", "staged", "unstaged"]) {
-  test("detects a new test skip in " + state + " changes", async t => {
-    const f = await fixture(t);
-    const file = state === "untracked" ? "src/new test.go" : "src/a.go";
-    const skip = ["t", "SkipNow"].join("."); // Keep the test fixture out of the extension's own diff scan.
-    f.write(file, `package demo\nfunc test(){${skip}()}\n`);
-    if (state === "staged") f.git("add", file);
-    assert.equal((await f.verify()).gate, "anticheat_diff");
-    assert.equal(f.started(), false);
-  });
-}
+test("a repository manifest never chooses a workload automatically", async t => {
+  const f = await fixture(t);
+  f.write("go.mod", "module example.com/project\n");
+  f.write("package.json", JSON.stringify({ scripts: { test: "node record.cjs pass" } }));
+  delete process.env.TRACT_RUN_CMD;
+  const report = await f.verify();
+  assert.equal(report.gate, "tract_config");
+  assert.match(report.message, /Choose a project/);
+  assert.equal(f.started(), false);
+});
 
 test("cmd overrides TRACT_RUN_CMD and preserves FAIL and INSUF diagnostics", async t => {
   const f = await fixture(t);
@@ -182,25 +170,55 @@ test("cmd overrides TRACT_RUN_CMD and preserves FAIL and INSUF diagnostics", asy
   assert.equal(insuf.missing_closure.length, 1);
 });
 
-test("stale self-check files cannot satisfy auto-detection", { skip: process.platform === "win32" }, async t => {
-  const f = await fixture(t, { selfCheck: true });
-  const report = await f.verify();
-  assert.ok(f.started());
-  assert.equal(report.cmd_source, "auto");
-  assert.equal(report.gate, "tract_evidence");
-  assert.notEqual(report.status, "pass");
+test("each run starts with a fresh evidence directory", async t => {
+  const f = await fixture(t);
+  assert.equal((await f.verify()).status, "pass");
+  const result = await f.verify("empty");
+  assert.equal(result.gate, "tract_evidence");
 });
 
-test("an early self-check failure keeps its fresh diagnostic and drops stale shards",
-  { skip: process.platform === "win32" }, async t => {
-    const f = await fixture(t, { selfCheck: true });
-    f.write("../go", "#!/bin/sh\ncp fail.jsonl examples/self-check/evidence/check.jsonl\nexit 1\n");
-    const report = await f.verify();
-    assert.equal(report.workload_exit_code, 1);
-    assert.equal(report.tract_exit_code, 1);
-    assert.equal(report.evidence_files, 1);
-    assert.equal(report.violations[0].code, "EVENT_ABSENT");
-  });
+test("a failed workload keeps its fresh diagnostic", async t => {
+  const f = await fixture(t);
+  process.env.TRACT_RUN_CMD = cmd("fail") + " && exit 7";
+  const r = await f.verify();
+  assert.equal(r.workload_exit_code, 7);
+  assert.equal(r.tract_exit_code, 1);
+  assert.equal(r.evidence_files, 1);
+  assert.equal(r.violations[0].code, "EVENT_ABSENT");
+  assert.ok(fs.existsSync(join(r.evidence_dir, "run.jsonl")));
+});
+
+test("checks every fresh shard and never loses a failure to a passing shard", async t => {
+  const f = await fixture(t);
+  f.write("shards.cjs", `
+    const fs = require("node:fs"), path = require("node:path");
+    for (const file of ["fail.jsonl", "pass.jsonl"])
+      fs.copyFileSync(file, path.join(process.env.TRACT_EVIDENCE_DIR, file));
+  `);
+  process.env.TRACT_RUN_CMD = "node shards.cjs";
+  const r = await f.verify();
+  assert.equal(r.tract_exit_code, 1);
+  assert.equal(r.evidence_files, 2);
+  assert.equal(r.matched_pairs, 2);
+  assert.equal(r.violations[0].shard, "fail.jsonl");
+});
+
+test("the workload can prepare the configured checker before verification", async t => {
+  const f = await fixture(t);
+  const source = /[\\/]/.test(bin) ? resolve(bin) : execFileSync(process.platform === "win32" ? "where.exe" : "which", [bin], { encoding: "utf8" }).trim().split(/\r?\n/)[0];
+  const selected = f.path(process.platform === "win32" ? "checker.exe" : "checker");
+  process.env.TRACT_BIN = selected;
+  fs.writeFileSync(f.path("prepare.cjs"), `
+    const fs = require("node:fs");
+    fs.copyFileSync(${JSON.stringify(source)}, ${JSON.stringify(selected)});
+    fs.chmodSync(${JSON.stringify(selected)}, 0o755);
+  `);
+  process.env.TRACT_RUN_CMD = "node prepare.cjs && " + cmd("pass");
+  assert.equal(fs.existsSync(selected), false);
+  const report = await f.verify();
+  assert.equal(report.status, "pass");
+  assert.equal(report.checker, selected);
+});
 
 test("missing scopes do not borrow a trace from another contract", async t => {
   const f = await fixture(t);

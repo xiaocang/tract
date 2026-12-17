@@ -1,91 +1,105 @@
-# Try Tract in OMP
+# Tract in OMP
 
-This is an opt-in experiment for one OMP session. The extension is a single TypeScript file.
-It uses OMP's injected schema builder and built-in modules. It adds no packages, build steps
-or agent configuration to Tract.
+An opt-in, zero-dependency extension for Tract 1.3.2+. The project or agent chooses
+how to build, test, record evidence and run its own static checks. The extension
+only protects contracts, invokes the workload, checks evidence and summarizes
+Tract diagnostics.
 
-## Start in this checkout
+## Dogfood this checkout
 
 From the repository root, with OMP, Go, Bash and Git on PATH, run
 
 ```sh
+TRACT_CONTRACTS_DIR=examples/self-check/contracts \
+TRACT_DIALECT_DIR=examples/self-check/dialects \
+TRACT_BIN=./tract \
+TRACT_RUN_CMD='bash scripts/build-tract.sh ./tract && go test -count=1 -run "^TestSelfCheckSamples$" ./internal/cli' \
 omp --extension integrations/omp/tract-omp.ts
 ```
 
-Run `/tract-status` to check the roots. Ask OMP to call `tract_verify` with **no arguments**.
-The default builds the working tree CLI into a temporary directory using the existing build
-script. It runs `TestSelfCheckSamples` with the Go test cache disabled and checks the
-three fresh recordings against [the self-check contracts](../../examples/self-check/contracts)
-and their external dialect. The Go test writes its usual ignored files in
-`examples/self-check/evidence/`. Use a separate worktree for concurrent self-check sessions.
+These are project-specific settings, outside the extension. The command builds
+the current working tree and the test emits three fresh recordings directly to
+the per-run `TRACT_EVIDENCE_DIR`. The CLI is invoked after the workload, so the
+build can be part of that workload. The baseline has three matched pairs and
+22 rule evaluations. If the self-check stops early, any fresh recordings already
+written are still checked and the failing workload cannot pass.
 
-On the baseline checkout the result has three matching pairs and 22 rule evaluations.
-These are the observed check, graph and lint scenarios. Run the usual Go tests for other
-behavior. When a scenario fails early, only files refreshed during this run are used.
-An incomplete or failed workload cannot turn green.
+Run `/tract-status` to check the roots. Ask OMP to call `tract_verify`. The supplied
+`cmd` takes precedence over the configured default. Run the usual Go tests and
+checks separately for other behavior. See [AGENTS.md](../../AGENTS.md) for
+project-specific context.
+
+## Use in another project
+
+Copy only `tract-omp.ts` to `.omp/extensions/` or load it with `--extension`.
+Install tract on PATH or set `TRACT_BIN` to an executable (relative paths are
+relative to the project root). Contract and dialect roots default to
+`contracts/` and `dialects/`, with a fallback under `.tract/`. Set
+`TRACT_CONTRACTS_DIR` and `TRACT_DIALECT_DIR` to override them. Keep the roots
+separate and free of symlinks. Name behavior-only documents `*.behavior.yaml`;
+all other YAML files in the contract root are checked as executable contracts.
+
+The tool accepts one optional parameter:
+
+```json
+{"cmd": "./scripts/test-and-record"}
+```
+
+If omitted, the tool uses `TRACT_RUN_CMD`. When neither is supplied, the tool
+asks the agent to choose a workload. It never infers the language or test runner.
+
+The workload runs from the project root and must produce real
+[recordings](../../examples/emitters) in the new directory named by
+`TRACT_EVIDENCE_DIR`. Single-process collectors can use `TRACT_EVIDENCE`
+(`TRACT_EVIDENCE_OUT` and `TRACT_EVIDENCE_PATH` remain aliases).
+Concurrent processes must use separate JSONL files to avoid overwriting evidence.
+A workload can include project-specific build, lint and test commands.
+The extension checks every executable contract in the locked roots. It does not
+guess affected contracts or silently ignore unexercised scopes.
 
 ## Work on a contract
 
-- Existing files in both roots are snapshotted in memory. New drafts can be edited freely
-  until the first verification attempt, which locks and lists them in `newly_added_contracts`.
-- Use `/tract-edit` to open editing. Review the diff and run it again to accept the current
-  files and lock them. Verification is blocked while editing. `/tract-status` shows drift.
-- For a second opinion, try
-  `/tract-redteam examples/self-check/contracts/graph-render.tract.yaml A successful graph must be written`.
-  By default this only writes a prompt in a private temporary directory.
-  Setting `TRACT_REDTEAM_CMD` before starting OMP sends the intent and YAML to that command
-  on stdin in a separate directory. The command inherits your environment and permissions.
-  Use a trusted reviewer. Test a proposed gap with a failing example and a nearby valid
-  control before accepting an edit. The reviewer does not apply patches.
+- Existing files are protected by an in-memory SHA-256 snapshot. New drafts remain
+  editable until their first verification attempt, which lists and locks them.
+- `/tract-edit` opens editing. Review the changes and run it again to lock them.
+  Verification is blocked while editing. `/tract-status` shows drift.
+- `/tract-redteam <contract-path> [intent]` writes a review prompt in a private
+  temporary directory. Optionally set `TRACT_REDTEAM_CMD` to an external reviewer
+  that reads the prompt on stdin in a separate directory. Supply any CLI-specific
+  arguments yourself. Review findings with valid and invalid controls before
+  accepting changes. The extension never applies proposed patches.
 
 ## Read the result
 
 | Outcome | Next step |
 | --- | --- |
-| PASS (0) | Check the workload, matched contracts and scenarios exercised. |
-| FAIL (1) | Inspect the rule, diagnostic code and matching scope. Keep the requirement fixed while repairing behavior. |
-| INSUF (2) | Inspect absent scopes, missing closes, unexercised cases and recorder health. |
-| Error (3) | Fix input, configuration or invocation. Other process errors are reported separately. |
+| PASS (0) | Check workload, matched contracts and scenarios exercised. |
+| FAIL (1) | Inspect the diagnostic, rule and matching scope. |
+| INSUF (2) | Inspect absent scopes, missing closures and recorder health. |
+| Error (3) | Fix input, configuration or invocation. |
 
-The tool uses batch JSON. Unmatched pairs do not generate invented failures. Repeated
-diagnostics share a fingerprint across runs, with at most five groups and ten events per
-excerpt. An excerpt is evidence context, not a proven cause or a replayable minimum.
-Failure SVGs and review files can contain sensitive data. They remain in private temporary
-directories at the reported paths. Remove them after use.
+The extension consumes native batch JSON, groups up to five recurring
+diagnostics by stable fingerprint and shows up to ten scope-local events.
+Excerpts provide context for diagnosis. A failed check preserves its JSONL
+files at the private temporary `evidence_dir` so a human or agent can inspect
+them or run `tract graph` on demand. These and review files may contain sensitive
+data. Remove them after use. Successful runs remove their temporary evidence.
 
-**Trust boundary.** The tool has exec privileges. A caller-supplied `cmd` can run arbitrary
-shell code and can supply replayed or fabricated evidence. Do not allowlist it as a read-only
-tool. The write hook covers recognized file tools. Snapshot comparisons detect persistent
-drift, including shell edits, within a loaded session. Restarting OMP or reloading the
-extension establishes a new baseline. The Git diff scan is a heuristic for new skip and
-suppression markers. Review unrelated changes and use independent required checks for merges.
-
-## Use in another worktree
-
-Copy only `tract-omp.ts` to `.omp/extensions/` or use `--extension` with its absolute path.
-Use Tract 1.3.2 or a compatible CLI on PATH, or set `TRACT_BIN` to an executable.
-Contract and dialect roots default to `contracts/` and `dialects/` with a fallback under
-`.tract/`. Set `TRACT_CONTRACTS_DIR` and `TRACT_DIALECT_DIR` for other in-tree directories.
-Keep them separate and free of symlinks. Use `*.behavior.yaml` for behavior documents.
-Other YAML files in the contract root are treated as executable contracts.
-
-A tool argument `cmd` overrides `TRACT_RUN_CMD`, then auto-detection tries Go or npm.
-A custom workload must use a [recorder](../../examples/emitters) to write
-`$TRACT_EVIDENCE` or separate `$TRACT_EVIDENCE_DIR/*.jsonl` files per process.
-`TRACT_EVIDENCE_OUT` and `TRACT_EVIDENCE_PATH` alias the single file.
-The default Go workload isolates package outputs with `-exec`. Custom parallel runners
-must isolate writers themselves. A narrower test command still checks the full contract
-set. Missing target scopes produce INSUF. Each matching shard is evaluated independently.
+The tool has exec privileges, including for arbitrary supplied commands.
+The write hook covers recognized file tools, and the snapshot catches persistent
+drift within a loaded session. It cannot authenticate the workload or recorder,
+prevent all shell writes or persist protection across extension reloads.
+Project-owned checks and independent CI remain important.
 
 ## Test the extension
 
-With Node 24 and Git, run these optional checks from the repository root.
+From the repository root, with Node 24 and Git,
 
 ```sh
 bash scripts/build-tract.sh ./tract
 TRACT_BIN="$PWD/tract" node --test integrations/omp/tract-omp.test.mjs
 ```
 
-The tests use the real CLI and a small OMP API stub. To evaluate the pilot over two or
-three real changes, note the first diagnostic, the next action it suggested, attempts to
-green and any missed or distracting feedback. Avoid storing raw payloads in those notes.
+Tests use the real CLI with a small OMP API stub. For the pilot, record the
+first diagnostic, the next action it suggested, attempts to green and any missed
+or distracting feedback on two or three nontrivial tasks.
