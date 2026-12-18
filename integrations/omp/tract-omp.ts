@@ -117,16 +117,25 @@ function files(root: string, dir: string): string[] {
 function behaviorSnapshot(input: string): string {
   const original = resolve(input);
   let root = parse(original).root, current = root;
-  let pending = original.slice(root.length).split(sep).filter(Boolean), links = 0;
+  let pending = original.slice(root.length).split(sep).filter(Boolean).map(part => ({ part, linkTarget: false })), links = 0;
   const entries: Fields[] = [];
   let fileCaptured = false;
   if (!pending.length) throw new Error("Expected a behavior file: " + original);
   while (pending.length) {
-    const part = pending.shift()!;
+    const { part, linkTarget } = pending.shift()!;
     if (part === ".") continue;
     if (part === "..") { current = dirname(current); continue; }
     const path = join(current, part);
-    const st = lstatSync(path, { bigint: true });
+    let st: import("node:fs").BigIntStats;
+    try { st = lstatSync(path, { bigint: true }); }
+    catch (e) {
+      // A missing component of a link target is a broken link, not a
+      // reviewed removal of the input path.
+      if (linkTarget && (e as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new Error("Broken symbolic link while snapshotting: " + original);
+      }
+      throw e;
+    }
     if (st.ino === 0n) throw new Error("Cannot reliably identify input: " + path);
     const entry: Fields = { path, dev: String(st.dev), ino: String(st.ino),
       birthtime: String(st.birthtimeNs), mode: String(st.mode) };
@@ -139,7 +148,8 @@ function behaviorSnapshot(input: string): string {
       // Keep .. components until each link is traversed: resolving the whole
       // target lexically can skip an intermediate link and change its meaning.
       if (isAbsolute(target)) { root = parse(target).root; current = root; }
-      const targetParts = target.slice(isAbsolute(target) ? root.length : 0).split(sep).filter(Boolean);
+      const targetParts = target.slice(isAbsolute(target) ? root.length : 0).split(sep).filter(Boolean)
+        .map(part => ({ part, linkTarget: true }));
       pending = [...targetParts, ...pending];
       if (!pending.length) throw new Error("Expected a behavior file: " + original);
       continue;
@@ -538,14 +548,23 @@ export default function tractOmp(pi: ExtensionAPI) {
       }
       try {
         const diff = compare(s);
-        const behaviors = new Map<string, string>();
-        for (const path of s.behaviorLocks.keys()) behaviors.set(path, behaviorSnapshot(path));
+        const behaviors = new Map<string, string>(), removed: string[] = [];
+        for (const path of s.behaviorLocks.keys()) {
+          try { behaviors.set(path, behaviorSnapshot(path)); }
+          catch (e) {
+            // Closing edit mode is an explicit review boundary: retired paths
+            // need not be restored. Other errors keep verification paused.
+            if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+            removed.push(s.rel(path));
+          }
+        }
         s.locked = diff.current;
         s.behaviorLocks = behaviors;
         s.editing = false;
         s.error = "";
         ctx.ui.notify("[tract] Locked " + s.locked.size + " files. Changes: " +
-          JSON.stringify([...diff.changed, ...diff.added.map(s.rel)]), "info");
+          JSON.stringify([...diff.changed, ...diff.added.map(s.rel)]) +
+          "; retired behavior inputs: " + JSON.stringify(removed), "info");
       } catch (e) { ctx.ui.notify("[tract] Could not lock. Verification remains paused. " + message(e), "error"); }
     },
   });

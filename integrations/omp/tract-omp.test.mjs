@@ -496,3 +496,72 @@ for (const mutation of ["change", "delete", "redirect"]) {
     assert.ok(r.changed_or_removed.includes(expected));
   });
 }
+
+
+test("reviewed behavior deletion can close editing but missing references block coverage", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  assert.equal((await f.verify(undefined, undefined, coverageOpts)).status, "pass");
+  await f.edit();
+  fs.unlinkSync(f.path("selected.behavior.yaml"));
+  await f.edit();
+  const status = await f.status();
+  assert.match(status.text, /^\[tract\] LOCKED\n/);
+  const report = JSON.parse(status.text.split("\n").slice(1).join("\n"));
+  assert.ok(!report.behavior_inputs.includes("selected.behavior.yaml"));
+  assert.equal((await f.verify()).status, "pass");
+  fs.unlinkSync(f.path("started"));
+  // A valid replacement denominator does not excuse the stale contract ref.
+  const r = await f.verify(undefined, undefined, { behaviors: ["../external/first/behavior.yaml"] });
+  assert.notEqual(r.status, "pass");
+  assert.equal(r.gate, "tract_config");
+  assert.equal(f.started(), false);
+});
+
+test("reviewed behavior rename is rediscovered and locked for coverage", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  assert.equal((await f.verify(undefined, undefined, coverageOpts)).status, "pass");
+  await f.edit();
+  fs.renameSync(f.path("selected.behavior.yaml"), f.path("replacement.behavior.yaml"));
+  f.write(f.spec, fs.readFileSync(f.path(f.spec), "utf8").replace("selected.behavior.yaml", "replacement.behavior.yaml"));
+  await f.edit();
+  assert.match((await f.status()).text, /^\[tract\] LOCKED\n/);
+  const r = await f.verify(undefined, undefined, { behaviors: ["replacement.behavior.yaml"] });
+  assert.equal(r.status, "pass", JSON.stringify(r));
+  assert.ok(await f.blocked("replacement.behavior.yaml"));
+});
+
+test("unreadable behavior snapshot does not silently retire a path", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  assert.equal((await f.verify(undefined, undefined, coverageOpts)).status, "pass");
+  await f.edit();
+  fs.unlinkSync(f.path("selected.behavior.yaml"));
+  fs.mkdirSync(f.path("selected.behavior.yaml"));
+  await f.edit();
+  assert.match((await f.status()).text, /^\[tract\] OPEN\n/);
+  assert.equal((await f.verify()).gate, "tract_guard");
+});
+
+
+test("reviewed broken link remains locked and editing stays open", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  assert.equal((await f.verify(undefined, undefined, coverageOpts)).status, "pass");
+  await f.edit();
+  const link = join(f.tmp, "external", "link");
+  fs.unlinkSync(link);
+  fs.symlinkSync("missing-target", link);
+  await f.edit();
+  assert.match((await f.status()).text, /^\[tract\] OPEN\n/);
+  assert.equal((await f.verify()).gate, "tract_guard");
+});
+
+test("reviewed unreadable input remains locked and editing stays open", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async t => {
+  const f = await fixture(t, { coverage: true });
+  assert.equal((await f.verify(undefined, undefined, coverageOpts)).status, "pass");
+  await f.edit();
+  fs.chmodSync(f.path("selected.behavior.yaml"), 0);
+  try {
+    await f.edit();
+    assert.match((await f.status()).text, /^\[tract\] OPEN\n/);
+    assert.equal((await f.verify()).gate, "tract_guard");
+  } finally { fs.chmodSync(f.path("selected.behavior.yaml"), 0o600); }
+});

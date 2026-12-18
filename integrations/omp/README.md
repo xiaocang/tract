@@ -80,7 +80,10 @@ workload and coverage do not start. The extension snapshots the explicit files,
 the referenced files and the symbolic links traversed to reach them. It checks
 for persistent changes before and after the workload and coverage. Previously
 locked behavior inputs remain protected until `/tract-edit` is opened and
-closed after review. A checkpoint cannot detect a change that is made and then
+closed after review. Closing edit mode retires deleted input paths and reports
+them; broken links and unreadable inputs keep editing open. Coverage discovers
+and locks the current references again before the workload. A checkpoint cannot
+detect a change that is made and then
 restored between checks. The helper and CLI must be built from the same revision;
 the extension cannot authenticate external binaries.
 
