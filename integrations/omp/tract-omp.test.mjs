@@ -13,7 +13,7 @@ const contract = fs.readFileSync(new URL("hello.tract.yaml", hello), "utf8");
 const bin = process.env.TRACT_BIN || "tract";
 const cmd = mode => "node record.cjs " + mode;
 
-async function fixture(t, { draft = false, nested = false } = {}) {
+async function fixture(t, { draft = false, nested = false, coverage = false } = {}) {
   const tmp = fs.mkdtempSync(join(tmpdir(), "tract omp "));
   const root = join(tmp, "repo");
   const path = name => join(root, name);
@@ -35,7 +35,21 @@ async function fixture(t, { draft = false, nested = false } = {}) {
   fs.mkdirSync(path(dir), { recursive: true });
   fs.mkdirSync(path("src"));
   write("src/a.go", "package demo\n");
-  if (!draft) write(spec, contract);
+  if (!draft) write(spec, coverage ? contract + `
+behavior_ref:
+  - ../selected.behavior.yaml#rule
+  - ../../external/link/behavior.yaml#rule
+` : contract);
+  if (coverage) {
+    const body = "spec: tract-behavior/0.1\nkind: behavior\nrules:\n  - id: rule\n    description: The system MUST respond.\n";
+    write("selected.behavior.yaml", body);
+    fs.mkdirSync(join(tmp, "external", "first"), { recursive: true });
+    fs.mkdirSync(join(tmp, "external", "second"), { recursive: true });
+    fs.writeFileSync(join(tmp, "external", "first", "behavior.yaml"), body);
+    fs.writeFileSync(join(tmp, "external", "second", "behavior.yaml"), body);
+    fs.symlinkSync("first", join(tmp, "external", "link"));
+    process.env.TRACT_COVERAGE_INPUTS_BIN = process.env.TEST_COVERAGE_HELPER;
+  }
   for (const file of ["pass.jsonl", "fail.jsonl", "insuf.jsonl"]) {
     fs.copyFileSync(new URL(file, hello), path(file));
   }
@@ -71,19 +85,20 @@ async function fixture(t, { draft = false, nested = false } = {}) {
     const event = { toolName, input: typeof input === "string" ? { path: input } : input };
     return (await handlers.tool_call(event, ctx))?.block ?? false;
   }
-  async function verify(mode, signal) {
-    const params = mode ? { cmd: cmd(mode) } : {};
+  async function verify(mode, signal, extra = {}) {
+    const params = { ...(mode ? { cmd: cmd(mode) } : {}), ...extra };
     const result = await tools.tract_verify.execute("call", params, signal, undefined, ctx);
     const report = JSON.parse(result.content[0].text);
     assert.equal(!!result.isError, report.status !== "pass");
     return report;
   }
   const edit = () => commands["tract-edit"].handler("", ctx);
+  const status = async () => { await commands["tract-status"].handler("", ctx); return notes.at(-1); };
   const review = async args => {
     await commands["tract-redteam"].handler(args, ctx);
     return notes.at(-1);
   };
-  return { spec, write, git, path, verify, blocked, edit, review, started: () => fs.existsSync(path("started")) };
+  return { spec, write, git, path, tmp, verify, blocked, edit, status, review, started: () => fs.existsSync(path("started")) };
 }
 
 test("locks existing contracts, nested edits and rename destinations", async t => {
@@ -182,6 +197,10 @@ test("a failed workload keeps its fresh diagnostic", async t => {
   process.env.TRACT_RUN_CMD = cmd("fail") + " && exit 7";
   const r = await f.verify();
   assert.equal(r.workload_exit_code, 7);
+  assert.equal(r.gate, "workload");
+  assert.equal(r.failure_class, "workload_failed");
+  assert.equal(r.tract_failure_class, "contract_violation");
+  assert.match(r.message, /Inspect workload_tail/);
   assert.equal(r.tract_exit_code, 1);
   assert.equal(r.evidence_files, 1);
   assert.equal(r.violations[0].code, "EVENT_ABSENT");
@@ -290,3 +309,190 @@ test("retains recordings after invalid evidence and workload failure", async t =
   assert.equal(failed.workload_exit_code, 7);
   assert.ok(fs.existsSync(join(failed.evidence_dir, "run.jsonl")));
 });
+
+
+test("prioritizes workload failure while retaining insufficient evidence", async t => {
+  const f = await fixture(t);
+  process.env.TRACT_RUN_CMD = cmd("insuf") + " && echo 'actual test failure' >&2 && exit 7";
+  const r = await f.verify();
+  assert.equal(r.gate, "workload");
+  assert.equal(r.failure_class, "workload_failed");
+  assert.equal(r.tract_exit_code, 2);
+  assert.equal(r.tract_failure_class, "insufficient_evidence");
+  assert.match(r.workload_tail, /actual test failure/);
+  assert.match(r.message, /Inspect workload_tail/);
+  assert.match(r.message, /actual test failure/);
+  assert.equal(r.missing_closure.length, 1);
+});
+
+test("retains missing evidence as secondary to workload failure", async t => {
+  const f = await fixture(t);
+  process.env.TRACT_RUN_CMD = cmd("empty") + " && echo 'tests failed' >&2 && exit 7";
+  const r = await f.verify();
+  assert.equal(r.gate, "workload");
+  assert.equal(r.failure_class, "workload_failed");
+  assert.equal(r.secondary.gate, "tract_evidence");
+  assert.equal(r.secondary.failure_class, "workload_failed_before_evidence");
+  assert.match(r.workload_tail, /tests failed/);
+});
+
+test("guard violation remains primary when workload also fails", async t => {
+  const f = await fixture(t);
+  process.env.TRACT_RUN_CMD = cmd("modify") + " && exit 7";
+  const r = await f.verify();
+  assert.equal(r.status, "blocked");
+  assert.equal(r.gate, "tract_guard");
+  assert.equal(r.workload_exit_code, 7);
+  assert.ok(r.changed_or_removed.includes(f.spec));
+});
+
+const coverageOpts = { behaviors: ["selected.behavior.yaml"] };
+
+test("coverage validates selected and root-external referenced behavior with real CLI", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  const r = await f.verify(undefined, undefined, coverageOpts);
+  assert.equal(r.status, "pass", JSON.stringify(r));
+  assert.equal(r.coverage_exit_code, 0);
+  assert.equal(r.coverage.counts.VERIFIED, 1);
+  assert.equal(r.coverage.excluded_references.length, 1);
+  assert.ok(r.coverage_behavior_inputs.some(p => p.includes("external/link/behavior.yaml")));
+  assert.ok(await f.blocked("selected.behavior.yaml"));
+  assert.ok(await f.blocked(join(f.tmp, "external", "link")));
+});
+
+for (const mutation of ["change", "replace", "recreate", "redirect"]) {
+  test("coverage blocks root-external behavior drift during workload: " + mutation, { skip: process.platform === "win32" }, async t => {
+    const f = await fixture(t, { coverage: true });
+    const ext = join(f.tmp, "external"), target = join(ext, "first", "behavior.yaml"), link = join(ext, "link");
+    f.write("mutate.cjs", `
+      const fs = require("node:fs");
+      const target = ${JSON.stringify(target)}, link = ${JSON.stringify(link)};
+      const how = ${JSON.stringify(mutation)};
+      if (how === "change") fs.appendFileSync(target, "# changed\\n");
+      if (how === "replace") { fs.copyFileSync(target, target + ".new"); fs.renameSync(target + ".new", target); }
+      if (how === "recreate") { const bytes = fs.readFileSync(target); fs.unlinkSync(target); fs.writeFileSync(target, bytes); }
+      if (how === "redirect") { fs.unlinkSync(link); fs.symlinkSync("second", link); }
+    `);
+    process.env.TRACT_RUN_CMD = cmd("pass") + " && node mutate.cjs";
+    const r = await f.verify(undefined, undefined, coverageOpts);
+    assert.equal(r.status, "blocked", JSON.stringify(r));
+    assert.equal(r.gate, "tract_guard");
+    assert.equal(r.coverage_exit_code, undefined);
+  });
+}
+
+test("coverage detects behavior replacement during the coverage subprocess", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  const target = join(f.tmp, "external", "first", "behavior.yaml");
+  f.write("checker.cjs", `
+    const cp = require("node:child_process"), fs = require("node:fs");
+    const args = process.argv.slice(2);
+    const r = cp.spawnSync(${JSON.stringify(resolve(bin))}, args, { encoding: "utf8" });
+    process.stdout.write(r.stdout || ""); process.stderr.write(r.stderr || "");
+    if (args[0] === "coverage") { fs.copyFileSync(${JSON.stringify(target)}, ${JSON.stringify(target + ".new")}); fs.renameSync(${JSON.stringify(target + ".new")}, ${JSON.stringify(target)}); }
+    process.exit(r.status ?? 3);
+  `);
+  f.write("checker", '#!/bin/sh\nexec node "$(dirname "$0")/checker.cjs" "$@"\n');
+  fs.chmodSync(f.path("checker"), 0o755);
+  process.env.TRACT_BIN = f.path("checker");
+  const r = await f.verify(undefined, undefined, coverageOpts);
+  assert.equal(r.status, "blocked", JSON.stringify(r));
+  assert.equal(r.gate, "tract_guard");
+});
+
+test("coverage input parsing failure blocks the workload", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  fs.unlinkSync(join(f.tmp, "external", "first", "behavior.yaml"));
+  const r = await f.verify(undefined, undefined, coverageOpts);
+  assert.notEqual(r.status, "pass");
+  assert.equal(r.gate, "tract_config");
+  assert.equal(f.started(), false);
+});
+
+test("coverage blocks persistent behavior drift before the next workload", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  assert.equal((await f.verify(undefined, undefined, coverageOpts)).status, "pass");
+  fs.unlinkSync(f.path("started"));
+  fs.appendFileSync(f.path("selected.behavior.yaml"), "# drift\n");
+  const r = await f.verify(undefined, undefined, coverageOpts);
+  assert.equal(r.gate, "tract_guard");
+  assert.equal(f.started(), false);
+});
+
+test("coverage observes every link when a link target contains ..", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  const ext = join(f.tmp, "external"), link = join(ext, "link"), hop = join(ext, "hop");
+  fs.mkdirSync(join(ext, "first", "sub"));
+  fs.mkdirSync(join(ext, "first", "other"));
+  fs.symlinkSync("first/sub", hop);
+  fs.unlinkSync(link);
+  fs.symlinkSync("hop/..", link);
+  f.write("redirect-hop.cjs", `
+    const fs = require("node:fs");
+    fs.unlinkSync(${JSON.stringify(hop)});
+    fs.symlinkSync("first/other", ${JSON.stringify(hop)});
+  `);
+  process.env.TRACT_RUN_CMD = cmd("pass") + " && node redirect-hop.cjs";
+  const r = await f.verify(undefined, undefined, coverageOpts);
+  assert.equal(r.gate, "tract_guard", JSON.stringify(r));
+  assert.equal(r.coverage_exit_code, undefined);
+});
+
+test("coverage blocks explicit behavior mutation during workload", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  process.env.TRACT_RUN_CMD = cmd("pass") + " && printf '# changed\\n' >> selected.behavior.yaml";
+  const r = await f.verify(undefined, undefined, coverageOpts);
+  assert.equal(r.gate, "tract_guard", JSON.stringify(r));
+  assert.equal(r.coverage_exit_code, undefined);
+});
+
+test("coverage without a usable helper blocks before workload", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t, { coverage: true });
+  delete process.env.TRACT_COVERAGE_INPUTS_BIN;
+  const r = await f.verify(undefined, undefined, coverageOpts);
+  assert.equal(r.gate, "tract_config");
+  assert.equal(f.started(), false);
+});
+
+test("coverage detects behavior drift even if the workload is cancelled", { skip: process.platform === "win32", timeout: 15000 }, async t => {
+  const f = await fixture(t, { coverage: true });
+  const controller = new AbortController();
+  const pending = f.verify("sleep", controller.signal, coverageOpts);
+  try {
+    for (let i = 0; i < 250 && !f.started(); i++) await wait(20);
+    assert.ok(f.started());
+    fs.appendFileSync(f.path("selected.behavior.yaml"), "# changed\n");
+  } finally {
+    controller.abort();
+  }
+  const r = await pending;
+  assert.equal(r.status, "blocked", JSON.stringify(r));
+  assert.equal(r.gate, "tract_guard");
+});
+
+for (const mutation of ["change", "delete", "redirect"]) {
+  test("status reports protected behavior drift and verify still blocks: " + mutation, { skip: process.platform === "win32" }, async t => {
+    const f = await fixture(t, { coverage: true });
+    assert.equal((await f.verify(undefined, undefined, coverageOpts)).status, "pass");
+    const clean = await f.status();
+    assert.equal(clean.level, "info");
+    assert.match(clean.text, /^\[tract\] LOCKED\n/);
+    assert.deepEqual(JSON.parse(clean.text.split("\n").slice(1).join("\n")).changed_or_removed, []);
+    if (mutation === "change") fs.appendFileSync(f.path("selected.behavior.yaml"), "# drift\n");
+    if (mutation === "delete") fs.unlinkSync(f.path("selected.behavior.yaml"));
+    if (mutation === "redirect") {
+      const link = join(f.tmp, "external", "link");
+      fs.unlinkSync(link);
+      fs.symlinkSync("second", link);
+    }
+    const status = await f.status();
+    assert.equal(status.level, "error");
+    assert.match(status.text, /^\[tract\] DRIFT\n/);
+    const drift = JSON.parse(status.text.split("\n").slice(1).join("\n")).changed_or_removed;
+    const expected = mutation === "redirect" ? "../external/link/behavior.yaml" : "selected.behavior.yaml";
+    assert.ok(drift.includes(expected), JSON.stringify(drift));
+    const r = await f.verify(undefined, undefined, coverageOpts);
+    assert.equal(r.gate, "tract_guard");
+    assert.ok(r.changed_or_removed.includes(expected));
+  });
+}

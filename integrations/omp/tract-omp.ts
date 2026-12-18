@@ -10,10 +10,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  realpathSync, rmSync, writeFileSync,
+  readlinkSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 type Fields = Record<string, unknown>;
 type Snapshot = Map<string, string>;
@@ -40,6 +40,10 @@ class Blocked extends Error {
 function result(status: string, fields: Fields) {
   const text = JSON.stringify({ status, ...fields });
   return { isError: status !== "pass", content: [{ type: "text" as const, text }] };
+}
+function workloadMessage(info: Fields) {
+  const log = typeof info.workload_tail === "string" && info.workload_tail ? info.workload_tail : "(no output)";
+  return "Workload exited " + info.workload_exit_code + ". Inspect workload_tail and fix the failing command before rerunning.\n" + log;
 }
 
 // Keep OMP responsive. Workload logs are bounded tails. Never parse truncated CLI JSON.
@@ -106,6 +110,82 @@ function files(root: string, dir: string): string[] {
   return found.sort();
 }
 
+// Capture each path component and link target, including links in intermediate
+// directories. File identity catches replacement even when bytes are identical.
+// Checkpoints detect persistent drift; they cannot prove a transient edit did
+// not occur and get restored between checkpoints.
+function behaviorSnapshot(input: string): string {
+  const original = resolve(input);
+  let root = parse(original).root, current = root;
+  let pending = original.slice(root.length).split(sep).filter(Boolean), links = 0;
+  const entries: Fields[] = [];
+  let fileCaptured = false;
+  if (!pending.length) throw new Error("Expected a behavior file: " + original);
+  while (pending.length) {
+    const part = pending.shift()!;
+    if (part === ".") continue;
+    if (part === "..") { current = dirname(current); continue; }
+    const path = join(current, part);
+    const st = lstatSync(path, { bigint: true });
+    if (st.ino === 0n) throw new Error("Cannot reliably identify input: " + path);
+    const entry: Fields = { path, dev: String(st.dev), ino: String(st.ino),
+      birthtime: String(st.birthtimeNs), mode: String(st.mode) };
+    if (st.isSymbolicLink()) {
+      if (++links > 40) throw new Error("Too many symbolic links: " + original);
+      const target = readlinkSync(path);
+      entry.target = target;
+      entry.ctime = String(st.ctimeNs);
+      entries.push(entry);
+      // Keep .. components until each link is traversed: resolving the whole
+      // target lexically can skip an intermediate link and change its meaning.
+      if (isAbsolute(target)) { root = parse(target).root; current = root; }
+      const targetParts = target.slice(isAbsolute(target) ? root.length : 0).split(sep).filter(Boolean);
+      pending = [...targetParts, ...pending];
+      if (!pending.length) throw new Error("Expected a behavior file: " + original);
+      continue;
+    }
+    if (pending.length) {
+      if (!st.isDirectory()) throw new Error("Expected a directory: " + path);
+      entries.push(entry);
+      current = path;
+      continue;
+    }
+    if (!st.isFile()) throw new Error("Expected a regular behavior file: " + path);
+    entry.size = String(st.size);
+    entry.mtime = String(st.mtimeNs);
+    entry.ctime = String(st.ctimeNs);
+    entry.sha256 = digest(readFileSync(path));
+    const after = lstatSync(path, { bigint: true });
+    if (after.dev !== st.dev || after.ino !== st.ino || after.size !== st.size ||
+        after.mtimeNs !== st.mtimeNs || after.ctimeNs !== st.ctimeNs) {
+      throw new Error("Behavior changed while snapshotting: " + original);
+    }
+    entries.push(entry);
+    fileCaptured = true;
+  }
+  if (!fileCaptured) throw new Error("Expected a behavior file: " + original);
+  return JSON.stringify(entries);
+}
+
+type CoverageInputs = { schema: string; behaviors: string[]; contracts: string[];
+  references: { contract: string; raw: string; path: string }[] };
+async function coverageInputs(s: State, contracts: string[], behaviors: string[], signal?: AbortSignal) {
+  const helper = process.env.TRACT_COVERAGE_INPUTS_BIN?.trim();
+  if (!helper) throw new Blocked("tract_config", "Set TRACT_COVERAGE_INPUTS_BIN to the helper built from this Tract revision before enabling coverage.");
+  const args = [...behaviors.flatMap(p => ["--behavior", p]), ...contracts.flatMap(p => ["--contract", p])];
+  const checked = await run(s.root, helper, args, { signal }).catch(e => {
+    throw new Blocked("tract_config", "Cannot run coverage inputs helper: " + message(e));
+  });
+  if (checked.rc !== 0) throw new Blocked("tract_config", "Cannot lock coverage inputs: " + tail(checked.err || checked.out));
+  let doc: CoverageInputs;
+  try { doc = JSON.parse(checked.out); } catch { throw new Blocked("tract_protocol", "Invalid coverage inputs helper JSON"); }
+  if (doc?.schema !== "tract-omp-coverage-inputs/1" || JSON.stringify(doc.behaviors) !== JSON.stringify(behaviors) ||
+      JSON.stringify(doc.contracts) !== JSON.stringify(contracts) || !Array.isArray(doc.references) ||
+      doc.references.some(r => !r || !contracts.includes(r.contract) || typeof r.raw !== "string" ||
+        typeof r.path !== "string" || !r.path)) throw new Blocked("tract_protocol", "Invalid coverage inputs helper response");
+  return [...new Set([...behaviors, ...doc.references.map(r => r.path)].map(p => resolve(s.root, p)))].sort();
+}
+
 function repository(cwd: string) {
   const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 3000 });
   return realpathSync(git.status === 0 ? git.stdout.trimEnd() : cwd);
@@ -121,7 +201,8 @@ function stateFor(root: string) {
   const rel = (p: string) => relative(root, p);
   const scan = (): Snapshot => new Map([contracts, dialects].flatMap(dir =>
     files(root, dir).map(p => [p, digest(readFileSync(p))] as const)));
-  const s = { root, contracts, dialects, rel, scan, locked: new Map() as Snapshot, editing: false, busy: false, error: "" };
+  const s = { root, contracts, dialects, rel, scan, locked: new Map() as Snapshot,
+    behaviorLocks: new Map() as Snapshot, editing: false, busy: false, error: "" };
   try { s.locked = scan(); } catch (e) { s.error = message(e); }
   return s;
 }
@@ -130,11 +211,17 @@ function compare(s: State) {
   const current = s.scan();
   const changed = [...s.locked].filter(([p, hash]) => current.get(p) !== hash).map(([p]) => s.rel(p));
   const added = [...current.keys()].filter(p => !s.locked.has(p));
-  return { current, changed, added };
+  const behaviorChanged: string[] = [];
+  for (const [path, locked] of s.behaviorLocks) {
+    try { if (behaviorSnapshot(path) !== locked) behaviorChanged.push(s.rel(path)); }
+    catch { behaviorChanged.push(s.rel(path)); }
+  }
+  return { current, changed, added, behaviorChanged };
 }
 function checkGuard(s: State, allowNew: boolean) {
   if (s.error || s.editing) throw new Blocked("tract_guard", s.error || "Close /tract-edit before verifying");
   const diff = compare(s);
+  if (diff.behaviorChanged.length) throw new Blocked("tract_guard", "Protected behavior inputs changed or cannot be read. Restore or review and re-lock via /tract-edit.", { changed_or_removed: diff.behaviorChanged });
   if (diff.changed.length || (!allowNew && diff.added.length)) {
     throw new Blocked("tract_guard", "Protected files changed. Restore them or review and re-lock via /tract-edit.", {
       changed_or_removed: diff.changed, added_during_run: allowNew ? [] : diff.added.map(s.rel),
@@ -159,6 +246,9 @@ function canonical(path: string): string {
 function protectedWrite(s: State, cwd: string, raw: string) {
   const p = resolve(cwd, raw.startsWith("@") ? raw.slice(1) : raw);
   for (const path of new Set([p, canonical(p)])) {
+    for (const input of s.behaviorLocks.keys()) {
+      if (inside(path, input) || inside(path, canonical(input))) return true;
+    }
     for (const root of [s.contracts, s.dialects]) {
       if (inside(path, root)) return true;
       if (!inside(root, path)) continue;
@@ -258,7 +348,7 @@ function summarize(doc: Batch, rc: number, contracts: string[], evidence: string
     omitted_groups: Math.max(0, groups.size - violations.length) };
 }
 
-async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
+async function verify(s: State, cmd: string | undefined, behaviors: string[] | undefined, signal?: AbortSignal) {
   if (s.busy) return result("blocked", { gate: "tract_guard", message: "Verification already running" });
   s.busy = true;
   let temp = "", phase = "tract_guard", succeeded = false;
@@ -271,6 +361,22 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     const contracts = paths.filter(p => !behavior(p)).map(s.rel);
     if (!contracts.length) throw new Blocked("tract_config", "No executable YAML under " + s.rel(s.contracts));
     info.contracts = contracts;
+    if (behaviors !== undefined) {
+      if (!Array.isArray(behaviors) || !behaviors.length || behaviors.some(p => typeof p !== "string" || !p.trim())) {
+        throw new Blocked("tract_config", "Coverage needs a non-empty behaviors list of file paths.");
+      }
+      const inputs = await coverageInputs(s, contracts, behaviors, signal);
+      checkGuard(s, false);
+      for (const path of inputs) {
+        try {
+          const current = behaviorSnapshot(path), prior = s.behaviorLocks.get(path);
+          if (prior !== undefined && prior !== current) throw new Error("Protected behavior changed: " + path);
+          s.behaviorLocks.set(path, current);
+        } catch (e) { throw new Blocked("tract_guard", "Cannot lock coverage behavior: " + message(e), { path: s.rel(path) }); }
+      }
+      info.coverage_behavior_inputs = inputs.map(s.rel);
+      checkGuard(s, false);
+    }
     const workload = cmd?.trim() || process.env.TRACT_RUN_CMD?.trim();
     if (!workload) throw new Blocked("tract_config", "Choose a project test/recording command and supply cmd or TRACT_RUN_CMD");
     info.cmd = workload;
@@ -280,15 +386,17 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     mkdirSync(dir, { mode: 0o700 });
     info.evidence_dir = dir;
     phase = "workload";
-    const work = await run(s.root, workload, [], {
-      shell: true, tail: true, signal, env: {
-        ...process.env, TRACT_EVIDENCE: path, TRACT_EVIDENCE_DIR: dir,
-        TRACT_EVIDENCE_OUT: path, TRACT_EVIDENCE_PATH: path,
-      },
-    });
-    info.workload_exit_code = work.rc;
-    if (work.rc) info.workload_tail = tail(work.out + "\n" + work.err);
-    checkGuard(s, false);
+    let work: Result;
+    try {
+      work = await run(s.root, workload, [], {
+        shell: true, tail: true, signal, env: {
+          ...process.env, TRACT_EVIDENCE: path, TRACT_EVIDENCE_DIR: dir,
+          TRACT_EVIDENCE_OUT: path, TRACT_EVIDENCE_PATH: path,
+        },
+      });
+      info.workload_exit_code = work.rc;
+      if (work.rc) info.workload_tail = tail(work.out + "\n" + work.err);
+    } finally { checkGuard(s, false); }
     phase = "tract_evidence";
     const evidence = files(temp, dir).filter(f => f.endsWith(".jsonl"));
     if (!evidence.length || evidence.some(f => !lstatSync(f).size)) {
@@ -315,6 +423,37 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     const doc: Batch = JSON.parse(checked.out);
     const summary = summarize(doc, checked.rc, contracts, evidence, dir);
     Object.assign(info, summary);
+    if (behaviors !== undefined) {
+      checkGuard(s, false);
+      phase = "tract_coverage";
+      const coverageArgs = ["coverage", ...behaviors.flatMap(p => ["--behavior", p]),
+        ...contracts.flatMap(p => ["--contract", p]), ...evidence.flatMap(p => ["--evidence", p]),
+        ...dialect, "--format", "json"];
+      const measured = await run(s.root, bin, coverageArgs, { signal }).finally(() => checkGuard(s, false));
+      info.coverage_exit_code = measured.rc;
+      if (measured.rc > 2) throw new Blocked(phase, tail(measured.err || measured.out), { failure_class: "coverage_input_or_config_error" });
+      let coverage: any;
+      try { coverage = JSON.parse(measured.out); } catch { throw new Blocked("tract_protocol", "Invalid coverage JSON"); }
+      if (coverage?.schema !== "tract-coverage/0.1" ||
+          JSON.stringify(coverage.inputs?.behaviors) !== JSON.stringify([...behaviors].sort()) ||
+          JSON.stringify(coverage.inputs?.contracts) !== JSON.stringify([...contracts].sort()) ||
+          JSON.stringify(coverage.inputs?.evidence) !== JSON.stringify([...evidence].sort()) ||
+          !coverage.counts || !coverage.metrics || !Array.isArray(coverage.behaviors) || !Array.isArray(coverage.excluded_references)) {
+        throw new Blocked("tract_protocol", "Unexpected coverage JSON or inputs");
+      }
+      info.coverage = { counts: coverage.counts, metrics: coverage.metrics,
+        excluded_references: coverage.excluded_references,
+        non_verified: coverage.behaviors.filter((b: any) => b.state !== "VERIFIED").map((b: any) => ({ file: b.file, id: b.id, state: b.state })) };
+    }
+    if (work.rc !== 0) {
+      // A failed workload may leave partial evidence. Preserve the checker's
+      // result, but direct the caller to the earlier, actionable failure first.
+      return result("fail", { gate: "workload", failure_class: "workload_failed",
+        message: workloadMessage(info), ...info,
+        tract_failure_class: checked.rc === 1 ? "contract_violation" : checked.rc === 2 ? "insufficient_evidence" : undefined,
+        tract_hint: checked.rc === 1 ? "Inspect the failed rule and scope. Keep the contract fixed." : checked.rc === 2 ?
+          "Check absent scopes, closure, recorder health and unexercised cases after fixing the workload." : undefined });
+    }
     if (checked.rc) {
       // Preserve failed evidence for optional inspection with tract graph/check.
       return result("fail", { ...info, gate: "tract_check",
@@ -322,16 +461,22 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
         hint: checked.rc === 1 ? "Inspect the failed rule and scope. Keep the contract fixed." :
           "Check absent scopes, closure, recorder health and unexercised cases. Rerun with fresh evidence." });
     }
-    if (work.rc !== 0) return result("fail", { ...info, gate: "workload", failure_class: "workload_failed_despite_tract_pass" });
+    if (info.coverage_exit_code) return result("fail", { ...info, gate: "tract_coverage",
+      failure_class: "coverage_not_verified", hint: "Inspect non-verified behaviors and coverage metrics." });
     if (signal?.aborted) throw new Blocked("workload", "Cancelled");
     delete info.evidence_dir;
     succeeded = true;
     return result("pass", { ...info, gate: "tract_check" });
   } catch (e) {
     const gate = e instanceof Blocked ? e.gate : phase;
-    return result(gate === "tract_guard" ? "blocked" : "fail", {
-      ...info, gate, message: message(e).slice(0, 2200), ...(e instanceof Blocked ? e.fields : {}),
-    });
+    const secondary = { gate, message: message(e).slice(0, 2200), ...(e instanceof Blocked ? e.fields : {}) };
+    // Guard violations remain the primary result even when the workload also
+    // failed. Other downstream errors are retained alongside the root cause.
+    if (gate !== "tract_guard" && typeof info.workload_exit_code === "number" && info.workload_exit_code !== 0) {
+      return result("fail", { gate: "workload", failure_class: "workload_failed",
+        message: workloadMessage(info), ...info, secondary });
+    }
+    return result(gate === "tract_guard" ? "blocked" : "fail", { ...info, ...secondary });
   } finally {
     s.busy = false;
     if (temp && (succeeded || !info.evidence_dir)) rmSync(temp, { recursive: true, force: true });
@@ -393,7 +538,10 @@ export default function tractOmp(pi: ExtensionAPI) {
       }
       try {
         const diff = compare(s);
+        const behaviors = new Map<string, string>();
+        for (const path of s.behaviorLocks.keys()) behaviors.set(path, behaviorSnapshot(path));
         s.locked = diff.current;
+        s.behaviorLocks = behaviors;
         s.editing = false;
         s.error = "";
         ctx.ui.notify("[tract] Locked " + s.locked.size + " files. Changes: " +
@@ -407,12 +555,13 @@ export default function tractOmp(pi: ExtensionAPI) {
       const s = get(ctx.cwd);
       try {
         const diff = compare(s);
-        const state = s.error ? "ERROR" : s.busy ? "VERIFYING" : s.editing ? "OPEN" : "LOCKED";
+        const changed = [...new Set([...diff.changed, ...diff.behaviorChanged])];
+        const state = s.error ? "ERROR" : s.busy ? "VERIFYING" : s.editing ? "OPEN" : changed.length ? "DRIFT" : "LOCKED";
         ctx.ui.notify("[tract] " + state + "\n" + JSON.stringify({
           root: s.root, contracts: s.rel(s.contracts), dialects: s.rel(s.dialects),
-          locked_files: s.locked.size, changed_or_removed: diff.changed,
+          locked_files: s.locked.size, behavior_inputs: [...s.behaviorLocks.keys()].map(s.rel), changed_or_removed: changed,
           drafts: diff.added.map(s.rel), error: s.error || undefined,
-        }, null, 2), s.error || (diff.changed.length && !s.editing) ? "error" : "info");
+        }, null, 2), s.error || (changed.length && !s.editing) ? "error" : "info");
       } catch (e) { ctx.ui.notify("[tract] " + message(e), "error"); }
     },
   });
@@ -440,9 +589,10 @@ export default function tractOmp(pi: ExtensionAPI) {
     description: "Choose a workload from the project, run it, and check fresh evidence against all executable contracts. FAIL: inspect rule. INSUF: improve recording or coverage.",
     parameters: pi.zod.object({
       cmd: pi.zod.string().optional().describe("Project shell command (required unless TRACT_RUN_CMD is set). Emit $TRACT_EVIDENCE or $TRACT_EVIDENCE_DIR/*.jsonl."),
+      behaviors: pi.zod.array(pi.zod.string()).optional().describe("Optional explicit behavior files for coverage; requires the coverage inputs helper."),
     }),
     async execute(_id, params, signal, _update, ctx) {
-      try { return await verify(get(ctx.cwd), params?.cmd, signal); }
+      try { return await verify(get(ctx.cwd), params?.cmd, params?.behaviors, signal); }
       catch (e) { return result("blocked", { gate: "tract_guard", message: message(e) }); }
     },
   });

@@ -25,6 +25,36 @@ func identity(path string) (string, error) {
 	return filepath.EvalSymlinks(absolute)
 }
 
+// ContractBehaviorReferences decodes the exact effective behavior_ref list
+// used by coverage, including YAML merges. Target paths are not read here.
+func ContractBehaviorReferences(contract string) ([]string, error) {
+	data, err := os.ReadFile(contract)
+	if err != nil {
+		return nil, fmt.Errorf("contract %s: %w", contract, err)
+	}
+	var metadata struct {
+		BehaviorRef []string `yaml:"behavior_ref"`
+	}
+	if err := yaml.Unmarshal(data, &metadata); err != nil {
+		return nil, fmt.Errorf("contract %s: %w", contract, err)
+	}
+	return metadata.BehaviorRef, nil
+}
+
+// BehaviorReferencePath resolves the contract-relative path but leaves its
+// symlinks intact so callers can inspect the same path coverage will resolve.
+func BehaviorReferencePath(contract, raw string) (string, string, error) {
+	file, rule, _ := strings.Cut(raw, "#")
+	file, rule = strings.TrimSpace(file), strings.TrimSpace(rule)
+	if file == "" || rule == "" {
+		return "", "", fmt.Errorf("contract %s: invalid behavior_ref %q", contract, raw)
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(filepath.Dir(contract), file)
+	}
+	return file, rule, nil
+}
+
 func LoadBindings(behaviorPaths, contractPaths []string) ([]Behavior, map[string][]Behavior, []Reference, error) {
 	if len(behaviorPaths) == 0 {
 		return nil, nil, nil, fmt.Errorf("at least one --behavior is required")
@@ -83,26 +113,15 @@ func LoadBindings(behaviorPaths, contractPaths []string) ([]Behavior, map[string
 	var excluded []Reference
 	cache := map[string]map[string]bool{}
 	for _, contract := range contractPaths {
-		data, err := os.ReadFile(contract)
+		references, err := ContractBehaviorReferences(contract)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("contract %s: %w", contract, err)
-		}
-		var metadata struct {
-			BehaviorRef []string `yaml:"behavior_ref"`
-		}
-		if err := yaml.Unmarshal(data, &metadata); err != nil {
-			return nil, nil, nil, fmt.Errorf("contract %s: %w", contract, err)
+			return nil, nil, nil, err
 		}
 		seen := map[Behavior]bool{}
-		for _, raw := range metadata.BehaviorRef {
-			file, rule, _ := strings.Cut(raw, "#")
-			file, rule = strings.TrimSpace(file), strings.TrimSpace(rule)
-			if file == "" || rule == "" {
-				return nil, nil, nil, fmt.Errorf("contract %s: invalid behavior_ref %q", contract, raw)
-			}
-			path := file
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(filepath.Dir(contract), path)
+		for _, raw := range references {
+			path, rule, err := BehaviorReferencePath(contract, raw)
+			if err != nil {
+				return nil, nil, nil, err
 			}
 			canonical, err := identity(path)
 			if err != nil {

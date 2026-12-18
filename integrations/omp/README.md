@@ -39,7 +39,7 @@ relative to the project root). Contract and dialect roots default to
 separate and free of symlinks. Name behavior-only documents `*.behavior.yaml`;
 all other YAML files in the contract root are checked as executable contracts.
 
-The tool accepts one optional parameter:
+The tool accepts an optional workload command:
 
 ```json
 {"cmd": "./scripts/test-and-record"}
@@ -56,6 +56,33 @@ Concurrent processes must use separate JSONL files to avoid overwriting evidence
 A workload can include project-specific build, lint and test commands.
 The extension checks every executable contract in the locked roots. It does not
 guess affected contracts or silently ignore unexercised scopes.
+
+## Optional behavior coverage
+
+Build the helper from the same checkout as the Tract CLI, and use the two
+binaries from that revision together:
+
+```sh
+go build -o /tmp/tract-coverage-inputs ./integrations/omp/coverage-inputs
+export TRACT_COVERAGE_INPUTS_BIN=/tmp/tract-coverage-inputs
+```
+
+Pass an explicit non-empty behavior file list to `tract_verify`:
+
+```json
+{"cmd": "./scripts/test-and-record", "behaviors": ["specs/order.behavior.yaml"]}
+```
+
+The helper uses Tract's own coverage parser to discover every `behavior_ref`,
+including references outside the project and references excluded from the
+coverage denominator. If discovery, validation, or snapshotting fails, the
+workload and coverage do not start. The extension snapshots the explicit files,
+the referenced files and the symbolic links traversed to reach them. It checks
+for persistent changes before and after the workload and coverage. Previously
+locked behavior inputs remain protected until `/tract-edit` is opened and
+closed after review. A checkpoint cannot detect a change that is made and then
+restored between checks. The helper and CLI must be built from the same revision;
+the extension cannot authenticate external binaries.
 
 ## Work on a contract
 
@@ -97,7 +124,9 @@ From the repository root, with Node 24 and Git,
 
 ```sh
 bash scripts/build-tract.sh ./tract
-TRACT_BIN="$PWD/tract" node --test integrations/omp/tract-omp.test.mjs
+go build -o /tmp/tract-coverage-inputs ./integrations/omp/coverage-inputs
+TRACT_BIN="$PWD/tract" TEST_COVERAGE_HELPER=/tmp/tract-coverage-inputs \
+  node --test integrations/omp/tract-omp.test.mjs
 ```
 
 Tests use the real CLI with a small OMP API stub. For the pilot, record the
