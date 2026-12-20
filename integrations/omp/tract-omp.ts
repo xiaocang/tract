@@ -1,29 +1,32 @@
 /**
- * Opt-in OMP extension for Tract 1.3.2+. Only Node built-ins at runtime.
- * The caller chooses the workload: cmd > TRACT_RUN_CMD.
- * TRACT_BIN selects the checker. The workload may build it before checking.
+ * Tract Mode OMP Harness adapter. Only Node built-ins at runtime.
+ * Contract-edit mode seals into implementation mode after lint and dry-run.
+ * The caller chooses the workload: cmd > TRACT_RUN_CMD. TRACT_BIN selects the checker.
  * Evidence must be emitted to TRACT_EVIDENCE or TRACT_EVIDENCE_DIR.
- * This is an exec tool. The snapshot detects session-local drift, not forged evidence.
  */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  readlinkSync, realpathSync, rmSync, writeFileSync,
+  realpathSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 type Fields = Record<string, unknown>;
 type Snapshot = Map<string, string>;
 type Result = { rc: number; out: string; err: string };
 type RunOptions = { signal?: AbortSignal; env?: NodeJS.ProcessEnv; input?: string; shell?: boolean; tail?: boolean };
+type Mode = "TRACT_ON" | "TRACT_OFF";
+type Seal = { manifest_sha256: string; fileHashes: Snapshot; sealedAt: string };
+const modeLabel = (mode: Mode) => mode === "TRACT_ON" ? "CONTRACT_EDIT" : "IMPLEMENTATION";
 const digest = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 const tail = (s: string) => s.trim().split("\n").slice(-16).join("\n").slice(-2200);
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
-const yaml = (f: string) => /\.ya?ml$/i.test(f);
-const behavior = (f: string) => /\.behavior\.ya?ml$/i.test(f);
+const yaml = (f: string) => /\.yaml$/i.test(f);
+const behavior = (f: string) => /\.behavior\.yaml$/i.test(f);
+const executableContract = (f: string) => /\.tract\.yaml$/i.test(f);
 const inside = (base: string, file: string) => {
   const p = relative(base, file);
   return p !== ".." && !p.startsWith(".." + sep) && !isAbsolute(p);
@@ -39,11 +42,7 @@ class Blocked extends Error {
 }
 function result(status: string, fields: Fields) {
   const text = JSON.stringify({ status, ...fields });
-  return { isError: status !== "pass", content: [{ type: "text" as const, text }] };
-}
-function workloadMessage(info: Fields) {
-  const log = typeof info.workload_tail === "string" && info.workload_tail ? info.workload_tail : "(no output)";
-  return "Workload exited " + info.workload_exit_code + ". Inspect workload_tail and fix the failing command before rerunning.\n" + log;
+  return { isError: !["pass", "request_pending"].includes(status), content: [{ type: "text" as const, text }] };
 }
 
 // Keep OMP responsive. Workload logs are bounded tails. Never parse truncated CLI JSON.
@@ -110,92 +109,6 @@ function files(root: string, dir: string): string[] {
   return found.sort();
 }
 
-// Capture each path component and link target, including links in intermediate
-// directories. File identity catches replacement even when bytes are identical.
-// Checkpoints detect persistent drift; they cannot prove a transient edit did
-// not occur and get restored between checkpoints.
-function behaviorSnapshot(input: string): string {
-  const original = resolve(input);
-  let root = parse(original).root, current = root;
-  let pending = original.slice(root.length).split(sep).filter(Boolean).map(part => ({ part, linkTarget: false })), links = 0;
-  const entries: Fields[] = [];
-  let fileCaptured = false;
-  if (!pending.length) throw new Error("Expected a behavior file: " + original);
-  while (pending.length) {
-    const { part, linkTarget } = pending.shift()!;
-    if (part === ".") continue;
-    if (part === "..") { current = dirname(current); continue; }
-    const path = join(current, part);
-    let st: import("node:fs").BigIntStats;
-    try { st = lstatSync(path, { bigint: true }); }
-    catch (e) {
-      // A missing component of a link target is a broken link, not a
-      // reviewed removal of the input path.
-      if (linkTarget && (e as NodeJS.ErrnoException).code === "ENOENT") {
-        throw new Error("Broken symbolic link while snapshotting: " + original);
-      }
-      throw e;
-    }
-    if (st.ino === 0n) throw new Error("Cannot reliably identify input: " + path);
-    const entry: Fields = { path, dev: String(st.dev), ino: String(st.ino),
-      birthtime: String(st.birthtimeNs), mode: String(st.mode) };
-    if (st.isSymbolicLink()) {
-      if (++links > 40) throw new Error("Too many symbolic links: " + original);
-      const target = readlinkSync(path);
-      entry.target = target;
-      entry.ctime = String(st.ctimeNs);
-      entries.push(entry);
-      // Keep .. components until each link is traversed: resolving the whole
-      // target lexically can skip an intermediate link and change its meaning.
-      if (isAbsolute(target)) { root = parse(target).root; current = root; }
-      const targetParts = target.slice(isAbsolute(target) ? root.length : 0).split(sep).filter(Boolean)
-        .map(part => ({ part, linkTarget: true }));
-      pending = [...targetParts, ...pending];
-      if (!pending.length) throw new Error("Expected a behavior file: " + original);
-      continue;
-    }
-    if (pending.length) {
-      if (!st.isDirectory()) throw new Error("Expected a directory: " + path);
-      entries.push(entry);
-      current = path;
-      continue;
-    }
-    if (!st.isFile()) throw new Error("Expected a regular behavior file: " + path);
-    entry.size = String(st.size);
-    entry.mtime = String(st.mtimeNs);
-    entry.ctime = String(st.ctimeNs);
-    entry.sha256 = digest(readFileSync(path));
-    const after = lstatSync(path, { bigint: true });
-    if (after.dev !== st.dev || after.ino !== st.ino || after.size !== st.size ||
-        after.mtimeNs !== st.mtimeNs || after.ctimeNs !== st.ctimeNs) {
-      throw new Error("Behavior changed while snapshotting: " + original);
-    }
-    entries.push(entry);
-    fileCaptured = true;
-  }
-  if (!fileCaptured) throw new Error("Expected a behavior file: " + original);
-  return JSON.stringify(entries);
-}
-
-type CoverageInputs = { schema: string; behaviors: string[]; contracts: string[];
-  references: { contract: string; raw: string; path: string }[] };
-async function coverageInputs(s: State, contracts: string[], behaviors: string[], signal?: AbortSignal) {
-  const helper = process.env.TRACT_COVERAGE_INPUTS_BIN?.trim();
-  if (!helper) throw new Blocked("tract_config", "Set TRACT_COVERAGE_INPUTS_BIN to the helper built from this Tract revision before enabling coverage.");
-  const args = [...behaviors.flatMap(p => ["--behavior", p]), ...contracts.flatMap(p => ["--contract", p])];
-  const checked = await run(s.root, helper, args, { signal }).catch(e => {
-    throw new Blocked("tract_config", "Cannot run coverage inputs helper: " + message(e));
-  });
-  if (checked.rc !== 0) throw new Blocked("tract_config", "Cannot lock coverage inputs: " + tail(checked.err || checked.out));
-  let doc: CoverageInputs;
-  try { doc = JSON.parse(checked.out); } catch { throw new Blocked("tract_protocol", "Invalid coverage inputs helper JSON"); }
-  if (doc?.schema !== "tract-omp-coverage-inputs/1" || JSON.stringify(doc.behaviors) !== JSON.stringify(behaviors) ||
-      JSON.stringify(doc.contracts) !== JSON.stringify(contracts) || !Array.isArray(doc.references) ||
-      doc.references.some(r => !r || !contracts.includes(r.contract) || typeof r.raw !== "string" ||
-        typeof r.path !== "string" || !r.path)) throw new Blocked("tract_protocol", "Invalid coverage inputs helper response");
-  return [...new Set([...behaviors, ...doc.references.map(r => r.path)].map(p => resolve(s.root, p)))].sort();
-}
-
 function repository(cwd: string) {
   const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 3000 });
   return realpathSync(git.status === 0 ? git.stdout.trimEnd() : cwd);
@@ -207,36 +120,64 @@ function stateFor(root: string) {
   };
   const contracts = pick(process.env.TRACT_CONTRACTS_DIR, "contracts");
   const dialects = pick(process.env.TRACT_DIALECT_DIR, "dialects");
-  if (inside(contracts, dialects) || inside(dialects, contracts)) throw new Error("Separate contract and dialect directories required");
-  const rel = (p: string) => relative(root, p);
-  const scan = (): Snapshot => new Map([contracts, dialects].flatMap(dir =>
-    files(root, dir).map(p => [p, digest(readFileSync(p))] as const)));
-  const s = { root, contracts, dialects, rel, scan, locked: new Map() as Snapshot,
-    behaviorLocks: new Map() as Snapshot, editing: false, busy: false, error: "" };
-  try { s.locked = scan(); } catch (e) { s.error = message(e); }
+  const configError = !inside(root, contracts) || !inside(root, dialects) || contracts === dialects ||
+      inside(contracts, dialects) || inside(dialects, contracts)
+    ? "Contract and dialect directories must be separate paths inside the repository" : "";
+  const rel = (p: string) => relative(root, p).replaceAll(sep, "/");
+  const scan = (): Snapshot => {
+    const contractFiles = files(root, contracts).filter(p => executableContract(p) || behavior(p));
+    const dialectFiles = files(root, dialects).filter(p => yaml(p));
+    const all = [...contractFiles, ...dialectFiles].sort((a, b) => Buffer.from(rel(a)).compare(Buffer.from(rel(b))));
+    return new Map(all.map(p => [p, digest(readFileSync(p))] as const));
+  };
+  const s = {
+    root, contracts, dialects, rel, scan, mode: "TRACT_ON" as Mode, seal: null as Seal | null,
+    previousSeal: null as Seal | null, pendingOn: null as Fields | null, verifyCount: 0,
+    sealCount: 0, reworkCount: 0, protectedChangeCount: 0, busy: false, error: configError,
+  };
+  if (!s.error) try { scan(); } catch (e) { s.error = message(e); }
   return s;
 }
 type State = ReturnType<typeof stateFor>;
-function compare(s: State) {
-  const current = s.scan();
-  const changed = [...s.locked].filter(([p, hash]) => current.get(p) !== hash).map(([p]) => s.rel(p));
-  const added = [...current.keys()].filter(p => !s.locked.has(p));
-  const behaviorChanged: string[] = [];
-  for (const [path, locked] of s.behaviorLocks) {
-    try { if (behaviorSnapshot(path) !== locked) behaviorChanged.push(s.rel(path)); }
-    catch { behaviorChanged.push(s.rel(path)); }
-  }
-  return { current, changed, added, behaviorChanged };
+function manifest(s: State, current = s.scan()) {
+  const rows = [...current.entries()].sort(([a], [b]) => Buffer.from(s.rel(a)).compare(Buffer.from(s.rel(b))));
+  const text = rows.map(([p, hash]) => `${s.rel(p)}\0${hash}\n`).join("");
+  return { manifest_sha256: digest(text), fileHashes: new Map(rows) as Snapshot };
 }
-function checkGuard(s: State, allowNew: boolean) {
-  if (s.error || s.editing) throw new Blocked("tract_guard", s.error || "Close /tract-edit before verifying");
-  const diff = compare(s);
-  if (diff.behaviorChanged.length) throw new Blocked("tract_guard", "Protected behavior inputs changed or cannot be read. Restore or review and re-lock via /tract-edit.", { changed_or_removed: diff.behaviorChanged });
-  if (diff.changed.length || (!allowNew && diff.added.length)) {
-    throw new Blocked("tract_guard", "Protected files changed. Restore them or review and re-lock via /tract-edit.", {
-      changed_or_removed: diff.changed, added_during_run: allowNew ? [] : diff.added.map(s.rel),
-    });
+function compareSeal(s: State, seal: Seal | null) {
+  const current = s.scan();
+  if (!seal) return { current, manifest_sha256: manifest(s, current).manifest_sha256, changed: [], added: [...current.keys()].map(s.rel), removed: [], ok: false };
+  const changed = [...seal.fileHashes].filter(([p, hash]) => current.get(p) !== hash && current.has(p)).map(([p]) => s.rel(p));
+  const removed = [...seal.fileHashes.keys()].filter(p => !current.has(p)).map(s.rel);
+  const added = [...current.keys()].filter(p => !seal.fileHashes.has(p)).map(s.rel);
+  const currentManifest = manifest(s, current).manifest_sha256;
+  return { current, manifest_sha256: currentManifest, changed, added, removed,
+    ok: currentManifest === seal.manifest_sha256 && !changed.length && !added.length && !removed.length };
+}
+function failClose(s: State, reason: string, diff?: ReturnType<typeof compareSeal>) {
+  let d = diff;
+  if (!d) {
+    try { d = compareSeal(s, s.seal); }
+    catch {
+      throw new Blocked("FAIL_CLOSE", reason + " (manifest scan failed)", {
+        mode: s.mode, manifest_sha256: s.seal?.manifest_sha256,
+        changed_protected_files: ["<manifest-scan-error>"],
+      });
+    }
   }
+  throw new Blocked("FAIL_CLOSE", reason, {
+    mode: s.mode, manifest_sha256: s.seal?.manifest_sha256,
+    changed_protected_files: [...d.changed, ...d.removed, ...d.added],
+    changed: d.changed, removed: d.removed, added: d.added,
+  });
+}
+function checkGuard(s: State) {
+  if (s.error) failClose(s, "Protected surface could not be scanned: " + s.error);
+  if (s.mode !== "TRACT_OFF" || !s.seal) failClose(s, "No active seal. Explicitly run /tract-off after static preflight.");
+  let diff: ReturnType<typeof compareSeal>;
+  try { diff = compareSeal(s, s.seal); }
+  catch { failClose(s, "Protected manifest scan failed"); throw new Error("unreachable"); }
+  if (!diff.ok) failClose(s, "Protected surface differs from the active manifest seal.", diff);
   return diff;
 }
 
@@ -253,20 +194,24 @@ function canonical(path: string): string {
   while (!existsSync(p) && dirname(p) !== p) p = dirname(p);
   return join(realpathSync(p), relative(p, path));
 }
+function protectedTarget(s: State, path: string): boolean {
+  if (s.seal?.fileHashes.has(path)) return true;
+  if (path === s.contracts || path === s.dialects) return true;
+  if (inside(s.contracts, path)) {
+    if (executableContract(path) || behavior(path)) return true;
+    return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  }
+  if (inside(s.dialects, path)) {
+    if (yaml(path)) return true;
+    return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  }
+  return false;
+}
 function protectedWrite(s: State, cwd: string, raw: string) {
   const p = resolve(cwd, raw.startsWith("@") ? raw.slice(1) : raw);
-  for (const path of new Set([p, canonical(p)])) {
-    for (const input of s.behaviorLocks.keys()) {
-      if (inside(path, input) || inside(path, canonical(input))) return true;
-    }
-    for (const root of [s.contracts, s.dialects]) {
-      if (inside(path, root)) return true;
-      if (!inside(root, path)) continue;
-      if (s.busy || s.error || s.locked.has(path)) return true;
-      if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return true;
-      // Drafts stay editable until the first verification, even after a first write.
-    }
-  }
+  const paths = new Set([p]);
+  try { paths.add(canonical(p)); } catch { /* invalid path is handled by the caller */ }
+  for (const path of paths) if (protectedTarget(s, path)) return true;
   return false;
 }
 
@@ -358,35 +303,90 @@ function summarize(doc: Batch, rc: number, contracts: string[], evidence: string
     omitted_groups: Math.max(0, groups.size - violations.length) };
 }
 
-async function verify(s: State, cmd: string | undefined, behaviors: string[] | undefined, signal?: AbortSignal) {
-  if (s.busy) return result("blocked", { gate: "tract_guard", message: "Verification already running" });
+function executablePaths(s: State): string[] {
+  return [...s.scan().keys()].filter(p => inside(s.contracts, p) && executableContract(p));
+}
+
+function behaviorReference(path: string): boolean {
+  return /^\s*behavior_ref\s*:/m.test(readFileSync(path, "utf8"));
+}
+function behaviorReferences(path: string): string[] {
+  const refs: string[] = [];
+  let active = false;
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const head = line.match(/^\s*behavior_ref\s*:\s*(.*)$/);
+    if (head) {
+      active = true;
+      if (head[1].trim()) refs.push(head[1].trim().replace(/^['"]|['"]$/g, ""));
+      continue;
+    }
+    if (active) {
+      const item = line.match(/^\s*-\s*([^\s#]+)/);
+      if (item) refs.push(item[1]);
+      else if (line.trim() && !line.trim().startsWith("#")) active = false;
+    }
+  }
+  return refs;
+}
+
+async function preflight(s: State) {
+  const protectedFiles = [...s.scan().keys()];
+  const executable = protectedFiles.filter(p => inside(s.contracts, p) && executableContract(p));
+  const behaviors = protectedFiles.filter(p => inside(s.contracts, p) && behavior(p));
+  if (!executable.length) throw new Blocked("tract_preflight", "No *.tract.yaml contract exists under " + s.rel(s.contracts));
+  const protectedSet = new Set(protectedFiles);
+  for (const contract of executable.filter(behaviorReference)) {
+    for (const ref of behaviorReferences(contract)) {
+      const target = resolve(dirname(contract), ref.split("#", 1)[0]);
+      if (!inside(s.contracts, target) || !behavior(target) || !protectedSet.has(target)) {
+        throw new Blocked("tract_preflight", "behavior_ref must resolve to a protected *.behavior.yaml inside contracts", {
+          contract: s.rel(contract), behavior_ref: ref,
+        });
+      }
+    }
+  }
+  const bin = process.env.TRACT_BIN?.trim() || "tract";
+  const dialect = existsSync(s.dialects) || process.env.TRACT_DIALECT_DIR ? ["--dialect-dir", s.rel(s.dialects)] : [];
+  const lintInputs = [...behaviors, ...executable.filter(behaviorReference)];
+  if (lintInputs.length) {
+    const linted = await run(s.root, bin, ["lint", "--strict", ...lintInputs.map(s.rel)]).catch(e => {
+      if (message(e).includes("ENOENT")) throw new Blocked("tract_env", "Install tract on PATH or set TRACT_BIN");
+      throw e;
+    });
+    if (linted.rc !== 0) throw new Blocked("tract_preflight", "tract lint --strict failed", {
+      command: ["lint", "--strict", ...lintInputs.map(s.rel)], exit_code: linted.rc,
+      output_tail: tail(linted.out + "\n" + linted.err),
+    });
+  }
+  for (const path of executable) {
+    const args = ["check", "--dry-run", s.rel(path), ...dialect];
+    const checked = await run(s.root, bin, args).catch(e => {
+      if (message(e).includes("ENOENT")) throw new Blocked("tract_env", "Install tract on PATH or set TRACT_BIN");
+      throw e;
+    });
+    if (checked.rc !== 0) throw new Blocked("tract_preflight", "tract check --dry-run failed", {
+      command: args, contract: s.rel(path), exit_code: checked.rc,
+      output_tail: tail(checked.out + "\n" + checked.err),
+    });
+  }
+  return { executable, behaviors, dialect };
+}
+
+async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
+  if (s.busy) return result("blocked", { gate: "tract_guard", mode: s.mode, message: "Verification already running" });
   s.busy = true;
   let temp = "", phase = "tract_guard", succeeded = false;
   const info: Fields = {};
   try {
-    const initial = checkGuard(s, true);
-    s.locked = initial.current;
-    info.newly_added_contracts = initial.added.map(s.rel);
-    const paths = [...s.locked.keys()].filter(p => inside(s.contracts, p) && yaml(p));
-    const contracts = paths.filter(p => !behavior(p)).map(s.rel);
+    checkGuard(s);
+    s.verifyCount++;
+    info.mode = s.mode;
+    info.mode_label = modeLabel(s.mode);
+    info.verify_count = s.verifyCount;
+    info.seal_sha256 = s.seal?.manifest_sha256;
+    const contracts = executablePaths(s).map(s.rel);
     if (!contracts.length) throw new Blocked("tract_config", "No executable YAML under " + s.rel(s.contracts));
     info.contracts = contracts;
-    if (behaviors !== undefined) {
-      if (!Array.isArray(behaviors) || !behaviors.length || behaviors.some(p => typeof p !== "string" || !p.trim())) {
-        throw new Blocked("tract_config", "Coverage needs a non-empty behaviors list of file paths.");
-      }
-      const inputs = await coverageInputs(s, contracts, behaviors, signal);
-      checkGuard(s, false);
-      for (const path of inputs) {
-        try {
-          const current = behaviorSnapshot(path), prior = s.behaviorLocks.get(path);
-          if (prior !== undefined && prior !== current) throw new Error("Protected behavior changed: " + path);
-          s.behaviorLocks.set(path, current);
-        } catch (e) { throw new Blocked("tract_guard", "Cannot lock coverage behavior: " + message(e), { path: s.rel(path) }); }
-      }
-      info.coverage_behavior_inputs = inputs.map(s.rel);
-      checkGuard(s, false);
-    }
     const workload = cmd?.trim() || process.env.TRACT_RUN_CMD?.trim();
     if (!workload) throw new Blocked("tract_config", "Choose a project test/recording command and supply cmd or TRACT_RUN_CMD");
     info.cmd = workload;
@@ -396,74 +396,55 @@ async function verify(s: State, cmd: string | undefined, behaviors: string[] | u
     mkdirSync(dir, { mode: 0o700 });
     info.evidence_dir = dir;
     phase = "workload";
-    let work: Result;
-    try {
-      work = await run(s.root, workload, [], {
-        shell: true, tail: true, signal, env: {
-          ...process.env, TRACT_EVIDENCE: path, TRACT_EVIDENCE_DIR: dir,
-          TRACT_EVIDENCE_OUT: path, TRACT_EVIDENCE_PATH: path,
-        },
-      });
-      info.workload_exit_code = work.rc;
-      if (work.rc) info.workload_tail = tail(work.out + "\n" + work.err);
-    } finally { checkGuard(s, false); }
+    const work = await run(s.root, workload, [], {
+      shell: true, tail: true, signal, env: {
+        ...process.env, TRACT_EVIDENCE: path, TRACT_EVIDENCE_DIR: dir,
+        TRACT_EVIDENCE_OUT: path, TRACT_EVIDENCE_PATH: path,
+      },
+    });
+    info.workload_exit_code = work.rc;
+    if (work.rc) info.workload_tail = tail(work.out + "\n" + work.err);
+    checkGuard(s);
     phase = "tract_evidence";
     const evidence = files(temp, dir).filter(f => f.endsWith(".jsonl"));
     if (!evidence.length || evidence.some(f => !lstatSync(f).size)) {
-      throw new Blocked(phase, "Missing or empty JSONL. Emit to $TRACT_EVIDENCE or $TRACT_EVIDENCE_DIR/*.jsonl.", {
+      throw new Blocked(work.rc ? "workload" : phase, "Missing or empty JSONL. Emit to $TRACT_EVIDENCE or $TRACT_EVIDENCE_DIR/*.jsonl.", {
         failure_class: work.rc ? "workload_failed_before_evidence" : "empty_evidence",
       });
     }
     const bin = process.env.TRACT_BIN?.trim() || "tract";
     info.checker = bin;
     const dialect = existsSync(s.dialects) || process.env.TRACT_DIALECT_DIR ? ["--dialect-dir", s.rel(s.dialects)] : [];
+    const hygiene = process.env.TRACT_SRC_HYGIENE?.trim();
+    if (hygiene && hygiene !== "portable" && hygiene !== "strict") {
+      throw new Blocked("tract_config", "TRACT_SRC_HYGIENE must be portable or strict");
+    }
     const args = ["check", ...contracts.flatMap(f => ["--contract", f]),
-      ...evidence.flatMap(f => ["--evidence", f]), ...dialect, "--format", "json"];
+      ...evidence.flatMap(f => ["--evidence", f]), ...dialect,
+      ...(hygiene ? ["--src-hygiene", hygiene] : []), "--format", "json"];
     phase = "tract_check";
     const checked = await run(s.root, bin, args, { signal }).catch(e => {
       if (message(e).includes("ENOENT")) throw new Blocked("tract_env", "Install tract on PATH or set TRACT_BIN");
       throw e;
     });
-    checkGuard(s, false);
+    checkGuard(s);
     info.tract_exit_code = checked.rc;
-    if (checked.rc > 2) throw new Blocked(phase, tail(checked.err || checked.out), {
-      failure_class: checked.rc === 3 ? "input_or_config_error" : "unexpected_exit",
-    });
+    if (checked.rc > 2) {
+      if (work.rc !== 0) return result("fail", { ...info, gate: "workload",
+        failure_class: "workload_failed_with_tract_error",
+        tract_error: tail(checked.err || checked.out),
+        hint: "Fix the workload first. The Tract error is included for context." });
+      throw new Blocked(phase, tail(checked.err || checked.out), {
+        failure_class: checked.rc === 3 ? "input_or_config_error" : "unexpected_exit",
+      });
+    }
     phase = "tract_protocol";
     const doc: Batch = JSON.parse(checked.out);
     const summary = summarize(doc, checked.rc, contracts, evidence, dir);
     Object.assign(info, summary);
-    if (behaviors !== undefined) {
-      checkGuard(s, false);
-      phase = "tract_coverage";
-      const coverageArgs = ["coverage", ...behaviors.flatMap(p => ["--behavior", p]),
-        ...contracts.flatMap(p => ["--contract", p]), ...evidence.flatMap(p => ["--evidence", p]),
-        ...dialect, "--format", "json"];
-      const measured = await run(s.root, bin, coverageArgs, { signal }).finally(() => checkGuard(s, false));
-      info.coverage_exit_code = measured.rc;
-      if (measured.rc > 2) throw new Blocked(phase, tail(measured.err || measured.out), { failure_class: "coverage_input_or_config_error" });
-      let coverage: any;
-      try { coverage = JSON.parse(measured.out); } catch { throw new Blocked("tract_protocol", "Invalid coverage JSON"); }
-      if (coverage?.schema !== "tract-coverage/0.1" ||
-          JSON.stringify(coverage.inputs?.behaviors) !== JSON.stringify([...behaviors].sort()) ||
-          JSON.stringify(coverage.inputs?.contracts) !== JSON.stringify([...contracts].sort()) ||
-          JSON.stringify(coverage.inputs?.evidence) !== JSON.stringify([...evidence].sort()) ||
-          !coverage.counts || !coverage.metrics || !Array.isArray(coverage.behaviors) || !Array.isArray(coverage.excluded_references)) {
-        throw new Blocked("tract_protocol", "Unexpected coverage JSON or inputs");
-      }
-      info.coverage = { counts: coverage.counts, metrics: coverage.metrics,
-        excluded_references: coverage.excluded_references,
-        non_verified: coverage.behaviors.filter((b: any) => b.state !== "VERIFIED").map((b: any) => ({ file: b.file, id: b.id, state: b.state })) };
-    }
-    if (work.rc !== 0) {
-      // A failed workload may leave partial evidence. Preserve the checker's
-      // result, but direct the caller to the earlier, actionable failure first.
-      return result("fail", { gate: "workload", failure_class: "workload_failed",
-        message: workloadMessage(info), ...info,
-        tract_failure_class: checked.rc === 1 ? "contract_violation" : checked.rc === 2 ? "insufficient_evidence" : undefined,
-        tract_hint: checked.rc === 1 ? "Inspect the failed rule and scope. Keep the contract fixed." : checked.rc === 2 ?
-          "Check absent scopes, closure, recorder health and unexercised cases after fixing the workload." : undefined });
-    }
+    if (work.rc !== 0) return result("fail", { ...info, gate: "workload",
+      failure_class: "workload_failed_with_tract_result", tract_summary: summary,
+      hint: "Fix the workload first. The Tract result is included for context." });
     if (checked.rc) {
       // Preserve failed evidence for optional inspection with tract graph/check.
       return result("fail", { ...info, gate: "tract_check",
@@ -471,22 +452,16 @@ async function verify(s: State, cmd: string | undefined, behaviors: string[] | u
         hint: checked.rc === 1 ? "Inspect the failed rule and scope. Keep the contract fixed." :
           "Check absent scopes, closure, recorder health and unexercised cases. Rerun with fresh evidence." });
     }
-    if (info.coverage_exit_code) return result("fail", { ...info, gate: "tract_coverage",
-      failure_class: "coverage_not_verified", hint: "Inspect non-verified behaviors and coverage metrics." });
     if (signal?.aborted) throw new Blocked("workload", "Cancelled");
     delete info.evidence_dir;
     succeeded = true;
     return result("pass", { ...info, gate: "tract_check" });
   } catch (e) {
     const gate = e instanceof Blocked ? e.gate : phase;
-    const secondary = { gate, message: message(e).slice(0, 2200), ...(e instanceof Blocked ? e.fields : {}) };
-    // Guard violations remain the primary result even when the workload also
-    // failed. Other downstream errors are retained alongside the root cause.
-    if (gate !== "tract_guard" && typeof info.workload_exit_code === "number" && info.workload_exit_code !== 0) {
-      return result("fail", { gate: "workload", failure_class: "workload_failed",
-        message: workloadMessage(info), ...info, secondary });
-    }
-    return result(gate === "tract_guard" ? "blocked" : "fail", { ...info, ...secondary });
+    const status = gate === "FAIL_CLOSE" ? "FAIL_CLOSE" : gate === "tract_guard" ? "blocked" : "fail";
+    return result(status, {
+      ...info, gate, message: message(e).slice(0, 2200), ...(e instanceof Blocked ? e.fields : {}),
+    });
   } finally {
     s.busy = false;
     if (temp && (succeeded || !info.evidence_dir)) rmSync(temp, { recursive: true, force: true });
@@ -504,8 +479,9 @@ function promptFor(intent: string, source: string) {
   ].join("\n");
 }
 async function redteam(s: State, args: string) {
+  if (s.mode !== "TRACT_ON") throw new Error("Red-team review is available only in TRACT_ON");
   const m = args.trim().match(/^(?:"([^"]+)"|'([^']+)'|(\S+))(?:\s+([\s\S]*))?$/);
-  if (!m) throw new Error('/tract-redteam contracts/reload.yaml [intent]');
+  if (!m) throw new Error('/tract-redteam contracts/reload.tract.yaml [intent]');
   const path = resolve(s.root, m[1] || m[2] || m[3]);
   if (!yaml(path) || !inside(s.contracts, path) || !s.scan().has(path)) throw new Error("Choose an existing contract YAML inside " + s.rel(s.contracts));
   const prompt = promptFor(m[4] ?? "", readFileSync(path, "utf8"));
@@ -535,57 +511,111 @@ export default function tractOmp(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     const s = get(ctx.cwd);
     if (s.error) ctx.ui.notify("[tract] " + s.error, "error");
+    else ctx.ui.notify("[tract] Started in TRACT_ON. Run /tract-off after contract preflight to enter implementation mode.", "info");
+  });
+
+  async function sealOff(ctx: any) {
+    const s = get(ctx.cwd);
+    if (s.busy) { ctx.ui.notify("[tract] Verification is in progress. Seal unchanged.", "warning"); return; }
+    if (s.mode === "TRACT_OFF" && s.seal) {
+      ctx.ui.notify("[tract] Already in TRACT_OFF. Submit a rework request before returning to TRACT_ON.", "warning");
+      return;
+    }
+    try {
+      const before = s.previousSeal;
+      await preflight(s);
+      const current = s.scan();
+      const next = manifest(s, current);
+      const diff = compareSeal(s, before);
+      if (before && (diff.changed.length || diff.removed.length || diff.added.length)) s.protectedChangeCount++;
+      s.sealCount++;
+      s.seal = { ...next, sealedAt: new Date().toISOString() };
+      s.mode = "TRACT_OFF";
+      s.pendingOn = null;
+      ctx.ui.notify("[tract] Sealed manifest and entered TRACT_OFF.\n" + JSON.stringify({
+        manifest_sha256: next.manifest_sha256,
+        protected_files: current.size,
+        seal_count: s.sealCount,
+        protected_change_count: s.protectedChangeCount,
+        contract_diff_since_previous_seal: { changed: diff.changed, removed: diff.removed, added: diff.added },
+      }, null, 2), "info");
+    } catch (e) {
+      ctx.ui.notify("[tract] Seal failed. Remaining in TRACT_ON. " + message(e), "error");
+    }
+  }
+  function unlockOn(ctx: any) {
+    const source = ctx?.invocation?.source;
+    if (source && source !== "user") {
+      ctx.ui.notify("[tract] /tract-on requires a user-origin command. The current host did not authenticate this invocation.", "error");
+      return;
+    }
+    const s = get(ctx.cwd);
+    if (s.busy) { ctx.ui.notify("[tract] Verification is in progress. Mode unchanged.", "warning"); return; }
+    if (s.mode === "TRACT_ON") { ctx.ui.notify("[tract] Already in TRACT_ON.", "info"); return; }
+    if (!s.pendingOn) {
+      ctx.ui.notify("[tract] No approved rework request. Ask the agent to call tract_request_on with trigger_basis, attribution, and proposed_scope, then run /tract-on yourself.", "warning");
+      return;
+    }
+    s.previousSeal = s.seal;
+    s.seal = null;
+    s.mode = "TRACT_ON";
+    s.reworkCount++;
+    const request = s.pendingOn;
+    s.pendingOn = null;
+    ctx.ui.notify("[tract] Entered CONTRACT_EDIT for the approved rework request.\n" + JSON.stringify({ ...request, rework_count: s.reworkCount }, null, 2), "warning");
+  }
+
+  pi.registerCommand("tract-off", {
+    description: "Run lint and dry-run preflight, seal the protected manifest, and enter TRACT_OFF.",
+    handler: async (_, ctx) => { await sealOff(ctx); },
+  });
+  pi.registerCommand("tract-seal", {
+    description: "Alias for /tract-off.",
+    handler: async (_, ctx) => { await sealOff(ctx); },
+  });
+  pi.registerCommand("tract-start-implementation", {
+    description: "Run contract preflight, lock the manifest, and start implementation mode.",
+    handler: async (_, ctx) => { await sealOff(ctx); },
+  });
+  pi.registerCommand("tract-on", {
+    description: "Human approval command for an already submitted contract rework request.",
+    handler: async (_, ctx) => { unlockOn(ctx); },
   });
   pi.registerCommand("tract-edit", {
-    description: "Toggle contract editing. Closing refreshes the in-memory snapshot.",
-    handler: async (_, ctx) => {
-      const s = get(ctx.cwd);
-      if (s.busy) { ctx.ui.notify("[tract] Verification in progress. Editing state unchanged.", "warning"); return; }
-      if (!s.editing) {
-        s.editing = true;
-        ctx.ui.notify("[tract] Editing enabled. Verification paused until you run /tract-edit again.", "warning");
-        return;
-      }
-      try {
-        const diff = compare(s);
-        const behaviors = new Map<string, string>(), removed: string[] = [];
-        for (const path of s.behaviorLocks.keys()) {
-          try { behaviors.set(path, behaviorSnapshot(path)); }
-          catch (e) {
-            // Closing edit mode is an explicit review boundary: retired paths
-            // need not be restored. Other errors keep verification paused.
-            if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-            removed.push(s.rel(path));
-          }
-        }
-        s.locked = diff.current;
-        s.behaviorLocks = behaviors;
-        s.editing = false;
-        s.error = "";
-        ctx.ui.notify("[tract] Locked " + s.locked.size + " files. Changes: " +
-          JSON.stringify([...diff.changed, ...diff.added.map(s.rel)]) +
-          "; retired behavior inputs: " + JSON.stringify(removed), "info");
-      } catch (e) { ctx.ui.notify("[tract] Could not lock. Verification remains paused. " + message(e), "error"); }
-    },
+    description: "Deprecated alias for the human-approved /tract-on transition.",
+    handler: async (_, ctx) => { unlockOn(ctx); },
+  });
+  pi.registerCommand("tract-approve-contract-change", {
+    description: "Operator-facing approval command for a pending contract-change request.",
+    handler: async (_, ctx) => { unlockOn(ctx); },
   });
   pi.registerCommand("tract-status", {
-    description: "Show protected roots, snapshot, drift and drafts.",
+    description: "Show Tract Mode, protected roots, active seal and drift.",
     handler: async (_, ctx) => {
       const s = get(ctx.cwd);
       try {
-        const diff = compare(s);
-        const changed = [...new Set([...diff.changed, ...diff.behaviorChanged])];
-        const state = s.error ? "ERROR" : s.busy ? "VERIFYING" : s.editing ? "OPEN" : changed.length ? "DRIFT" : "LOCKED";
-        ctx.ui.notify("[tract] " + state + "\n" + JSON.stringify({
-          root: s.root, contracts: s.rel(s.contracts), dialects: s.rel(s.dialects),
-          locked_files: s.locked.size, behavior_inputs: [...s.behaviorLocks.keys()].map(s.rel), changed_or_removed: changed,
-          drafts: diff.added.map(s.rel), error: s.error || undefined,
-        }, null, 2), s.error || (changed.length && !s.editing) ? "error" : "info");
+        const diff = s.seal ? compareSeal(s, s.seal) : null;
+        ctx.ui.notify("[tract] " + (s.error ? "ERROR" : s.busy ? "VERIFYING" : modeLabel(s.mode)) + "\n" + JSON.stringify({
+          root: s.root,
+          contracts: s.rel(s.contracts),
+          dialects: s.rel(s.dialects),
+          mode: s.mode,
+          mode_label: modeLabel(s.mode),
+          seal: s.seal ? { manifest_sha256: s.seal.manifest_sha256, sealed_at: s.seal.sealedAt } : null,
+          protected_files: s.scan().size,
+          drift: diff ? { ok: diff.ok, changed: diff.changed, removed: diff.removed, added: diff.added } : null,
+          pending_rework_request: s.pendingOn || undefined,
+          verify_count: s.verifyCount,
+          seal_count: s.sealCount,
+          rework_count: s.reworkCount,
+          protected_change_count: s.protectedChangeCount,
+          error: s.error || undefined,
+        }, null, 2), s.error || (diff && !diff.ok) ? "error" : "info");
       } catch (e) { ctx.ui.notify("[tract] " + message(e), "error"); }
     },
   });
   pi.registerCommand("tract-redteam", {
-    description: "Review a contract or prepare a prompt. /tract-redteam <path> [intent]",
+    description: "Review a contract or prepare a prompt in TRACT_ON. /tract-redteam <path> [intent]",
     handler: async (args, ctx) => {
       try { ctx.ui.notify("[tract] " + await redteam(get(ctx.cwd), args), "info"); }
       catch (e) { ctx.ui.notify("[tract] " + message(e), "error"); }
@@ -595,23 +625,61 @@ export default function tractOmp(pi: ExtensionAPI) {
     if (!writes.has(event.toolName)) return;
     try {
       const s = get(ctx.cwd);
-      if (s.editing) return;
-      for (const raw of targets(event.input)) {
-        if (protectedWrite(s, ctx.cwd, raw)) return {
-          block: true, reason: "[tract] " + raw + " is protected. Ask the user to open /tract-edit to change it.",
+      const rawTargets = targets(event.input);
+      if (s.error || s.busy) return { block: true, reason: "[tract] Writes are blocked while the harness is unavailable or verifying." };
+      if (!rawTargets.length) return { block: true, reason: "[tract] Cannot determine the write target, so the harness fails closed." };
+      for (const raw of rawTargets) {
+        const p = resolve(ctx.cwd, raw.startsWith("@") ? raw.slice(1) : raw);
+        try {
+          if (canonical(p) !== p) return { block: true, reason: "[tract] Symlinked write paths are rejected on the protected surface." };
+        } catch { return { block: true, reason: "[tract] The write path cannot be canonicalized safely." }; }
+        const isProtected = protectedWrite(s, ctx.cwd, raw);
+        if ((s.mode === "TRACT_ON" && !isProtected) || (s.mode === "TRACT_OFF" && isProtected)) return {
+          block: true,
+          reason: s.mode === "TRACT_ON"
+            ? "[tract] TRACT_ON permits writes only to *.tract.yaml, *.behavior.yaml and dialect YAML."
+            : "[tract] TRACT_OFF protects " + s.rel(p) + ". Submit a rework request and ask the user to run /tract-on.",
         };
       }
     } catch (e) { return { block: true, reason: "[tract] " + message(e) }; }
   });
+  const requestContractChange = async (_id: string, params: any, _signal: AbortSignal | undefined, _update: unknown, ctx: any) => {
+      const s = get(ctx.cwd);
+      if (s.mode !== "TRACT_OFF" || !s.seal) return result("blocked", { gate: "tract_guard", mode: s.mode, message: "A rework request is meaningful only in TRACT_OFF with an active seal." });
+      if (s.busy) return result("blocked", { gate: "tract_guard", message: "Verification is running." });
+      const request = {
+        trigger_basis: String(params?.trigger_basis ?? ""),
+        attribution: String(params?.attribution ?? ""),
+        proposed_scope: String(params?.proposed_scope ?? ""),
+        requested_at: new Date().toISOString(),
+      };
+      if (!request.trigger_basis || !request.attribution || !request.proposed_scope) return result("fail", { gate: "tract_rework_request", message: "All three fields are required." });
+      s.pendingOn = request;
+      return result("request_pending", { gate: "tract_rework_request", mode: s.mode, request, message: "Human approval is required. This action did not change mode." });
+  };
+  const requestContractChangeParameters = pi.zod.object({
+    trigger_basis: pi.zod.string().describe("Failed rule ID or requirement change that triggered the request."),
+    attribution: pi.zod.string().describe("Why the failure is a contract/dialect problem rather than an implementation violation."),
+    proposed_scope: pi.zod.string().describe("Files and core clauses proposed for modification."),
+  });
+  pi.registerTool({
+    name: "tract_request_contract_change", label: "Request Contract Change", approval: "none",
+    description: "Submit a structured request for approval to return from implementation mode to contract-edit mode. This tool never changes mode.",
+    parameters: requestContractChangeParameters, execute: requestContractChange,
+  });
+  pi.registerTool({
+    name: "tract_request_on", label: "Request Contract Change (compatibility alias)", approval: "none",
+    description: "Compatibility alias for tract_request_contract_change.",
+    parameters: requestContractChangeParameters, execute: requestContractChange,
+  });
   pi.registerTool({
     name: "tract_verify", label: "Tract Verify", approval: "exec",
-    description: "Choose a workload from the project, run it, and check fresh evidence against all executable contracts. FAIL: inspect rule. INSUF: improve recording or coverage.",
+    description: "In TRACT_OFF, run the selected workload, verify fresh evidence against all *.tract.yaml contracts, and return structured diagnostics.",
     parameters: pi.zod.object({
-      cmd: pi.zod.string().optional().describe("Project shell command (required unless TRACT_RUN_CMD is set). Emit $TRACT_EVIDENCE or $TRACT_EVIDENCE_DIR/*.jsonl."),
-      behaviors: pi.zod.array(pi.zod.string()).optional().describe("Optional explicit behavior files for coverage; requires the coverage inputs helper."),
+      cmd: pi.zod.string().optional().describe("Project shell command. It overrides TRACT_RUN_CMD for this run and must emit JSONL under $TRACT_EVIDENCE or $TRACT_EVIDENCE_DIR."),
     }),
     async execute(_id, params, signal, _update, ctx) {
-      try { return await verify(get(ctx.cwd), params?.cmd, params?.behaviors, signal); }
+      try { return await verify(get(ctx.cwd), params?.cmd, signal); }
       catch (e) { return result("blocked", { gate: "tract_guard", message: message(e) }); }
     },
   });
