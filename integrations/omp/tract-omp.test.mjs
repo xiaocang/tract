@@ -63,7 +63,11 @@ async function fixture(t, { draft = false } = {}) {
     return JSON.parse(r.content[0].text);
   };
   if (!draft) await off();
-  async function blocked(input, toolName = "edit") { const event = { toolName, input: typeof input === "string" ? { path: input } : input }; return (await handlers.tool_call(event, ctx))?.block ?? false; }
+  async function blockedAt(cwd, input, toolName = "edit") {
+    const event = { toolName, input: typeof input === "string" ? { path: input } : input };
+    return (await handlers.tool_call(event, { ...ctx, cwd }))?.block ?? false;
+  }
+  async function blocked(input, toolName = "edit") { return blockedAt(ctx.cwd, input, toolName); }
   async function verify(mode, signal) { const r = await tools.tract_verify.execute("call", mode ? { cmd: `node record.cjs ${mode}` } : {}, signal, undefined, ctx); const report = JSON.parse(r.content[0].text); assert.equal(!!r.isError, report.status !== "pass" && report.status !== "request_pending"); return report; }
   t.after(() => { process.env = saved; fs.rmSync(tmp, { recursive: true, force: true }); });
   return { root, path, spec, write, notes, commands, off, on, requestOn, blocked, verify, started: () => fs.existsSync(path("started")) };
@@ -79,6 +83,21 @@ test("starts in TRACT_ON, limits writes, and refuses verify without a seal", asy
   assert.equal(await f.blocked("src/a.go"), false);
   assert.equal(await f.blocked(f.spec), true);
   assert.equal((await f.verify()).status, "pass");
+});
+
+test("accepts the macOS /private path alias on the protected surface", async t => {
+  const f = await fixture(t, { draft: true });
+  if (process.platform !== "darwin" || !f.root.startsWith("/private/")) {
+    t.skip("macOS /private alias is unavailable");
+    return;
+  }
+  const aliasRoot = f.root.slice("/private".length);
+  assert.equal(await f.blockedAt(aliasRoot, f.spec), false);
+  f.write(f.spec, contractText);
+  await f.off();
+  assert.equal(await f.blockedAt(aliasRoot, f.spec), true);
+  await f.requestOn(); await f.on();
+  assert.equal(await f.blockedAt(aliasRoot, f.spec), false);
 });
 
 test("seal runs preflight and exposes a manifest", async t => {

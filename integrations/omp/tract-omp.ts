@@ -182,6 +182,12 @@ function checkGuard(s: State) {
 }
 
 const writes = new Set(["write", "edit", "ast_edit", "patch", "apply_patch", "multi_edit", "delete", "remove", "move", "rename"]);
+function followsSymlink(cwd: string, path: string): boolean {
+  // Compare the raw and resolved paths in their respective cwd coordinate systems.
+  // macOS commonly exposes /private/var through the /var alias; that alias is not
+  // a protected-surface symlink and must not be rejected as one.
+  return relative(cwd, path) !== relative(canonical(cwd), canonical(path));
+}
 function targets(input: unknown): string[] {
   if (Array.isArray(input)) return input.flatMap(targets);
   if (typeof input === "string") return [input];
@@ -631,7 +637,7 @@ export default function tractOmp(pi: ExtensionAPI) {
       for (const raw of rawTargets) {
         const p = resolve(ctx.cwd, raw.startsWith("@") ? raw.slice(1) : raw);
         try {
-          if (canonical(p) !== p) return { block: true, reason: "[tract] Symlinked write paths are rejected on the protected surface." };
+          if (followsSymlink(ctx.cwd, p)) return { block: true, reason: "[tract] Symlinked write paths are rejected on the protected surface." };
         } catch { return { block: true, reason: "[tract] The write path cannot be canonicalized safely." }; }
         const isProtected = protectedWrite(s, ctx.cwd, raw);
         if ((s.mode === "TRACT_ON" && !isProtected) || (s.mode === "TRACT_OFF" && isProtected)) return {
