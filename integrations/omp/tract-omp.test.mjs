@@ -70,7 +70,7 @@ async function fixture(t, { draft = false } = {}) {
   async function blocked(input, toolName = "edit") { return blockedAt(ctx.cwd, input, toolName); }
   async function verify(mode, signal) { const r = await tools.tract_verify.execute("call", mode ? { cmd: `node record.cjs ${mode}` } : {}, signal, undefined, ctx); const report = JSON.parse(r.content[0].text); assert.equal(!!r.isError, report.status !== "pass" && report.status !== "request_pending"); return report; }
   t.after(() => { process.env = saved; fs.rmSync(tmp, { recursive: true, force: true }); });
-  return { root, path, spec, write, notes, commands, off, on, requestOn, blocked, verify, started: () => fs.existsSync(path("started")) };
+  return { root, path, spec, write, notes, commands, off, on, requestOn, blockedAt, blocked, verify, started: () => fs.existsSync(path("started")) };
 }
 
 test("starts in TRACT_ON, limits writes, and refuses verify without a seal", async t => {
