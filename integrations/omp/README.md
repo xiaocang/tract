@@ -1,105 +1,86 @@
 # Tract in OMP
 
-An opt-in, zero-dependency extension for Tract 1.3.2+. The project or agent chooses
-how to build, test, record evidence and run its own static checks. The extension
-only protects contracts, invokes the workload, checks evidence and summarizes
-Tract diagnostics.
+This extension is a small OMP Harness adapter for Tract Mode. It keeps the Tract CLI deterministic and puts session state, write guards, manifest sealing, workload execution and evidence retention in the Harness.
 
-## Dogfood this checkout
+## Start in contract mode
 
-From the repository root, with OMP, Go, Bash and Git on PATH, run
+From the repository root:
 
 ```sh
-TRACT_CONTRACTS_DIR=examples/self-check/contracts \
-TRACT_DIALECT_DIR=examples/self-check/dialects \
-TRACT_BIN=./tract \
-TRACT_RUN_CMD='bash scripts/build-tract.sh ./tract && go test -count=1 -run "^TestSelfCheckSamples$" ./internal/cli' \
-omp --extension integrations/omp/tract-omp.ts
+TRACT_BIN=./tract omp --extension integrations/omp/tract-omp.ts
 ```
 
-These are project-specific settings, outside the extension. The command builds
-the current working tree and the test emits three fresh recordings directly to
-the per-run `TRACT_EVIDENCE_DIR`. The CLI is invoked after the workload, so the
-build can be part of that workload. The baseline has three matched pairs and
-22 rule evaluations. If the self-check stops early, any fresh recordings already
-written are still checked and the failing workload cannot pass.
+The extension starts every new process in `TRACT_ON`. The initial state has no active seal. This is equivalent to INIT and allows only writes to the protected contract surface.
 
-Run `/tract-status` to check the roots. Ask OMP to call `tract_verify`. The supplied
-`cmd` takes precedence over the configured default. Run the usual Go tests and
-checks separately for other behavior. See [AGENTS.md](../../AGENTS.md) for
-project-specific context.
+Protected files are:
 
-## Use in another project
+- `contracts/**.tract.yaml`
+- `contracts/**.behavior.yaml`
+- every `*.yaml` below the configured dialect directory
 
-Copy only `tract-omp.ts` to `.omp/extensions/` or load it with `--extension`.
-Install tract on PATH or set `TRACT_BIN` to an executable (relative paths are
-relative to the project root). Contract and dialect roots default to
-`contracts/` and `dialects/`, with a fallback under `.tract/`. Set
-`TRACT_CONTRACTS_DIR` and `TRACT_DIALECT_DIR` to override them. Keep the roots
-separate and free of symlinks. Name behavior-only documents `*.behavior.yaml`;
-all other YAML files in the contract root are checked as executable contracts.
+The contract and dialect roots must be real directories inside the repository. Symlinked roots and files are rejected. Set `TRACT_CONTRACTS_DIR` and `TRACT_DIALECT_DIR` when the project uses different roots. Without a dialect directory, the dialect surface is empty.
 
-The tool accepts one optional parameter:
+## Seal the contract and enter implementation mode
 
-```json
-{"cmd": "./scripts/test-and-record"}
-```
+Run `/tract-start-implementation` after the contract is ready. `/tract-off` and `/tract-seal` are concise aliases.
 
-If omitted, the tool uses `TRACT_RUN_CMD`. When neither is supplied, the tool
-asks the agent to choose a workload. It never infers the language or test runner.
+The command runs `tract lint --strict` for behavior documents and referenced behavior contracts, then runs `tract check --dry-run` for every `*.tract.yaml`. A failed preflight leaves the session in `TRACT_ON` and no seal is created. A successful preflight computes a deterministic SHA-256 Manifest Seal in memory and enters `TRACT_OFF`.
 
-The workload runs from the project root and must produce real
-[recordings](../../examples/emitters) in the new directory named by
-`TRACT_EVIDENCE_DIR`. Single-process collectors can use `TRACT_EVIDENCE`
-(`TRACT_EVIDENCE_OUT` and `TRACT_EVIDENCE_PATH` remain aliases).
-Concurrent processes must use separate JSONL files to avoid overwriting evidence.
-A workload can include project-specific build, lint and test commands.
-The extension checks every executable contract in the locked roots. It does not
-guess affected contracts or silently ignore unexercised scopes.
+The manifest covers sorted repository-relative POSIX paths and their per-file SHA-256 values. It detects edits, deletion, movement and addition of protected files. If a previous seal exists, the command prints the added, removed and changed files since that seal.
 
-## Work on a contract
+In `TRACT_OFF`, business code, tests and build files remain writable. Protected assets are blocked by the file tool hook. Run `/tract-status` to inspect the mode, seal and current drift.
 
-- Existing files are protected by an in-memory SHA-256 snapshot. New drafts remain
-  editable until their first verification attempt, which lists and locks them.
-- `/tract-edit` opens editing. Review the changes and run it again to lock them.
-  Verification is blocked while editing. `/tract-status` shows drift.
-- `/tract-redteam <contract-path> [intent]` writes a review prompt in a private
-  temporary directory. Optionally set `TRACT_REDTEAM_CMD` to an external reviewer
-  that reads the prompt on stdin in a separate directory. Supply any CLI-specific
-  arguments yourself. Review findings with valid and invalid controls before
-  accepting changes. The extension never applies proposed patches.
+## Verify implementation changes
 
-## Read the result
+The Agent may call the `tract_verify` tool repeatedly in implementation mode. The workload source has the following precedence:
 
-| Outcome | Next step |
-| --- | --- |
-| PASS (0) | Check workload, matched contracts and scenarios exercised. |
-| FAIL (1) | Inspect the diagnostic, rule and matching scope. |
-| INSUF (2) | Inspect absent scopes, missing closures and recorder health. |
-| Error (3) | Fix input, configuration or invocation. |
+1. the tool's `cmd` parameter
+2. `TRACT_RUN_CMD`
+3. no automatic project-language guess
 
-The extension consumes native batch JSON, groups up to five recurring
-diagnostics by stable fingerprint and shows up to ten scope-local events.
-Excerpts provide context for diagnosis. A failed check preserves its JSONL
-files at the private temporary `evidence_dir` so a human or agent can inspect
-them or run `tract graph` on demand. These and review files may contain sensitive
-data. Remove them after use. Successful runs remove their temporary evidence.
+The workload receives `TRACT_EVIDENCE_DIR`, `TRACT_EVIDENCE`, `TRACT_EVIDENCE_OUT` and `TRACT_EVIDENCE_PATH`. It must write fresh JSONL evidence under that directory. Verification rechecks the Manifest Seal before the workload and after it finishes. Any missing seal or protected-surface drift returns the Harness-owned `FAIL_CLOSE` result and does not run Tract. The failed evidence directory is retained.
 
-The tool has exec privileges, including for arbitrary supplied commands.
-The write hook covers recognized file tools, and the snapshot catches persistent
-drift within a loaded session. It cannot authenticate the workload or recorder,
-prevent all shell writes or persist protection across extension reloads.
-Project-owned checks and independent CI remain important.
+Other failure results retain the directory too, including workload errors, invalid/empty JSONL, Tract `FAIL`, `INSUF` and configuration errors. Only workload exit code 0 together with Tract exit code 0 removes the temporary evidence directory.
+
+| Result | Meaning | Next action |
+| --- | --- | --- |
+| `FAIL_CLOSE` | Seal missing or protected files changed | Stop and ask a human to inspect the diff |
+| Workload non-zero | Build/test/recording command failed | Fix implementation or recorder in `TRACT_OFF` |
+| Tract `0` | Contract passed | Review the architecture and coverage, then deliver |
+| Tract `1` | Contract violation | Follow the structured diagnostics |
+| Tract `2` | Insufficient evidence | Add the missing test or recording |
+| Tract `3` | Input/config/evidence error | Fix the recorder or invocation |
+
+The extension does not infer a default test runner. It also does not provide a `tract run` command.
+Set `TRACT_SRC_HYGIENE=portable` or `strict` when the project wants that explicit Tract evidence hygiene check. It is off by default.
+
+## Contract rework
+
+An Agent cannot silently unlock a sealed contract. It can call `tract_request_contract_change` with these three fields:
+
+- `trigger_basis`
+- `attribution`
+- `proposed_scope`
+
+The tool records a pending request and never changes mode. `tract_request_on` remains a compatibility alias. After reviewing the request, run `/tract-approve-contract-change` in the OMP host UI. `/tract-on` and `/tract-edit` remain compatibility aliases for this operator-facing transition. The next `/tract-start-implementation` prints the contract diff relative to the previous seal.
+
+The Harness records `seal_count`, `rework_count` and `protected_change_count` in status and seal notifications. This makes repeated contract changes visible during an automated Agent loop. The Agent can keep testing and repairing implementation code in `TRACT_OFF`; a contract change always requires the structured request and the operator-facing approval step.
+
+OMP's command API does not expose a trusted caller-origin field. Therefore `/tract-on` is a host-operation convention, not a cryptographic proof that a human typed the command. A host that cannot provide reliable human approval should disable automatic unlock and require its own approval layer.
+
+## Red-team review
+
+`/tract-redteam <contract-path> [intent]` is available only in `TRACT_ON`. It writes a prompt to a private temporary directory. Set `TRACT_REDTEAM_CMD` to run an external reviewer. Red-team output is advisory and never edits contracts or replaces deterministic Tract checks.
+
+## Security boundary
+
+This extension is a development guard, not a sandbox. An Agent with shell access can still forge a workload or JSONL. Independent CI should rerun lint, dry-run, workload and checks on a clean worktree. The in-memory seal also disappears when the extension process restarts, so the session must seal again unless a trusted host-provided runtime store is used.
 
 ## Test the extension
 
-From the repository root, with Node 24 and Git,
+Build the local CLI and run the OMP tests from the repository root:
 
 ```sh
 bash scripts/build-tract.sh ./tract
 TRACT_BIN="$PWD/tract" node --test integrations/omp/tract-omp.test.mjs
 ```
-
-Tests use the real CLI with a small OMP API stub. For the pilot, record the
-first diagnostic, the next action it suggested, attempts to green and any missed
-or distracting feedback on two or three nontrivial tasks.
