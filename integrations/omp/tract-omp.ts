@@ -233,6 +233,13 @@ function stateFor(root: string, id: string) {
     busy: false, error: configError || (ledgerError ? "Session ledger is invalid: " + ledgerError : ""),
   };
   if (!s.error) try { scan(); } catch (e) { s.error = message(e); }
+  if (!s.error && s.mode === "TRACT_OFF" && s.seal) {
+    try {
+      const diff = compareSeal(s, s.seal);
+      if (!diff.ok) s.error = "Restored session manifest differs from the active seal: " +
+        [...diff.changed, ...diff.removed, ...diff.added].join(", ");
+    } catch (e) { s.error = "Restored session manifest could not be checked: " + message(e); }
+  }
   return s;
 }
 type State = ReturnType<typeof stateFor>;

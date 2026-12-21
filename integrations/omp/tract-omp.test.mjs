@@ -176,6 +176,22 @@ test("a fresh extension instance restores the external session ledger", async t 
   assert.equal(JSON.parse(r.content[0].text).status, "pass");
 });
 
+test("a resumed session fails closed immediately when the workspace drifted", async t => {
+  const f = await fixture(t);
+  await f.off();
+  f.write(f.spec, contractText + "# changed after seal\n");
+  const handlers = {}, commands = {}, tools = {}, notes = [];
+  const zod = new Proxy({}, { get: () => () => zod });
+  extension({ zod, on(name, handler) { handlers[name] = handler; }, registerCommand(name, command) { commands[name] = command; }, registerTool(tool) { tools[tool.name] = tool; } });
+  const ctx = { cwd: f.root, ui: { notify(text, level) { notes.push({ text, level }); } } };
+  await handlers.session_start({}, ctx);
+  assert.match(notes.at(-1).text, /Restored session manifest differs/);
+  const blocked = await handlers.tool_call({ toolName: "edit", input: { path: "src/a.go" } }, ctx);
+  assert.equal(blocked.block, true);
+  const report = JSON.parse((await tools.tract_verify.execute("call", { cmd: "node record.cjs pass" }, undefined, undefined, ctx)).content[0].text);
+  assert.equal(report.status, "FAIL_CLOSE");
+});
+
 function ledgerFiles(root) {
   const found = [];
   const walk = dir => {

@@ -94,7 +94,7 @@ Harness 必须统一保护所有会影响裁决结果的声明式文件：
 
 Seal 和会话计数不得写回仓库。OMP 适配器把它们放在仓库外的 append-only JSONL `session_ledger` 中，优先使用 `$XDG_STATE_HOME/tract-harness/<repo-hash>/<session-hash>.jsonl`（未设置时使用用户状态目录）。每条记录包含递增 `seq` 和前一条记录原始 JSON 行的 `prev_entry_sha256`，记录 `seal`、`rework` 和 `verify` 事件。`seal` 事件保存文件级摘要和 `manifest_sha256`，因此会话重启时可以从头重放并恢复模式、最新 Seal 和计数器。
 
-适配器必须在读取或追加前校验 JSON、序号、哈希链和 Seal 内容。空文件、损坏 JSON、链断裂、无效 Seal 或不一致的 Manifest 都必须 fail closed；不得静默创建新状态覆盖旧台账。`IMPLEMENTATION → CONTRACT_EDIT` 前必须重新计算当前工作区 Manifest，并要求它等于最新 Seal；发现漂移时拒绝批准并保持 fail closed。文件工具守卫也必须保护 ledger 路径，避免普通写工具覆盖台账。
+适配器必须在读取或追加前校验 JSON、序号、哈希链和 Seal 内容。空文件、损坏 JSON、链断裂、无效 Seal 或不一致的 Manifest 都必须 fail closed；不得静默创建新状态覆盖旧台账。会话恢复时必须立即重新计算当前工作区 Manifest；如果它不等于恢复出的最新 Seal，`session_start`、所有写工具和正式验证都必须进入 fail closed。`IMPLEMENTATION → CONTRACT_EDIT` 前也必须重新计算当前工作区 Manifest，并要求它等于最新 Seal；发现漂移时拒绝批准并保持 fail closed。文件工具守卫也必须保护 ledger 路径，避免普通写工具覆盖台账。
 
 ## 5. 状态流转
 

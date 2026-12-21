@@ -26,6 +26,8 @@ Run `/tract-start-implementation` after the contract is ready. `/tract-seal` is 
 
 The command runs `tract lint --strict` for behavior documents and executable contracts. Tract owns YAML parsing and `behavior_ref` resolution, including inline lists, quoted values and YAML merges. It then runs `tract check --dry-run` for every `*.tract.yaml`. A failed preflight leaves the session in `TRACT_ON` and no seal is created. A successful preflight computes a deterministic SHA-256 Manifest Seal and records it in an external append-only session ledger before entering `TRACT_OFF`.
 
+On session restart, the ledger is replayed and the current protected manifest is checked immediately. If the workspace drifted since the restored seal, the session enters fail-closed state and blocks writes and verification until the state is explicitly repaired or re-sealed.
+
 The manifest covers sorted repository-relative POSIX paths and their per-file SHA-256 values. It detects edits, deletion, movement and addition of protected files. If a previous seal exists, the command prints the added, removed and changed files since that seal.
 
 In `TRACT_OFF`, business code, tests and build files remain writable. Protected assets are blocked by the file tool hook. Run `/tract-status` to inspect the mode, seal and current drift.
