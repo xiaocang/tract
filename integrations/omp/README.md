@@ -22,9 +22,9 @@ The contract and dialect roots must be real directories inside the repository. S
 
 ## Seal the contract and enter implementation mode
 
-Run `/tract-start-implementation` after the contract is ready. `/tract-off` and `/tract-seal` are concise aliases.
+Run `/tract-start-implementation` after the contract is ready. `/tract-seal` is the equivalent concise command.
 
-The command runs `tract lint --strict` for behavior documents and referenced behavior contracts, then runs `tract check --dry-run` for every `*.tract.yaml`. A failed preflight leaves the session in `TRACT_ON` and no seal is created. A successful preflight computes a deterministic SHA-256 Manifest Seal in memory and enters `TRACT_OFF`.
+The command runs `tract lint --strict` for behavior documents and executable contracts. Tract owns YAML parsing and `behavior_ref` resolution, including inline lists, quoted values and YAML merges. It then runs `tract check --dry-run` for every `*.tract.yaml`. A failed preflight leaves the session in `TRACT_ON` and no seal is created. A successful preflight computes a deterministic SHA-256 Manifest Seal and records it in an external append-only session ledger before entering `TRACT_OFF`.
 
 The manifest covers sorted repository-relative POSIX paths and their per-file SHA-256 values. It detects edits, deletion, movement and addition of protected files. If a previous seal exists, the command prints the added, removed and changed files since that seal.
 
@@ -62,11 +62,11 @@ An Agent cannot silently unlock a sealed contract. It can call `tract_request_co
 - `attribution`
 - `proposed_scope`
 
-The tool records a pending request and never changes mode. `tract_request_on` remains a compatibility alias. After reviewing the request, run `/tract-approve-contract-change` in the OMP host UI. `/tract-on` and `/tract-edit` remain compatibility aliases for this operator-facing transition. The next `/tract-start-implementation` prints the contract diff relative to the previous seal.
+The tool records a pending request and never changes mode. `tract_request_on` remains a compatibility alias for the agent tool. Before approval, the adapter recomputes the current protected manifest and requires it to match the active seal; drift rejects the approval fail closed. After reviewing the request, run `/tract-approve-contract-change` in the OMP host UI. The old `/tract-on` and `/tract-edit` commands are not registered. The next `/tract-start-implementation` prints the contract diff relative to the previous seal.
 
 The Harness records `seal_count`, `rework_count` and `protected_change_count` in status and seal notifications. This makes repeated contract changes visible during an automated Agent loop. The Agent can keep testing and repairing implementation code in `TRACT_OFF`; a contract change always requires the structured request and the operator-facing approval step.
 
-OMP's command API does not expose a trusted caller-origin field. Therefore `/tract-on` is a host-operation convention, not a cryptographic proof that a human typed the command. A host that cannot provide reliable human approval should disable automatic unlock and require its own approval layer.
+OMP's command API does not expose a trusted caller-origin field. Therefore `/tract-approve-contract-change` is a host-operation convention, not a cryptographic proof that a human typed the command. A host that cannot provide reliable human approval should disable automatic unlock and require its own approval layer.
 
 ## Red-team review
 
@@ -74,7 +74,7 @@ OMP's command API does not expose a trusted caller-origin field. Therefore `/tra
 
 ## Security boundary
 
-This extension is a development guard, not a sandbox. An Agent with shell access can still forge a workload or JSONL. Independent CI should rerun lint, dry-run, workload and checks on a clean worktree. The in-memory seal also disappears when the extension process restarts, so the session must seal again unless a trusted host-provided runtime store is used.
+This extension is a development guard, not a sandbox. An Agent with shell access can still forge a workload or JSONL, or edit state outside the Harness. The external session ledger protects normal drift, restart loss and silent state washout, but malicious `bash` edits remain outside the Harness guarantee and require independent CI. Independent CI should rerun lint, dry-run, workload and checks on a clean worktree.
 
 ## Test the extension
 

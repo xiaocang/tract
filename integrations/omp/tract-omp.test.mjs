@@ -43,7 +43,7 @@ async function fixture(t, { draft = false } = {}) {
   const write = (name, text) => { fs.mkdirSync(join(path(name), ".."), { recursive: true }); fs.writeFileSync(path(name), text); };
   const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", ...args], { cwd: root, stdio: "pipe" });
   const saved = process.env;
-  process.env = { ...saved, TMPDIR: tmp, TEMP: tmp };
+  process.env = { ...saved, TMPDIR: tmp, TEMP: tmp, XDG_STATE_HOME: join(tmp, "state"), TRACT_SESSION_ID: "test-session" };
   for (const key of Object.keys(process.env)) if (key.startsWith("TRACT_") || key.startsWith("FAKE_")) delete process.env[key];
   fs.mkdirSync(path("contracts"), { recursive: true }); fs.mkdirSync(path("dialects"), { recursive: true }); fs.mkdirSync(path("src"), { recursive: true });
   write("src/a.go", "package demo\n");
@@ -70,7 +70,7 @@ async function fixture(t, { draft = false } = {}) {
   async function blocked(input, toolName = "edit") { return blockedAt(ctx.cwd, input, toolName); }
   async function verify(mode, signal) { const r = await tools.tract_verify.execute("call", mode ? { cmd: `node record.cjs ${mode}` } : {}, signal, undefined, ctx); const report = JSON.parse(r.content[0].text); assert.equal(!!r.isError, report.status !== "pass" && report.status !== "request_pending"); return report; }
   t.after(() => { process.env = saved; fs.rmSync(tmp, { recursive: true, force: true }); });
-  return { root, path, spec, write, notes, commands, off, on, requestOn, blockedAt, blocked, verify, started: () => fs.existsSync(path("started")) };
+  return { root, path, spec, stateRoot: join(tmp, "state"), write, notes, commands, off, on, requestOn, blockedAt, blocked, verify, started: () => fs.existsSync(path("started")) };
 }
 
 test("starts in TRACT_ON, limits writes, and refuses verify without a seal", async t => {
@@ -117,13 +117,10 @@ test("preflight failure leaves the session in TRACT_ON", async t => {
 
 test("post-seal edits fail closed and require an approved rework request", async t => {
   const f = await fixture(t);
-  f.write(f.spec, contractText + "# changed\n");
-  const failed = await f.verify();
-  assert.equal(failed.status, "FAIL_CLOSE");
-  assert.deepEqual(failed.changed_protected_files, [f.spec]);
   assert.equal((await f.requestOn()).status, "request_pending");
   await f.on();
   assert.equal(await f.blocked(f.spec), false);
+  f.write(f.spec, contractText + "# changed\n");
   await f.off();
   await f.commands["tract-status"].handler("", { cwd: f.root, ui: { notify: (text, level) => f.notes.push({ text, level }) } });
   assert.match(f.notes.at(-1).text, /rework_count/);
@@ -169,14 +166,98 @@ test("red-team is available only in TRACT_ON", async t => {
   assert.match(f.notes.at(-1).text, /Prompt only|Review/);
 });
 
-test("a fresh extension instance loses the in-memory seal", async t => {
+test("a fresh extension instance restores the external session ledger", async t => {
   const f = await fixture(t), handlers = {}, tools = {};
   const zod = new Proxy({}, { get: () => () => zod });
   extension({ zod, on(name, handler) { handlers[name] = handler; }, registerCommand() {}, registerTool(tool) { tools[tool.name] = tool; } });
   const ctx = { cwd: f.root, ui: { notify() {} } };
   await handlers.session_start({}, ctx);
   const r = await tools.tract_verify.execute("call", { cmd: "node record.cjs pass" }, undefined, undefined, ctx);
-  assert.equal(JSON.parse(r.content[0].text).status, "FAIL_CLOSE");
+  assert.equal(JSON.parse(r.content[0].text).status, "pass");
+});
+
+function ledgerFiles(root) {
+  const found = [];
+  const walk = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && entry.name.endsWith(".jsonl")) found.push(path);
+    }
+  };
+  if (fs.existsSync(root)) walk(root);
+  return found;
+}
+
+test("ledger records seal, verify and rework events outside the repository", async t => {
+  const f = await fixture(t);
+  assert.equal((await f.verify()).status, "pass");
+  await f.requestOn(); await f.on(); await f.off();
+  const files = ledgerFiles(f.stateRoot);
+  assert.equal(files.length, 1);
+  assert.equal(fs.realpathSync(files[0]).startsWith(fs.realpathSync(f.root) + "/"), false);
+  const entries = fs.readFileSync(files[0], "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(entries.map(entry => entry.type), ["seal", "verify", "rework", "seal"]);
+  assert.ok(entries.every((entry, i) => entry.seq === i + 1 && typeof entry.prev_entry_sha256 === "string"));
+});
+
+test("corrupt or hash-broken ledgers fail closed on restart", async t => {
+  const f = await fixture(t);
+  const ledger = () => ledgerFiles(f.stateRoot)[0];
+  await f.off();
+  fs.appendFileSync(ledger(), "{broken\n");
+  const handlers = {}, tools = {};
+  const zod = new Proxy({}, { get: () => () => zod });
+  extension({ zod, on(name, handler) { handlers[name] = handler; }, registerCommand() {}, registerTool(tool) { tools[tool.name] = tool; } });
+  const ctx = { cwd: f.root, ui: { notify() {} } };
+  await handlers.session_start({}, ctx);
+  const report = JSON.parse((await tools.tract_verify.execute("call", { cmd: "node record.cjs pass" }, undefined, undefined, ctx)).content[0].text);
+  assert.equal(report.status, "FAIL_CLOSE");
+});
+
+test("a broken ledger hash chain fails closed", async t => {
+  const f = await fixture(t);
+  await f.off();
+  const ledger = ledgerFiles(f.stateRoot)[0];
+  const lines = fs.readFileSync(ledger, "utf8").trim().split("\n");
+  lines.push(JSON.stringify({ type: "verify", seq: 2, prev_entry_sha256: "0".repeat(64) }));
+  fs.writeFileSync(ledger, lines.join("\n") + "\n");
+  const handlers = {}, tools = {};
+  const zod = new Proxy({}, { get: () => () => zod });
+  extension({ zod, on(name, handler) { handlers[name] = handler; }, registerCommand() {}, registerTool(tool) { tools[tool.name] = tool; } });
+  const ctx = { cwd: f.root, ui: { notify() {} } };
+  await handlers.session_start({}, ctx);
+  const report = JSON.parse((await tools.tract_verify.execute("call", { cmd: "node record.cjs pass" }, undefined, undefined, ctx)).content[0].text);
+  assert.equal(report.status, "FAIL_CLOSE");
+});
+
+test("approval fails closed when the workspace changed after sealing", async t => {
+  const f = await fixture(t);
+  f.write(f.spec, contractText + "# changed\n");
+  assert.equal((await f.requestOn()).status, "request_pending");
+  await f.on();
+  assert.match(f.notes.at(-1).text, /workspace differs from the active seal/);
+  assert.equal((await f.verify()).status, "FAIL_CLOSE");
+});
+
+test("the ledger path is protected and non-protected symlinks remain writable", async t => {
+  const f = await fixture(t);
+  await f.off();
+  const ledger = ledgerFiles(f.stateRoot)[0];
+  assert.equal(await f.blocked(ledger), true);
+  fs.writeFileSync(f.path("outside.txt"), "outside\n");
+  fs.symlinkSync("../outside.txt", f.path("src/link.txt"));
+  assert.equal(await f.blocked("src/link.txt"), false);
+});
+
+test("old command aliases are not registered", async t => {
+  const f = await fixture(t);
+  assert.equal(f.commands["tract-off"], undefined);
+  assert.equal(f.commands["tract-on"], undefined);
+  assert.equal(f.commands["tract-edit"], undefined);
+  assert.ok(f.commands["tract-start-implementation"]);
+  assert.ok(f.commands["tract-seal"]);
+  assert.ok(f.commands["tract-approve-contract-change"]);
 });
 
 test("a protected-surface symlink introduced by the workload fails closed", { skip: process.platform === "win32" }, async t => {

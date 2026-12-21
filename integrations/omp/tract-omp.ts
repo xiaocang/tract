@@ -8,10 +8,10 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   realpathSync, rmSync, writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 type Fields = Record<string, unknown>;
@@ -20,6 +20,7 @@ type Result = { rc: number; out: string; err: string };
 type RunOptions = { signal?: AbortSignal; env?: NodeJS.ProcessEnv; input?: string; shell?: boolean; tail?: boolean };
 type Mode = "TRACT_ON" | "TRACT_OFF";
 type Seal = { manifest_sha256: string; fileHashes: Snapshot; sealedAt: string };
+type LedgerEntry = { type: "seal" | "rework" | "verify"; seq: number; prev_entry_sha256: string; [key: string]: unknown };
 const modeLabel = (mode: Mode) => mode === "TRACT_ON" ? "CONTRACT_EDIT" : "IMPLEMENTATION";
 const digest = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 const tail = (s: string) => s.trim().split("\n").slice(-16).join("\n").slice(-2200);
@@ -113,7 +114,92 @@ function repository(cwd: string) {
   const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 3000 });
   return realpathSync(git.status === 0 ? git.stdout.trimEnd() : cwd);
 }
-function stateFor(root: string) {
+function sessionKey(ctx: any): string {
+  const value = ctx?.sessionId ?? ctx?.session_id ?? process.env.TRACT_SESSION_ID ?? process.env.OMP_SESSION_ID ?? "default";
+  return String(value || "default").replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 120) || "default";
+}
+function ledgerPath(root: string, id: string): string {
+  const stateRoot = process.env.XDG_STATE_HOME && isAbsolute(process.env.XDG_STATE_HOME)
+    ? process.env.XDG_STATE_HOME : join(homedir(), ".local", "state");
+  return join(stateRoot, "tract-harness", digest(root).slice(0, 32), digest(id).slice(0, 32) + ".jsonl");
+}
+function sealRecord(s: { rel: (p: string) => string }, seal: Seal) {
+  return {
+    manifest_sha256: seal.manifest_sha256,
+    sealed_at: seal.sealedAt,
+    file_hashes: Object.fromEntries([...seal.fileHashes].map(([p, hash]) => [s.rel(p), hash])),
+  };
+}
+function restoreSeal(root: string, seal: unknown): Seal {
+  if (!seal || typeof seal !== "object") throw new Error("ledger seal is missing");
+  const record = seal as Record<string, unknown>;
+  if (typeof record.manifest_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(record.manifest_sha256) ||
+      typeof record.sealed_at !== "string" || !record.file_hashes || typeof record.file_hashes !== "object" || Array.isArray(record.file_hashes)) {
+    throw new Error("ledger seal is invalid");
+  }
+  const rows = Object.entries(record.file_hashes as Record<string, unknown>);
+  if (!rows.length) throw new Error("ledger seal has no protected files");
+  const fileHashes = new Map<string, string>();
+  for (const [rel, hash] of rows) {
+    const path = resolve(root, rel);
+    if (!inside(root, path) || rel !== relative(root, path).replaceAll(sep, "/") ||
+        typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) throw new Error("ledger seal contains an invalid file entry");
+    fileHashes.set(path, hash);
+  }
+  const text = [...fileHashes].sort(([a], [b]) => Buffer.from(relative(root, a)).compare(Buffer.from(relative(root, b))))
+    .map(([p, hash]) => `${relative(root, p).replaceAll(sep, "/")}\0${hash}\n`).join("");
+  if (digest(text) !== record.manifest_sha256) throw new Error("ledger seal manifest hash does not match its file hashes");
+  return { manifest_sha256: record.manifest_sha256, fileHashes, sealedAt: record.sealed_at };
+}
+function replayLedger(root: string, path: string) {
+  const state = { mode: "TRACT_ON" as Mode, seal: null as Seal | null, previousSeal: null as Seal | null,
+    verifyCount: 0, sealCount: 0, reworkCount: 0, protectedChangeCount: 0 };
+  if (!existsSync(path)) return state;
+  const st = lstatSync(path);
+  if (!st.isFile()) throw new Error("session ledger is not a regular file");
+  const lines = readFileSync(path, "utf8").split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  if (!lines.length) throw new Error("session ledger is empty");
+  let previous = "";
+  let expectedSeq = 1;
+  for (const raw of lines) {
+    if (!raw) throw new Error("session ledger contains an empty entry");
+    let entry: LedgerEntry;
+    try { entry = JSON.parse(raw) as LedgerEntry; } catch { throw new Error("session ledger contains invalid JSON"); }
+    if (!entry || !Number.isSafeInteger(entry.seq) || entry.seq !== expectedSeq ||
+        typeof entry.prev_entry_sha256 !== "string" || entry.prev_entry_sha256 !== previous ||
+        !["seal", "rework", "verify"].includes(entry.type)) throw new Error("session ledger hash chain is invalid");
+    if (entry.type === "seal") {
+      const next = restoreSeal(root, entry.seal);
+      state.previousSeal = state.seal;
+      state.seal = next; state.mode = "TRACT_OFF"; state.sealCount++;
+      state.protectedChangeCount += Number(entry.protected_change_count ?? 0);
+    } else if (entry.type === "rework") {
+      if (state.mode !== "TRACT_OFF" || !state.seal) throw new Error("session ledger has rework without an active seal");
+      state.previousSeal = restoreSeal(root, entry.seal);
+      state.seal = null; state.mode = "TRACT_ON"; state.reworkCount++;
+    } else {
+      if (state.mode !== "TRACT_OFF" || !state.seal) throw new Error("session ledger has verify without an active seal");
+      state.verifyCount++;
+    }
+    previous = digest(raw); expectedSeq++;
+  }
+  if (state.mode === "TRACT_OFF" && !state.seal) throw new Error("session ledger ended without a seal");
+  return state;
+}
+function appendLedger(s: State, type: LedgerEntry["type"], fields: Record<string, unknown> = {}) {
+  const path = s.ledgerPath;
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  if (existsSync(path) && !lstatSync(path).isFile()) throw new Error("session ledger is not a regular file");
+  if (existsSync(path)) replayLedger(s.root, path);
+  const prior = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const rows = prior ? prior.split("\n").filter(Boolean) : [];
+  const prev = rows.length ? digest(rows.at(-1)!) : "";
+  const entry = { type, seq: rows.length + 1, prev_entry_sha256: prev, timestamp: new Date().toISOString(), ...fields };
+  const line = JSON.stringify(entry);
+  appendFileSync(path, line + "\n", { mode: 0o600 });
+}
+function stateFor(root: string, id: string) {
   const pick = (setting: string | undefined, name: string) => {
     const plain = join(root, name), hidden = join(root, ".tract", name);
     return setting ? resolve(root, setting) : !existsSync(plain) && existsSync(hidden) ? hidden : plain;
@@ -130,10 +216,17 @@ function stateFor(root: string) {
     const all = [...contractFiles, ...dialectFiles].sort((a, b) => Buffer.from(rel(a)).compare(Buffer.from(rel(b))));
     return new Map(all.map(p => [p, digest(readFileSync(p))] as const));
   };
+  const sessionLedger = ledgerPath(root, id);
+  let restored = { mode: "TRACT_ON" as Mode, seal: null as Seal | null, previousSeal: null as Seal | null,
+    verifyCount: 0, sealCount: 0, reworkCount: 0, protectedChangeCount: 0 };
+  let ledgerError = "";
+  if (inside(root, sessionLedger)) ledgerError = "session ledger must be outside the repository";
+  else try { restored = replayLedger(root, sessionLedger); } catch (e) { ledgerError = message(e); }
   const s = {
-    root, contracts, dialects, rel, scan, mode: "TRACT_ON" as Mode, seal: null as Seal | null,
-    previousSeal: null as Seal | null, pendingOn: null as Fields | null, verifyCount: 0,
-    sealCount: 0, reworkCount: 0, protectedChangeCount: 0, busy: false, error: configError,
+    root, contracts, dialects, rel, scan, ledgerPath: sessionLedger, mode: restored.mode, seal: restored.seal,
+    previousSeal: restored.previousSeal, pendingOn: null as Fields | null, verifyCount: restored.verifyCount,
+    sealCount: restored.sealCount, reworkCount: restored.reworkCount, protectedChangeCount: restored.protectedChangeCount,
+    busy: false, error: configError || (ledgerError ? "Session ledger is invalid: " + ledgerError : ""),
   };
   if (!s.error) try { scan(); } catch (e) { s.error = message(e); }
   return s;
@@ -173,7 +266,7 @@ function failClose(s: State, reason: string, diff?: ReturnType<typeof compareSea
 }
 function checkGuard(s: State) {
   if (s.error) failClose(s, "Protected surface could not be scanned: " + s.error);
-  if (s.mode !== "TRACT_OFF" || !s.seal) failClose(s, "No active seal. Explicitly run /tract-off after static preflight.");
+  if (s.mode !== "TRACT_OFF" || !s.seal) failClose(s, "No active seal. Explicitly run /tract-start-implementation after static preflight.");
   let diff: ReturnType<typeof compareSeal>;
   try { diff = compareSeal(s, s.seal); }
   catch { failClose(s, "Protected manifest scan failed"); throw new Error("unreachable"); }
@@ -201,6 +294,7 @@ function canonical(path: string): string {
   return join(realpathSync(p), relative(p, path));
 }
 function protectedTarget(s: State, path: string): boolean {
+  if (path === s.ledgerPath) return true;
   if (s.seal?.fileHashes.has(path)) return true;
   if (path === s.contracts || path === s.dialects) return true;
   if (inside(s.contracts, path)) {
@@ -313,47 +407,16 @@ function executablePaths(s: State): string[] {
   return [...s.scan().keys()].filter(p => inside(s.contracts, p) && executableContract(p));
 }
 
-function behaviorReference(path: string): boolean {
-  return /^\s*behavior_ref\s*:/m.test(readFileSync(path, "utf8"));
-}
-function behaviorReferences(path: string): string[] {
-  const refs: string[] = [];
-  let active = false;
-  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-    const head = line.match(/^\s*behavior_ref\s*:\s*(.*)$/);
-    if (head) {
-      active = true;
-      if (head[1].trim()) refs.push(head[1].trim().replace(/^['"]|['"]$/g, ""));
-      continue;
-    }
-    if (active) {
-      const item = line.match(/^\s*-\s*([^\s#]+)/);
-      if (item) refs.push(item[1]);
-      else if (line.trim() && !line.trim().startsWith("#")) active = false;
-    }
-  }
-  return refs;
-}
-
 async function preflight(s: State) {
   const protectedFiles = [...s.scan().keys()];
   const executable = protectedFiles.filter(p => inside(s.contracts, p) && executableContract(p));
   const behaviors = protectedFiles.filter(p => inside(s.contracts, p) && behavior(p));
   if (!executable.length) throw new Blocked("tract_preflight", "No *.tract.yaml contract exists under " + s.rel(s.contracts));
-  const protectedSet = new Set(protectedFiles);
-  for (const contract of executable.filter(behaviorReference)) {
-    for (const ref of behaviorReferences(contract)) {
-      const target = resolve(dirname(contract), ref.split("#", 1)[0]);
-      if (!inside(s.contracts, target) || !behavior(target) || !protectedSet.has(target)) {
-        throw new Blocked("tract_preflight", "behavior_ref must resolve to a protected *.behavior.yaml inside contracts", {
-          contract: s.rel(contract), behavior_ref: ref,
-        });
-      }
-    }
-  }
   const bin = process.env.TRACT_BIN?.trim() || "tract";
   const dialect = existsSync(s.dialects) || process.env.TRACT_DIALECT_DIR ? ["--dialect-dir", s.rel(s.dialects)] : [];
-  const lintInputs = [...behaviors, ...executable.filter(behaviorReference)];
+  // Delegate behavior_ref parsing and resolution to Tract's YAML-aware linter.
+  // This handles inline lists, quoted scalars and YAML merge/alias semantics.
+  const lintInputs = [...behaviors, ...executable];
   if (lintInputs.length) {
     const linted = await run(s.root, bin, ["lint", "--strict", ...lintInputs.map(s.rel)]).catch(e => {
       if (message(e).includes("ENOENT")) throw new Blocked("tract_env", "Install tract on PATH or set TRACT_BIN");
@@ -385,7 +448,9 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
   const info: Fields = {};
   try {
     checkGuard(s);
-    s.verifyCount++;
+    const nextVerifyCount = s.verifyCount + 1;
+    appendLedger(s, "verify", { verify_count: nextVerifyCount });
+    s.verifyCount = nextVerifyCount;
     info.mode = s.mode;
     info.mode_label = modeLabel(s.mode);
     info.verify_count = s.verifyCount;
@@ -508,20 +573,21 @@ async function redteam(s: State, args: string) {
 
 export default function tractOmp(pi: ExtensionAPI) {
   const states = new Map<string, State>(), roots = new Map<string, string>();
-  function get(cwd: string) {
+  function get(cwd: string, id = "default") {
     const root = roots.get(cwd) ?? repository(cwd);
     roots.set(cwd, root);
-    if (!states.has(root)) states.set(root, stateFor(root));
-    return states.get(root)!;
+    const key = root + "\0" + id;
+    if (!states.has(key)) states.set(key, stateFor(root, id));
+    return states.get(key)!;
   }
   pi.on("session_start", (_event, ctx) => {
-    const s = get(ctx.cwd);
+    const s = get(ctx.cwd, sessionKey(ctx));
     if (s.error) ctx.ui.notify("[tract] " + s.error, "error");
-    else ctx.ui.notify("[tract] Started in TRACT_ON. Run /tract-off after contract preflight to enter implementation mode.", "info");
+    else ctx.ui.notify("[tract] Restored " + s.mode + ". Use /tract-start-implementation after contract preflight to enter implementation mode.", "info");
   });
 
   async function sealOff(ctx: any) {
-    const s = get(ctx.cwd);
+    const s = get(ctx.cwd, sessionKey(ctx));
     if (s.busy) { ctx.ui.notify("[tract] Verification is in progress. Seal unchanged.", "warning"); return; }
     if (s.mode === "TRACT_OFF" && s.seal) {
       ctx.ui.notify("[tract] Already in TRACT_OFF. Submit a rework request before returning to TRACT_ON.", "warning");
@@ -533,9 +599,16 @@ export default function tractOmp(pi: ExtensionAPI) {
       const current = s.scan();
       const next = manifest(s, current);
       const diff = compareSeal(s, before);
-      if (before && (diff.changed.length || diff.removed.length || diff.added.length)) s.protectedChangeCount++;
+      const nextSeal = { ...next, sealedAt: new Date().toISOString() };
+      const protectedChange = before && (diff.changed.length || diff.removed.length || diff.added.length) ? 1 : 0;
+      appendLedger(s, "seal", {
+        seal: sealRecord(s, nextSeal),
+        protected_change_count: protectedChange,
+        diff: { changed: diff.changed, removed: diff.removed, added: diff.added },
+      });
       s.sealCount++;
-      s.seal = { ...next, sealedAt: new Date().toISOString() };
+      s.protectedChangeCount += protectedChange;
+      s.seal = nextSeal;
       s.mode = "TRACT_OFF";
       s.pendingOn = null;
       ctx.ui.notify("[tract] Sealed manifest and entered TRACT_OFF.\n" + JSON.stringify({
@@ -552,44 +625,44 @@ export default function tractOmp(pi: ExtensionAPI) {
   function unlockOn(ctx: any) {
     const source = ctx?.invocation?.source;
     if (source && source !== "user") {
-      ctx.ui.notify("[tract] /tract-on requires a user-origin command. The current host did not authenticate this invocation.", "error");
+      ctx.ui.notify("[tract] /tract-approve-contract-change requires a user-origin command. The current host did not authenticate this invocation.", "error");
       return;
     }
-    const s = get(ctx.cwd);
+    const s = get(ctx.cwd, sessionKey(ctx));
     if (s.busy) { ctx.ui.notify("[tract] Verification is in progress. Mode unchanged.", "warning"); return; }
     if (s.mode === "TRACT_ON") { ctx.ui.notify("[tract] Already in TRACT_ON.", "info"); return; }
     if (!s.pendingOn) {
-      ctx.ui.notify("[tract] No approved rework request. Ask the agent to call tract_request_on with trigger_basis, attribution, and proposed_scope, then run /tract-on yourself.", "warning");
+      ctx.ui.notify("[tract] No approved rework request. Ask the agent to call tract_request_contract_change with trigger_basis, attribution, and proposed_scope, then run /tract-approve-contract-change yourself.", "warning");
       return;
     }
+    const request = s.pendingOn;
+    let current: ReturnType<typeof compareSeal>;
+    try { current = compareSeal(s, s.seal); }
+    catch (e) {
+      ctx.ui.notify("[tract] Rework approval refused: active seal could not be checked. " + message(e), "error");
+      return;
+    }
+    if (!current.ok) {
+      ctx.ui.notify("[tract] Rework approval refused: the workspace differs from the active seal. Inspect the drift and fail closed.", "error");
+      return;
+    }
+    try { appendLedger(s, "rework", { seal: sealRecord(s, s.seal), request }); }
+    catch (e) { ctx.ui.notify("[tract] Rework approval refused: session ledger could not be updated. " + message(e), "error"); return; }
     s.previousSeal = s.seal;
     s.seal = null;
     s.mode = "TRACT_ON";
     s.reworkCount++;
-    const request = s.pendingOn;
     s.pendingOn = null;
     ctx.ui.notify("[tract] Entered CONTRACT_EDIT for the approved rework request.\n" + JSON.stringify({ ...request, rework_count: s.reworkCount }, null, 2), "warning");
   }
 
-  pi.registerCommand("tract-off", {
-    description: "Run lint and dry-run preflight, seal the protected manifest, and enter TRACT_OFF.",
-    handler: async (_, ctx) => { await sealOff(ctx); },
-  });
   pi.registerCommand("tract-seal", {
-    description: "Alias for /tract-off.",
+    description: "Run lint and dry-run preflight, seal the protected manifest, and enter TRACT_OFF.",
     handler: async (_, ctx) => { await sealOff(ctx); },
   });
   pi.registerCommand("tract-start-implementation", {
     description: "Run contract preflight, lock the manifest, and start implementation mode.",
     handler: async (_, ctx) => { await sealOff(ctx); },
-  });
-  pi.registerCommand("tract-on", {
-    description: "Human approval command for an already submitted contract rework request.",
-    handler: async (_, ctx) => { unlockOn(ctx); },
-  });
-  pi.registerCommand("tract-edit", {
-    description: "Deprecated alias for the human-approved /tract-on transition.",
-    handler: async (_, ctx) => { unlockOn(ctx); },
   });
   pi.registerCommand("tract-approve-contract-change", {
     description: "Operator-facing approval command for a pending contract-change request.",
@@ -598,7 +671,7 @@ export default function tractOmp(pi: ExtensionAPI) {
   pi.registerCommand("tract-status", {
     description: "Show Tract Mode, protected roots, active seal and drift.",
     handler: async (_, ctx) => {
-      const s = get(ctx.cwd);
+      const s = get(ctx.cwd, sessionKey(ctx));
       try {
         const diff = s.seal ? compareSeal(s, s.seal) : null;
         ctx.ui.notify("[tract] " + (s.error ? "ERROR" : s.busy ? "VERIFYING" : modeLabel(s.mode)) + "\n" + JSON.stringify({
@@ -623,34 +696,34 @@ export default function tractOmp(pi: ExtensionAPI) {
   pi.registerCommand("tract-redteam", {
     description: "Review a contract or prepare a prompt in TRACT_ON. /tract-redteam <path> [intent]",
     handler: async (args, ctx) => {
-      try { ctx.ui.notify("[tract] " + await redteam(get(ctx.cwd), args), "info"); }
+      try { ctx.ui.notify("[tract] " + await redteam(get(ctx.cwd, sessionKey(ctx)), args), "info"); }
       catch (e) { ctx.ui.notify("[tract] " + message(e), "error"); }
     },
   });
   pi.on("tool_call", (event, ctx) => {
     if (!writes.has(event.toolName)) return;
     try {
-      const s = get(ctx.cwd);
+      const s = get(ctx.cwd, sessionKey(ctx));
       const rawTargets = targets(event.input);
       if (s.error || s.busy) return { block: true, reason: "[tract] Writes are blocked while the harness is unavailable or verifying." };
       if (!rawTargets.length) return { block: true, reason: "[tract] Cannot determine the write target, so the harness fails closed." };
       for (const raw of rawTargets) {
         const p = resolve(ctx.cwd, raw.startsWith("@") ? raw.slice(1) : raw);
-        try {
-          if (followsSymlink(ctx.cwd, p)) return { block: true, reason: "[tract] Symlinked write paths are rejected on the protected surface." };
-        } catch { return { block: true, reason: "[tract] The write path cannot be canonicalized safely." }; }
         const isProtected = protectedWrite(s, ctx.cwd, raw);
+        try {
+          if (isProtected && followsSymlink(ctx.cwd, p)) return { block: true, reason: "[tract] Symlinked write paths are rejected on the protected surface." };
+        } catch { return { block: true, reason: "[tract] The write path cannot be canonicalized safely." }; }
         if ((s.mode === "TRACT_ON" && !isProtected) || (s.mode === "TRACT_OFF" && isProtected)) return {
           block: true,
           reason: s.mode === "TRACT_ON"
             ? "[tract] TRACT_ON permits writes only to *.tract.yaml, *.behavior.yaml and dialect YAML."
-            : "[tract] TRACT_OFF protects " + s.rel(p) + ". Submit a rework request and ask the user to run /tract-on.",
+            : "[tract] TRACT_OFF protects " + s.rel(p) + ". Submit a rework request and ask the user to run /tract-approve-contract-change.",
         };
       }
     } catch (e) { return { block: true, reason: "[tract] " + message(e) }; }
   });
   const requestContractChange = async (_id: string, params: any, _signal: AbortSignal | undefined, _update: unknown, ctx: any) => {
-      const s = get(ctx.cwd);
+      const s = get(ctx.cwd, sessionKey(ctx));
       if (s.mode !== "TRACT_OFF" || !s.seal) return result("blocked", { gate: "tract_guard", mode: s.mode, message: "A rework request is meaningful only in TRACT_OFF with an active seal." });
       if (s.busy) return result("blocked", { gate: "tract_guard", message: "Verification is running." });
       const request = {
@@ -685,7 +758,7 @@ export default function tractOmp(pi: ExtensionAPI) {
       cmd: pi.zod.string().optional().describe("Project shell command. It overrides TRACT_RUN_CMD for this run and must emit JSONL under $TRACT_EVIDENCE or $TRACT_EVIDENCE_DIR."),
     }),
     async execute(_id, params, signal, _update, ctx) {
-      try { return await verify(get(ctx.cwd), params?.cmd, signal); }
+      try { return await verify(get(ctx.cwd, sessionKey(ctx)), params?.cmd, signal); }
       catch (e) { return result("blocked", { gate: "tract_guard", message: message(e) }); }
     },
   });

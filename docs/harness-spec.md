@@ -10,7 +10,7 @@ Tract Mode 是一种与具体 Coding Agent 框架无关的双态门禁工作流�
 
 | 能力 | 负责方 | 约束 |
 | --- | --- | --- |
-| 模式状态机、写拦截、Manifest Seal | Harness | Seal 保存在进程内存或工作区外的 Agent 不可写位置 |
+| 模式状态机、写拦截、Manifest Seal | Harness | Seal 与会话台账保存在仓库外的 append-only 状态文件 |
 | 项目测试与证据录制 | Harness | 每次验证使用独立临时证据目录 |
 | 静态校验、`check` 裁决、诊断 | Tract CLI | 不内置测试编排，不感知 Agent 会话态 |
 | 最终合并验证 | 独立 CI | 本地 Harness 不能替代干净工作树上的 CI |
@@ -36,7 +36,7 @@ Harness 维护以下最小状态，并应记录封口与返工次数：
 }
 ```
 
-新进程无法从受信任运行时位置恢复 Seal 时，状态进入 `TRACT_ON`（等价于 INIT 的权限），且 Seal 标记为丢失。此时可以编辑受保护资产，正式验证必须返回 Harness 自有的 `FAIL_CLOSE`，直到完成一次显式封口。Harness 不得因为重启而静默放行。v0.1 的默认适配是内存存储，因此进程重启后需要重新封口。若适配器选择工作区外的运行时存储恢复 Seal，必须保证该位置由宿主控制、Agent 不可写，并定义所有权/权限检查和恢复失败时的 `seal_lost` 路由。
+新进程无法从有效 `session_ledger` 恢复 Seal 时，状态进入 `TRACT_ON`（等价于 INIT 的权限），且正式验证必须返回 Harness 自有的 `FAIL_CLOSE`，直到完成一次显式封口。Harness 不得因为重启而静默放行。若 ledger 损坏、哈希链断裂或 Seal 校验失败，也必须保持 fail closed。
 
 ### 2.1 `TRACT_ON` 契约态
 
@@ -92,13 +92,15 @@ Harness 必须统一保护所有会影响裁决结果的声明式文件：
 
 ### 4.2 存储与丢失
 
-Seal 只允许保存在 Harness 进程内存，或者仓库工作区外且 Agent 无法写入的运行时位置。不得把 Seal 写回仓库。进程重启后若没有通过宿主所有权与权限检查恢复完整 Seal，必须进入 `TRACT_ON`/`seal_lost` 状态。
+Seal 和会话计数不得写回仓库。OMP 适配器把它们放在仓库外的 append-only JSONL `session_ledger` 中，优先使用 `$XDG_STATE_HOME/tract-harness/<repo-hash>/<session-hash>.jsonl`（未设置时使用用户状态目录）。每条记录包含递增 `seq` 和前一条记录原始 JSON 行的 `prev_entry_sha256`，记录 `seal`、`rework` 和 `verify` 事件。`seal` 事件保存文件级摘要和 `manifest_sha256`，因此会话重启时可以从头重放并恢复模式、最新 Seal 和计数器。
+
+适配器必须在读取或追加前校验 JSON、序号、哈希链和 Seal 内容。空文件、损坏 JSON、链断裂、无效 Seal 或不一致的 Manifest 都必须 fail closed；不得静默创建新状态覆盖旧台账。`IMPLEMENTATION → CONTRACT_EDIT` 前必须重新计算当前工作区 Manifest，并要求它等于最新 Seal；发现漂移时拒绝批准并保持 fail closed。文件工具守卫也必须保护 ledger 路径，避免普通写工具覆盖台账。
 
 ## 5. 状态流转
 
 ```text
 INIT / TRACT_ON
-  └─ tract-start-implementation（简称 tract-off）：lint + check --dry-run 全绿
+  └─ tract-start-implementation / tract-seal：lint + check --dry-run 全绿
        └─ 计算并锁定 Manifest Seal
             └─ TRACT_OFF
                  ├─ verify：验签 → workload → 二次验签 → check
@@ -107,7 +109,7 @@ INIT / TRACT_ON
 
 ### 5.1 正向封口
 
-`tract-start-implementation`（简称 `tract-off`，名称可由 Harness 适配器调整）必须按顺序执行：
+`tract-start-implementation`（另提供语义相同的 `tract-seal`）必须按顺序执行：
 
 1. 对全部行为规格执行 `tract lint`，包括 `behavior_ref` 所需的文件。
 2. 对全部可执行契约执行 `tract check --dry-run`，带上配置的 `dialect_dir`。
@@ -125,13 +127,13 @@ INIT / TRACT_ON
 
 人工批准后，Harness 才能切回 `TRACT_ON`。再次封口时必须展示相对于上一次封口的契约 diff。
 
-Harness 适配器应声明它如何识别人类批准。如果底层 Agent API 无法区分用户 UI 命令和模型发出的同名命令，适配器不能声称拥有密码学意义上的 human-only 保证。OMP 扩展可把 `/tract-approve-contract-change` 作为操作员命令，同时向 Agent 暴露 `tract_request_contract_change`。`tract_request_on` 和 `/tract-on` 是兼容别名。验证工具仍可由 Agent 自动调用，返工申请可以由 Agent 自动提交，实际解锁需要经过适配器声明的高摩擦批准路径。
+Harness 适配器应声明它如何识别人类批准。如果底层 Agent API 无法区分用户 UI 命令和模型发出的同名命令，适配器不能声称拥有密码学意义上的 human-only 保证。OMP 扩展把 `/tract-approve-contract-change` 作为操作员命令，同时向 Agent 暴露 `tract_request_contract_change`。验证工具仍可由 Agent 自动调用，返工申请可以由 Agent 自动提交，实际解锁需要经过适配器声明的高摩擦批准路径。旧的 `/tract-off`、`/tract-on` 和 `/tract-edit` 命令不再注册，避免把兼容名称误当作当前接口。
 
 ## 6. 写操作守卫
 
 Harness 应在 `write`、`edit`、`patch`、`delete`、`move`、`rename` 等文件工具执行前检查所有目标路径：
 
-- `TRACT_ON` 只放行受保护资产写入。
+- `TRACT_ON` 只放行受保护资产写入，且 ledger 路径始终受保护。
 - `TRACT_OFF` 只放行非受保护资产写入。
 - 越界写入立即阻断，并返回当前模式、目标文件和合法操作提示。
 
@@ -169,13 +171,13 @@ Harness 应在 `write`、`edit`、`patch`、`delete`、`move`、`rename` 等文�
 1. 会话内模式和 Seal 状态。
 2. 受保护路径匹配和确定性 Manifest 计算。
 3. 写操作守卫。
-4. `tract-off` 封口和人工批准后的 `tract-on`。
+4. `tract-start-implementation` / `tract-seal` 封口和人工批准后的 `tract-approve-contract-change`。
 5. 受保护的验证入口，包含验签、隔离 workload、Tract 裁决、证据保留和结构化结果。
 
 红队提示、图形界面、通知和 Agent 具体命令名称均属于适配器体验层，不属于 Tract 协议。
 
 ## 9. 安全边界
 
-Tract Mode 不是沙箱。拥有 shell 权限的 Agent 仍可能伪造测试或 JSONL，独立 CI 必须在干净工作树上复验。红队审查只能提供契约改写建议，不能替代 `tract check`，也不得自动改写契约。
+Tract Mode 不是沙箱。拥有 shell 权限的 Agent 仍可能伪造测试或 JSONL，也可能直接编辑仓库外的状态文件；session ledger 主要阻止正常流程中的漂移、状态丢失和静默洗掉历史，不能约束恶意或绕过 Harness 的 `bash` 编辑。独立 CI 必须在干净工作树上复验。红队审查只能提供契约改写建议，不能替代 `tract check`，也不得自动改写契约。
 
 该规范的目标是阻止常规实现流程中顺手放宽契约，并让返工原因、篡改文件和证据路径可见。它不解决架构设计质量，也不保证测试已经覆盖所有未知输入。
