@@ -170,12 +170,16 @@ function replayLedger(root: string, path: string) {
         typeof entry.prev_entry_sha256 !== "string" || entry.prev_entry_sha256 !== previous ||
         !["seal", "rework", "verify"].includes(entry.type)) throw new Error("session ledger hash chain is invalid");
     if (entry.type === "seal") {
+      if (state.mode === "TRACT_OFF" && state.seal) throw new Error("session ledger has seal without a rework transition");
+      const protectedChanges = Number(entry.protected_change_count ?? 0);
+      if (!Number.isSafeInteger(protectedChanges) || protectedChanges < 0) throw new Error("session ledger has an invalid protected-change counter");
       const next = restoreSeal(root, entry.seal);
       state.previousSeal = state.seal;
       state.seal = next; state.mode = "TRACT_OFF"; state.sealCount++;
-      state.protectedChangeCount += Number(entry.protected_change_count ?? 0);
+      state.protectedChangeCount += protectedChanges;
     } else if (entry.type === "rework") {
       if (state.mode !== "TRACT_OFF" || !state.seal) throw new Error("session ledger has rework without an active seal");
+      if (!entry.request || typeof entry.request !== "object") throw new Error("session ledger has an invalid rework request");
       state.previousSeal = restoreSeal(root, entry.seal);
       state.seal = null; state.mode = "TRACT_ON"; state.reworkCount++;
     } else {
