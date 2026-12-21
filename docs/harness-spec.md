@@ -1,25 +1,25 @@
-# Tract Mode：Coding Agent Harness 通用集成规范
+# Tract Mode: General Coding Agent Harness Integration Specification
 
-**版本：v0.1**
+**Version: v0.1**
 
-Tract Mode 是一种与具体 Coding Agent 框架无关的双态门禁工作流。它把契约编辑和实现编码隔离开来，让正常实现路径保持低摩擦，同时让契约篡改、返工解锁和验证失败具有明确、可追踪的结果。
+Tract Mode is a two-state gated workflow that is independent of any particular coding agent framework. It separates contract editing from implementation work so the normal implementation path stays low friction while contract tampering, rework unlocks, and verification failures remain explicit and traceable.
 
-本规范约束 Harness 的行为，不改变 Tract CLI 的职责。Harness 负责模式状态、文件写权限、封口哈希、人工批准、测试编排和证据目录。Tract CLI 负责确定性的静态校验、证据裁决和结构化诊断。
+This specification defines Harness behavior without changing the responsibilities of the Tract CLI. The Harness owns mode state, file write permissions, manifest sealing, human approval, test orchestration, and evidence directories. The Tract CLI owns deterministic static checks, evidence verdicts, and structured diagnostics.
 
-## 1. 职责边界
+## 1. Responsibility boundaries
 
-| 能力 | 负责方 | 约束 |
+| Capability | Owner | Constraint |
 | --- | --- | --- |
-| 模式状态机、写拦截、Manifest Seal | Harness | Seal 与会话台账保存在仓库外的 append-only 状态文件 |
-| 项目测试与证据录制 | Harness | 每次验证使用独立临时证据目录 |
-| 静态校验、`check` 裁决、诊断 | Tract CLI | 不内置测试编排，不感知 Agent 会话态 |
-| 最终合并验证 | 独立 CI | 本地 Harness 不能替代干净工作树上的 CI |
+| Mode state machine, write interception, Manifest Seal | Harness | The Seal and session ledger live outside the repository in an append-only state file |
+| Project tests and evidence recording | Harness | Each verification uses an isolated temporary evidence directory |
+| Static checks, `check` verdicts, diagnostics | Tract CLI | No built-in test orchestration; no awareness of agent session state |
+| Final merge verification | Independent CI | A local Harness cannot replace CI on a clean worktree |
 
-Harness 不应向 Tract CLI 引入 `tract run`，也不应把 Agent 会话状态写入 Tract 协议或仓库。
+The Harness should not add `tract run` to the Tract CLI and should not write agent session state into the Tract protocol or repository.
 
-## 2. 状态模型
+## 2. State model
 
-Harness 维护以下最小状态，并应记录封口与返工次数：
+The Harness maintains the following minimum state and should record seal and rework counts:
 
 ```json
 {
@@ -36,148 +36,148 @@ Harness 维护以下最小状态，并应记录封口与返工次数：
 }
 ```
 
-新进程无法从有效 `session_ledger` 恢复 Seal 时，状态进入 `TRACT_ON`（等价于 INIT 的权限），且正式验证必须返回 Harness 自有的 `FAIL_CLOSE`，直到完成一次显式封口。Harness 不得因为重启而静默放行。若 ledger 损坏、哈希链断裂或 Seal 校验失败，也必须保持 fail closed。
+If a new process cannot restore a valid Seal from the `session_ledger`, it must enter `TRACT_ON` (the same permissions as INIT), and formal verification must return the Harness-owned `FAIL_CLOSE` state until an explicit seal is created. A restart must never silently grant access. A corrupt ledger, broken hash chain, or invalid Seal must also remain fail closed.
 
-### 2.1 `TRACT_ON` 契约态
+### 2.1 `TRACT_ON` contract mode
 
-用于编写或修订契约、行为规格和方言。
+This mode is used to write or revise contracts, behavior specifications, and dialects.
 
-- 允许写入受保护资产集。
-- 禁止写入业务代码、测试、CI 和构建脚本。
-- 允许 `tract lint`、`tract check --dry-run` 和可选的对抗式自查。
-- 禁止正式 workload 验证交付。
+- Writes to protected assets are allowed.
+- Writes to business code, tests, CI, and build scripts are blocked.
+- `tract lint`, `tract check --dry-run`, and optional adversarial review are allowed.
+- Formal workload verification must not be delivered from this mode.
 
-### 2.2 `TRACT_OFF` 实现态
+### 2.2 `TRACT_OFF` implementation mode
 
-用于实现业务代码、埋点采集器和测试。
+This mode is used to implement business code, instrumentation, and tests.
 
-- 允许写入受保护资产集之外的项目文件。
-- 禁止写入、删除、移动或重命名受保护资产。
-- 允许完整验证闭环。
-- 任何契约改动都必须先走返工申请并得到人工批准。
+- Writes outside the protected asset set are allowed.
+- Protected assets cannot be written, deleted, moved, or renamed.
+- The complete verification loop is allowed.
+- Any contract change requires a rework request and human approval first.
 
-默认关闭草稿期自动解锁。若产品确实需要草稿宽松档，它只能作为显式配置，而且只允许在任何一次正式验证之前使用。一旦发生过 `FAIL` 或 `INSUF`，后续解锁必须人工批准。
+Automatic unlock during a draft period is disabled by default. If a product needs a more permissive draft mode, it must be an explicit configuration and may only be used before any formal verification. After any `FAIL` or `INSUF` result, subsequent unlocks require human approval.
 
-## 3. 受保护资产集
+## 3. Protected asset set
 
-Harness 必须统一保护所有会影响裁决结果的声明式文件：
+The Harness must consistently protect every declarative file that can affect a verdict:
 
-1. 契约目录及其子目录中的 `*.tract.yaml`。
-2. 契约目录及其子目录中的 `*.behavior.yaml`。
-3. 配置的 `dialect_dir` 及其子目录中的所有 `*.yaml`。
+1. `*.tract.yaml` files in the contract directory and its subdirectories.
+2. `*.behavior.yaml` files in the contract directory and its subdirectories.
+3. Every `*.yaml` file in the configured `dialect_dir` and its subdirectories.
 
-未配置方言目录时，方言保护集合为空。`contracts_dir` 和 `dialect_dir` 必须位于仓库根目录内，目录本身、其祖先路径和匹配文件都不得通过符号链接逃逸。普通契约目录同样应拒绝符号链接文件和目录。
+When no dialect directory is configured, the protected dialect set is empty. `contracts_dir` and `dialect_dir` must be inside the repository root. The directories themselves, their ancestor paths, and matching files must not escape through symlinks. Ordinary contract directories must also reject symlinked files and directories.
 
-路径统一为相对于仓库根目录的 POSIX 路径。扫描不能把无关的 JSON、Markdown 或其他源码纳入 Seal。
+Paths are normalized to POSIX paths relative to the repository root. The scan must not include unrelated JSON, Markdown, or other source files in the Seal.
 
 ## 4. Manifest Seal
 
-### 4.1 确定性算法
+### 4.1 Deterministic algorithm
 
-封口和验签必须使用完全相同的扫描算法：
+Sealing and verification must use exactly the same scan algorithm:
 
-1. 枚举受保护资产集中的全部匹配文件。
-2. 转换成仓库相对 POSIX 路径。
-3. 按路径的 UTF-8 字节序升序排序。
-4. 对每个文件按原始字节计算小写十六进制 SHA-256。
-5. 为每个文件生成一行：
+1. Enumerate all matching files in the protected asset set.
+2. Convert each path to a repository-relative POSIX path.
+3. Sort paths by ascending UTF-8 byte order.
+4. Compute a lowercase hexadecimal SHA-256 over each file's original bytes.
+5. Generate one line per file:
 
    ```text
    <posix_rel_path>\0<file_sha256>\n
    ```
 
-6. 对上述清单文本整体计算 SHA-256，结果命名为 `manifest_sha256`。
+6. Compute a SHA-256 over the complete manifest text. This is `manifest_sha256`.
 
-该结果同时覆盖内容修改、删除、移动、新增契约和方言篡改。Harness 应保留文件级摘要，以便在失败时返回 `added`、`removed`、`changed` 列表。
+The result covers content changes, deletions, moves, new contracts, and dialect tampering. The Harness should retain file-level digests so failures can report `added`, `removed`, and `changed` files.
 
-### 4.2 存储与丢失
+### 4.2 Storage and loss
 
-Seal 和会话计数不得写回仓库。OMP 适配器把它们放在仓库外的 append-only JSONL `session_ledger` 中，优先使用 `$XDG_STATE_HOME/tract-harness/<repo-hash>/<session-hash>.jsonl`（未设置时使用用户状态目录）。每条记录包含递增 `seq` 和前一条记录原始 JSON 行的 `prev_entry_sha256`，记录 `seal`、`rework` 和 `verify` 事件。`seal` 事件保存文件级摘要和 `manifest_sha256`，因此会话重启时可以从头重放并恢复模式、最新 Seal 和计数器。
+The Seal and session counters must never be written into the repository. The OMP adapter stores them in an external append-only JSONL `session_ledger`, preferably at `$XDG_STATE_HOME/tract-harness/<repo-hash>/<session-hash>.jsonl` (or the user's state directory when `XDG_STATE_HOME` is unset). Each record contains an increasing `seq` and `prev_entry_sha256`, the hash of the previous raw JSON line, and records `seal`, `rework`, and `verify` events. A `seal` event stores file-level digests and `manifest_sha256`, so a session restart can replay the ledger from the beginning and restore the mode, latest Seal, and counters.
 
-适配器必须在读取或追加前校验 JSON、序号、哈希链和 Seal 内容。空文件、损坏 JSON、链断裂、无效 Seal 或不一致的 Manifest 都必须 fail closed；不得静默创建新状态覆盖旧台账。会话恢复时必须立即重新计算当前工作区 Manifest；如果它不等于恢复出的最新 Seal，`session_start`、所有写工具和正式验证都必须进入 fail closed。`IMPLEMENTATION → CONTRACT_EDIT` 前也必须重新计算当前工作区 Manifest，并要求它等于最新 Seal；发现漂移时拒绝批准并保持 fail closed。文件工具守卫也必须保护 ledger 路径，避免普通写工具覆盖台账。
+The adapter must validate JSON, sequence numbers, the hash chain, and Seal contents before reading or appending. An empty file, corrupt JSON, broken chain, invalid Seal, or inconsistent Manifest must fail closed; the adapter must not silently create a new state over the old ledger. During session restoration it must immediately recompute the current workspace Manifest. If it differs from the restored latest Seal, `session_start`, all write tools, and formal verification must enter fail closed. Before `IMPLEMENTATION → CONTRACT_EDIT`, the adapter must recompute the current workspace Manifest and require it to match the latest Seal; drift must reject approval and remain fail closed. File tool guards must also protect the ledger path from ordinary writes.
 
-## 5. 状态流转
+## 5. State transitions
 
 ```text
 INIT / TRACT_ON
-  └─ tract-start-implementation / tract-seal：lint + check --dry-run 全绿
-       └─ 计算并锁定 Manifest Seal
+  └─ tract-start-implementation / tract-seal: lint + check --dry-run pass
+       └─ compute and lock the Manifest Seal
             └─ TRACT_OFF
-                 ├─ verify：验签 → workload → 二次验签 → check
-                 └─ 返工申请 → 人工批准 → TRACT_ON
+                 ├─ verify: seal check → workload → second seal check → check
+                 └─ rework request → human approval → TRACT_ON
 ```
 
-### 5.1 正向封口
+### 5.1 Forward sealing
 
-`tract-start-implementation`（另提供语义相同的 `tract-seal`）必须按顺序执行：
+`tract-start-implementation` (with the equivalent `tract-seal` command) must run these steps in order:
 
-1. 对全部行为规格执行 `tract lint`，包括 `behavior_ref` 所需的文件。
-2. 对全部可执行契约执行 `tract check --dry-run`，带上配置的 `dialect_dir`。
-3. 任一预检失败时保持 `TRACT_ON`，不计算 Seal。
-4. 预检通过后计算并保存 Seal，切换到 `TRACT_OFF`。
-5. 若已有上一次 Seal，向人类展示本次与上次文件级 Manifest 的 added/removed/changed diff。
+1. Run `tract lint` on all behavior specifications, including files needed by `behavior_ref`.
+2. Run `tract check --dry-run` on every executable contract with the configured `dialect_dir`.
+3. If any preflight step fails, remain in `TRACT_ON` and do not compute a Seal.
+4. After preflight passes, compute and store the Seal and enter `TRACT_OFF`.
+5. If a previous Seal exists, show the human the file-level `added`/`removed`/`changed` diff from the previous seal.
 
-### 5.2 逆向返工
+### 5.2 Reverse rework
 
-在 `TRACT_OFF` 中，Agent 只能提交返工申请，不得自行切回 `TRACT_ON`。申请固定包含：
+In `TRACT_OFF`, an agent may submit a rework request but may not switch itself back to `TRACT_ON`. The request must contain:
 
-1. 触发依据，规则 ID、失败诊断或需求变更点。
-2. 归因说明，为什么问题属于契约/方言定义，而不是业务实现违约。
-3. 拟改范围，文件和要修改的核心条款。
+1. The trigger: a rule ID, failure diagnostic, or requirement change.
+2. The attribution: why the problem belongs to the contract or dialect definition rather than an implementation violation.
+3. The proposed scope: the files and core clauses to change.
 
-人工批准后，Harness 才能切回 `TRACT_ON`。再次封口时必须展示相对于上一次封口的契约 diff。
+After human approval, the Harness may return to `TRACT_ON`. The next seal must show the contract diff relative to the previous seal.
 
-Harness 适配器应声明它如何识别人类批准。如果底层 Agent API 无法区分用户 UI 命令和模型发出的同名命令，适配器不能声称拥有密码学意义上的 human-only 保证。OMP 扩展把 `/tract-approve-contract-change` 作为操作员命令，同时向 Agent 暴露 `tract_request_contract_change`。验证工具仍可由 Agent 自动调用，返工申请可以由 Agent 自动提交，实际解锁需要经过适配器声明的高摩擦批准路径。旧的 `/tract-off`、`/tract-on` 和 `/tract-edit` 命令不再注册，避免把兼容名称误当作当前接口。
+The adapter must document how it identifies human approval. If the underlying Agent API cannot distinguish a user UI command from an agent-issued command with the same name, the adapter must not claim a cryptographic human-only guarantee. The OMP extension exposes `/tract-approve-contract-change` as the operator command and `tract_request_contract_change` to the agent. Verification remains callable by the agent, and the agent may submit a rework request, but the actual unlock must use the adapter's declared high-friction approval path. The old `/tract-off`, `/tract-on`, and `/tract-edit` commands are not registered, so compatibility names cannot be mistaken for the current interface.
 
-## 6. 写操作守卫
+## 6. Write-operation guard
 
-Harness 应在 `write`、`edit`、`patch`、`delete`、`move`、`rename` 等文件工具执行前检查所有目标路径：
+Before `write`, `edit`, `patch`, `delete`, `move`, `rename`, or equivalent file tools run, the Harness should inspect every target path:
 
-- `TRACT_ON` 只放行受保护资产写入，且 ledger 路径始终受保护。
-- `TRACT_OFF` 只放行非受保护资产写入。
-- 越界写入立即阻断，并返回当前模式、目标文件和合法操作提示。
+- `TRACT_ON` allows writes only to protected assets, and the ledger path is always protected.
+- `TRACT_OFF` allows writes only outside the protected assets.
+- Out-of-scope writes are blocked immediately with the current mode, target file, and permitted operation.
 
-该守卫是软拦截。由于 Agent 通常仍拥有 shell 权限，Harness 必须把 Manifest 验签作为正式验证的硬底线。
+This guard is a soft interception. Because an agent usually retains shell access, Manifest verification is the formal hard boundary.
 
-## 7. 验证闭环
+## 7. Verification loop
 
-`TRACT_OFF` 中的正式验证必须严格按以下顺序执行：
+Formal verification in `TRACT_OFF` must follow this order:
 
-1. **前置验签**。没有 Seal、Seal 丢失或 Manifest 不一致时立即返回 `FAIL_CLOSE`，列出 `added`、`removed`、`changed` 文件，不运行 workload 和 Tract。
-2. **隔离录制**。创建本次运行独立的临时证据目录，并通过环境变量向 workload 提供目录和 JSONL 路径。
-3. **workload 运行**。使用 Harness 接收的 `cmd`，其次使用 `TRACT_RUN_CMD`，最后才使用项目适配器的明确默认值。
-4. **后置验签**。workload 完成后、解析证据和调用 `tract check` 前重新计算 Manifest。若 shell 在录制期间改动了契约或方言，返回 `FAIL_CLOSE`，保留证据目录且不执行裁决。`FAIL_CLOSE` 优先于同一轮发现的 workload、JSONL 或 Tract 错误。
-5. **证据检查**。检查 JSONL 是否存在、非空且每行合法。证据损坏属于 Harness/Tract 错误，必须保留目录。
-6. **Tract 裁决**。运行 `tract check`。`--src-hygiene` 和 `tract coverage` 只有在项目适配器显式配置时才加入，v0.1 默认不猜测其参数，也不强制覆盖率。
-7. **清理策略**。只有 workload 退出码为 0 且 Tract 裁决为 PASS 时清理临时目录。其他所有失败都保留目录并返回路径。
+1. **Preflight seal check.** If the Seal is missing, lost, or inconsistent with the Manifest, return `FAIL_CLOSE` immediately with the `added`, `removed`, and `changed` files. Do not run the workload or Tract.
+2. **Isolated recording.** Create an independent temporary evidence directory and expose it to the workload through environment variables.
+3. **Workload execution.** Use the command supplied by the Harness, then `TRACT_RUN_CMD`, and only then an explicit adapter default.
+4. **Post-workload seal check.** Recompute the Manifest after the workload and before parsing evidence or calling `tract check`. If the shell changed a contract or dialect, return `FAIL_CLOSE`, retain the evidence directory, and do not issue a verdict. `FAIL_CLOSE` takes priority over workload, JSONL, or Tract errors from the same run.
+5. **Evidence checks.** Ensure JSONL exists, is non-empty, and contains valid lines. Evidence corruption is a Harness/Tract error and the directory must be retained.
+6. **Tract verdict.** Run `tract check`. Add `--src-hygiene` or `tract coverage` only when explicitly configured by the project adapter; v0.1 must not guess these options or require coverage by default.
+7. **Cleanup.** Remove the temporary directory only when the workload exits 0 and the Tract verdict is PASS. Retain the directory for every other failure.
 
-### 7.1 退出码路由
+### 7.1 Exit-code routing
 
-| 结果 | Harness 语义 | Agent 下一步 |
+| Result | Harness meaning | Agent next step |
 | --- | --- | --- |
-| `FAIL_CLOSE` | Seal 丢失或资产篡改 | 停止，交由人类核对 diff 并恢复或重新封口 |
-| workload 非零 | 编译失败或测试进程崩溃 | 保持 `TRACT_OFF`，读取日志和证据修复实现 |
-| Tract `0` | PASS | 验证完成，可交付 |
-| Tract `1` | 规则违约 | 保持 `TRACT_OFF`，按诊断修复业务实现 |
-| Tract `2` | 证据不足或覆盖缺口 | 保持 `TRACT_OFF`，补埋点或补测试 |
-| Tract `3` | 配置或证据卫生错误 | 保持 `TRACT_OFF`，修复采集器、命令或配置 |
+| `FAIL_CLOSE` | The Seal is missing or assets were tampered with | Stop and ask a human to inspect the diff and restore or re-seal |
+| Non-zero workload | The build, test, or recording process failed | Keep `TRACT_OFF`, inspect logs and evidence, and fix the implementation |
+| Tract `0` | PASS | Verification completed; review architecture and coverage before delivery |
+| Tract `1` | Rule violation | Keep `TRACT_OFF` and fix the implementation using the diagnostics |
+| Tract `2` | Insufficient evidence or coverage gap | Add the missing instrumentation or test |
+| Tract `3` | Configuration or evidence hygiene error | Fix the recorder, command, or configuration |
 
-`FAIL_CLOSE` 是 Harness 自有状态，不应伪装成 Tract 的 exit 3。若 workload 非零且后续 Tract 也返回失败，Harness 应优先报告 workload 失败并保留两个来源的摘要；若后置验签失配，则始终优先报告 `FAIL_CLOSE`。
+`FAIL_CLOSE` is a Harness-owned state and must not be disguised as Tract exit 3. If the workload exits non-zero and Tract also returns a failure, the Harness should prioritize the workload failure while retaining both summaries. If the post-workload seal check fails, always prioritize `FAIL_CLOSE`.
 
-## 8. 最小适配原语
+## 8. Minimum adapter primitives
 
-任何 Harness 只需要提供以下五类能力：
+Every Harness needs only these five capability classes:
 
-1. 会话内模式和 Seal 状态。
-2. 受保护路径匹配和确定性 Manifest 计算。
-3. 写操作守卫。
-4. `tract-start-implementation` / `tract-seal` 封口和人工批准后的 `tract-approve-contract-change`。
-5. 受保护的验证入口，包含验签、隔离 workload、Tract 裁决、证据保留和结构化结果。
+1. Session mode and Seal state.
+2. Protected path matching and deterministic Manifest computation.
+3. Write-operation guards.
+4. `tract-start-implementation` / `tract-seal` sealing and human-approved `tract-approve-contract-change` transitions.
+5. A protected verification entry point with seal checks, isolated workload execution, Tract verdicts, evidence retention, and structured results.
 
-红队提示、图形界面、通知和 Agent 具体命令名称均属于适配器体验层，不属于 Tract 协议。
+Red-team prompts, graphical interfaces, notifications, and agent-specific command names belong to the adapter experience layer and are outside the Tract protocol.
 
-## 9. 安全边界
+## 9. Security boundary
 
-Tract Mode 不是沙箱。拥有 shell 权限的 Agent 仍可能伪造测试或 JSONL，也可能直接编辑仓库外的状态文件；session ledger 主要阻止正常流程中的漂移、状态丢失和静默洗掉历史，不能约束恶意或绕过 Harness 的 `bash` 编辑。独立 CI 必须在干净工作树上复验。红队审查只能提供契约改写建议，不能替代 `tract check`，也不得自动改写契约。
+Tract Mode is not a sandbox. An agent with shell access can still forge tests or JSONL and can edit state outside the Harness. The session ledger is intended to prevent ordinary drift, restart loss, and silent state washout; it does not constrain malicious or Harness-bypassing `bash` edits. Independent CI must re-run lint, dry-run, workload, and checks on a clean worktree. Red-team review is advisory: it cannot replace `tract check` and must not rewrite contracts automatically.
 
-该规范的目标是阻止常规实现流程中顺手放宽契约，并让返工原因、篡改文件和证据路径可见。它不解决架构设计质量，也不保证测试已经覆盖所有未知输入。
+The purpose of this specification is to prevent routine implementation work from quietly weakening contracts and to make rework reasons, tampered files, and evidence paths visible. It does not solve architecture quality or guarantee that tests cover every unknown input.
