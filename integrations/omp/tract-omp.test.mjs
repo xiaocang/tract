@@ -14,6 +14,25 @@ function fakeChecker(path) {
 const fs = require("node:fs");
 const a = process.argv.slice(2);
 if (a[0] === "lint") process.exit(process.env.FAKE_LINT_FAIL ? 1 : 0);
+if (a[0] === "refs") {
+  const path = require("node:path");
+  const refs = [];
+  for (const contract of a.slice(1)) {
+    let inRefs = false;
+    for (const line of fs.readFileSync(contract, "utf8").split(/\\r?\\n/)) {
+      if (/^behavior_ref:\\s*$/.test(line)) { inRefs = true; continue; }
+      if (!inRefs) continue;
+      if (/^\\S/.test(line)) { inRefs = false; continue; }
+      const m = line.match(/^\\s+-\\s+(.+?)\\s*$/);
+      if (!m) continue;
+      const raw = m[1].replace(/^["']|["']$/g, "");
+      const cut = raw.indexOf("#");
+      refs.push({ contract, raw, path: path.resolve(path.dirname(contract), raw.slice(0, cut).trim()), rule: raw.slice(cut + 1).trim() });
+    }
+  }
+  process.stdout.write(JSON.stringify({ schema: "tract-refs/0.1", references: refs }));
+  process.exit(0);
+}
 if (a[0] === "check" && a.includes("--dry-run")) process.exit(process.env.FAKE_DRY_FAIL ? 1 : 0);
 if (a[0] !== "check") process.exit(3);
 const values = flag => a.flatMap((v, i) => v === flag ? [a[i + 1]] : []);
@@ -83,6 +102,68 @@ test("starts in TRACT_ON, limits writes, and refuses verify without a seal", asy
   assert.equal(await f.blocked("src/a.go"), false);
   assert.equal(await f.blocked(f.spec), true);
   assert.equal((await f.verify()).status, "pass");
+});
+
+test("a plain YAML named by behavior_ref is protected and fails closed when changed", async t => {
+  const f = await fixture(t, { draft: true });
+  const referenced = "contracts/shared.yaml";
+  const behaviorText = "spec: tract-behavior/0.1\nkind: behavior\ndomain: demo\nrules:\n  - id: pass_exits_zero\n    description: The run MUST exit with zero.\n";
+  f.write(referenced, behaviorText);
+  f.write("contracts/unreferenced.yaml", behaviorText);
+  f.write(f.spec, contractText + "behavior_ref:\n  - shared.yaml#pass_exits_zero\n");
+  // TRACT_ON: the referenced plain YAML is contract paper, an unreferenced YAML is not.
+  assert.equal(await f.blocked(referenced), false);
+  assert.equal(await f.blocked("contracts/unreferenced.yaml"), true);
+  await f.off();
+  assert.equal(await f.blocked(referenced), true);
+  const sealed = f.notes.filter(note => note.text.includes("Sealed manifest")).at(-1);
+  const seal = JSON.parse(sealed.text.slice(sealed.text.indexOf("{")));
+  assert.equal(seal.protected_files, 2);
+  // A change to the referenced plain YAML is protected-surface drift.
+  f.write(referenced, behaviorText + "# changed after seal\n");
+  const report = await f.verify();
+  assert.equal(report.status, "FAIL_CLOSE");
+  assert.ok(report.changed_protected_files.includes(referenced));
+});
+
+test("deleting a behavior_ref plain YAML after seal is FAIL_CLOSE and stays guarded", async t => {
+  const f = await fixture(t, { draft: true });
+  const referenced = "contracts/shared.yaml";
+  const behaviorText = "spec: tract-behavior/0.1\nkind: behavior\ndomain: demo\nrules:\n  - id: pass_exits_zero\n    description: The run MUST exit with zero.\n";
+  f.write(referenced, behaviorText);
+  f.write(f.spec, contractText + "behavior_ref:\n  - shared.yaml#pass_exits_zero\n");
+  await f.off();
+  fs.unlinkSync(f.path(referenced));
+  assert.equal(await f.blocked(referenced), true);
+  const report = await f.verify();
+  assert.equal(report.status, "FAIL_CLOSE");
+  assert.ok(report.removed.includes(referenced));
+  // Re-creating the path is also refused while the contract still references it.
+  f.write(referenced, behaviorText);
+  assert.equal(await f.blocked(referenced), true);
+});
+
+test("sealing refuses a behavior_ref target that is missing", async t => {
+  const f = await fixture(t, { draft: true });
+  f.write(f.spec, contractText + "behavior_ref:\n  - missing.yaml#pass_exits_zero\n");
+  await f.off();
+  assert.match(f.notes.at(-1).text, /Seal failed.*missing\.yaml|Seal failed.*behavior_ref/);
+  assert.equal((await f.verify()).status, "FAIL_CLOSE");
+});
+
+test("a behavior_ref target outside the contract directory is protected too", async t => {
+  const f = await fixture(t, { draft: true });
+  const external = "shared/rules.yaml";
+  const behaviorText = "spec: tract-behavior/0.1\nkind: behavior\ndomain: demo\nrules:\n  - id: pass_exits_zero\n    description: The run MUST exit with zero.\n";
+  f.write(external, behaviorText);
+  f.write(f.spec, contractText + "behavior_ref:\n  - ../shared/rules.yaml#pass_exits_zero\n");
+  assert.equal(await f.blocked(external), false);
+  await f.off();
+  assert.equal(await f.blocked(external), true);
+  f.write(external, behaviorText + "# changed after seal\n");
+  const report = await f.verify();
+  assert.equal(report.status, "FAIL_CLOSE");
+  assert.ok(report.changed_protected_files.includes(external));
 });
 
 test("accepts the macOS /private path alias on the protected surface", async t => {

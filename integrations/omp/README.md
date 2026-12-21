@@ -17,8 +17,11 @@ Protected files are:
 - `contracts/**.tract.yaml`
 - `contracts/**.behavior.yaml`
 - every `*.yaml` below the configured dialect directory
+- every file an executable contract's `behavior_ref` resolves to, including plain `*.yaml` files under `contracts/` and contracts-relative paths outside it (via `tract refs`)
 
 The contract and dialect roots must be real directories inside the repository. Symlinked roots and files are rejected. Set `TRACT_CONTRACTS_DIR` and `TRACT_DIALECT_DIR` when the project uses different roots. Without a dialect directory, the dialect surface is empty.
+
+`behavior_ref` targets are resolved by `tract refs`, which uses Tract's own YAML decoding and contract-relative path resolution. Seal, restore, drift comparison and the write guard use that same set. A target outside the repository or a missing `tract refs` result fails preflight; a sealed target that is deleted afterwards is reported as protected-surface drift.
 
 ## Seal the contract and enter implementation mode
 

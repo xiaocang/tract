@@ -26,7 +26,8 @@ const usage = `usage:
   tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>] [--format <text|json>] [--explain]
   tract coverage --behavior <behavior.yaml>... [--contract <contract.tract.yaml>...] [--evidence <evidence.jsonl>...] [--dialect-dir <dir>] [--format <text|json>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
-  tract lint [--strict] <behavior.yaml>...`
+  tract lint [--strict] <behavior.yaml>...
+  tract refs <contract.tract.yaml>...`
 
 var Version = "dev"
 
@@ -68,6 +69,8 @@ func runWithObserver(args []string, output io.Writer, obs *stageObserver) (int, 
 		return code, err
 	case "coverage":
 		return coverageCommand(args[1:], output)
+	case "refs":
+		return refsCommand(args[1:], output)
 	case "graph":
 		obs.begin("tract.graph.run", map[string]any{"evidence_count": 0})
 		code, err := graphCommand(args[1:], output, obs)

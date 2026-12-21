@@ -214,11 +214,68 @@ function stateFor(root: string, id: string) {
       inside(contracts, dialects) || inside(dialects, contracts)
     ? "Contract and dialect directories must be separate paths inside the repository" : "";
   const rel = (p: string) => relative(root, p).replaceAll(sep, "/");
+  // Files an executable contract's behavior_ref entries resolve to. Tract owns the
+  // YAML decoding (inline lists, quoted scalars, merge keys) and resolves each
+  // entry relative to its contract, including paths outside the contract root.
+  // Entries are cached by contract content so an edited contract is resolved again.
+  const refCache = new Map<string, { hash: string; targets: string[] }>();
+  const behaviorRefs = (): { targets: Set<string>; resolved: boolean } => {
+    const executable = files(root, contracts).filter(executableContract);
+    const stale: { file: string; hash: string; text: string }[] = [];
+    for (const file of executable) {
+      const text = readFileSync(file, "utf8");
+      const hash = digest(text);
+      if (refCache.get(file)?.hash !== hash) stale.push({ file, hash, text });
+    }
+    const pending = stale.filter(entry => entry.text.includes("behavior_ref"));
+    for (const entry of stale) if (!entry.text.includes("behavior_ref")) refCache.set(entry.file, { hash: entry.hash, targets: [] });
+    if (pending.length) {
+      const bin = process.env.TRACT_BIN?.trim() || "tract";
+      const listed = spawnSync(bin, ["refs", ...pending.map(entry => rel(entry.file))], {
+        cwd: root, encoding: "utf8", timeout: 60000, maxBuffer: 8 * 1024 * 1024,
+      });
+      let entries: unknown;
+      try {
+        entries = listed.status === 0 && !listed.error ? JSON.parse(listed.stdout)?.references : null;
+      } catch { entries = null; }
+      if (!Array.isArray(entries)) return { targets: new Set(), resolved: false };
+      const targets = new Map<string, string[]>();
+      for (const entry of entries) {
+        const { contract, path } = (entry ?? {}) as Record<string, unknown>;
+        if (typeof contract !== "string" || typeof path !== "string") return { targets: new Set(), resolved: false };
+        const target = canonical(resolve(root, path));
+        if (!inside(root, target)) return { targets: new Set(), resolved: false };
+        targets.set(contract, [...(targets.get(contract) ?? []), target]);
+      }
+      for (const entry of pending) refCache.set(entry.file, { hash: entry.hash, targets: targets.get(rel(entry.file)) ?? [] });
+    }
+    const all = new Set<string>();
+    for (const file of executable) {
+      for (const target of refCache.get(file)?.targets ?? []) {
+        all.add(target);
+      }
+    }
+    return { targets: all, resolved: true };
+  };
   const scan = (): Snapshot => {
     const contractFiles = files(root, contracts).filter(p => executableContract(p) || behavior(p));
     const dialectFiles = files(root, dialects).filter(p => yaml(p));
-    const all = [...contractFiles, ...dialectFiles].sort((a, b) => Buffer.from(rel(a)).compare(Buffer.from(rel(b))));
-    return new Map(all.map(p => [p, digest(readFileSync(p))] as const));
+    const refs = behaviorRefs();
+    const all = new Set([...contractFiles, ...dialectFiles, ...refs.targets]);
+    // When behavior_ref targets cannot be resolved, every YAML under the contract
+    // root stays protected so a broken contract or an old tract can never narrow
+    // the surface below the files a reference could name.
+    if (!refs.resolved) for (const p of files(root, contracts).filter(yaml)) all.add(p);
+    const sorted = [...all].sort((a, b) => Buffer.from(rel(a)).compare(Buffer.from(rel(b))));
+    // A behavior_ref target that no longer exists stays in the compare set by its
+    // absence: a sealed target shows up as removed, and sealing refuses a missing
+    // target. Never drop it from the protected set just because it is gone.
+    return new Map(sorted.flatMap(p => {
+      const st = lstatSync(p, { throwIfNoEntry: false });
+      if (st?.isFile()) return [[p, digest(readFileSync(p))] as const];
+      if (refs.targets.has(p)) return [];
+      return [[p, digest(readFileSync(p))] as const];
+    }));
   };
   const sessionLedger = ledgerPath(root, id);
   let restored = { mode: "TRACT_ON" as Mode, seal: null as Seal | null, previousSeal: null as Seal | null,
@@ -228,6 +285,7 @@ function stateFor(root: string, id: string) {
   else try { restored = replayLedger(root, sessionLedger); } catch (e) { ledgerError = message(e); }
   const s = {
     root, contracts, dialects, rel, scan, ledgerPath: sessionLedger, mode: restored.mode, seal: restored.seal,
+    behaviorRefs,
     previousSeal: restored.previousSeal, pendingOn: null as Fields | null, verifyCount: restored.verifyCount,
     sealCount: restored.sealCount, reworkCount: restored.reworkCount, protectedChangeCount: restored.protectedChangeCount,
     busy: false, error: configError || (ledgerError ? "Session ledger is invalid: " + ledgerError : ""),
@@ -310,13 +368,15 @@ function protectedTarget(s: State, path: string): boolean {
   if (path === s.contracts || path === s.dialects) return true;
   if (inside(s.contracts, path)) {
     if (executableContract(path) || behavior(path)) return true;
-    return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false) return true;
   }
   if (inside(s.dialects, path)) {
     if (yaml(path)) return true;
     return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
   }
-  return false;
+  // A path a behavior_ref resolves to is contract paper even when it lives outside
+  // the contract directory or is a plain *.yaml file.
+  return s.behaviorRefs().targets.has(path);
 }
 function protectedWrite(s: State, cwd: string, raw: string) {
   const p = resolve(cwd, raw.startsWith("@") ? raw.slice(1) : raw);
@@ -423,11 +483,16 @@ async function preflight(s: State) {
   const executable = protectedFiles.filter(p => inside(s.contracts, p) && executableContract(p));
   const behaviors = protectedFiles.filter(p => inside(s.contracts, p) && behavior(p));
   if (!executable.length) throw new Blocked("tract_preflight", "No *.tract.yaml contract exists under " + s.rel(s.contracts));
+  const refs = s.behaviorRefs();
+  if (!refs.resolved) throw new Blocked("tract_preflight", "behavior_ref targets could not be resolved inside the repository; check that TRACT_BIN supports `tract refs`");
+  const missing = [...refs.targets].filter(p => !lstatSync(p, { throwIfNoEntry: false })?.isFile());
+  if (missing.length) throw new Blocked("tract_preflight", "behavior_ref targets are missing or not regular files: " + missing.map(s.rel).join(", "));
+  const referenced = [...refs.targets].filter(yaml);
   const bin = process.env.TRACT_BIN?.trim() || "tract";
   const dialect = existsSync(s.dialects) || process.env.TRACT_DIALECT_DIR ? ["--dialect-dir", s.rel(s.dialects)] : [];
   // Delegate behavior_ref parsing and resolution to Tract's YAML-aware linter.
   // This handles inline lists, quoted scalars and YAML merge/alias semantics.
-  const lintInputs = [...behaviors, ...executable];
+  const lintInputs = [...new Set([...behaviors, ...referenced, ...executable])];
   if (lintInputs.length) {
     const linted = await run(s.root, bin, ["lint", "--strict", ...lintInputs.map(s.rel)]).catch(e => {
       if (message(e).includes("ENOENT")) throw new Blocked("tract_env", "Install tract on PATH or set TRACT_BIN");

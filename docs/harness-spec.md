@@ -65,8 +65,11 @@ The Harness must consistently protect every declarative file that can affect a v
 1. `*.tract.yaml` files in the contract directory and its subdirectories.
 2. `*.behavior.yaml` files in the contract directory and its subdirectories.
 3. Every `*.yaml` file in the configured `dialect_dir` and its subdirectories.
+4. Every file that an executable contract's `behavior_ref` entries resolve to, including plain `*.yaml` files in the contract directory and contracts-relative paths outside it. Resolution must use the same YAML decoding (inline lists, quoted scalars, merge keys) and contract-relative path rules as Tract's `behavior_ref` handling.
 
 When no dialect directory is configured, the protected dialect set is empty. `contracts_dir` and `dialect_dir` must be inside the repository root. The directories themselves, their ancestor paths, and matching files must not escape through symlinks. Ordinary contract directories must also reject symlinked files and directories.
+
+Seal, restore, compare and the write guard must use this same resolved set. A resolved target outside the repository root, or a target that cannot be resolved, must fail preflight rather than narrow the protected set. A sealed target stays protected by its sealed path after it is deleted, so deletion is reported as protected-surface drift and re-creating the path is still refused. Preflight refuses a `behavior_ref` target that is missing or not a regular file.
 
 Paths are normalized to POSIX paths relative to the repository root. The scan must not include unrelated JSON, Markdown, or other source files in the Seal.
 
@@ -111,7 +114,7 @@ INIT / TRACT_ON
 
 `tract-start-implementation` (with the equivalent `tract-seal` command) must run these steps in order:
 
-1. Run `tract lint` on all behavior specifications, including files needed by `behavior_ref`.
+1. Run `tract lint` on all behavior specifications, including the resolved `behavior_ref` target files.
 2. Run `tract check --dry-run` on every executable contract with the configured `dialect_dir`.
 3. If any preflight step fails, remain in `TRACT_ON` and do not compute a Seal.
 4. After preflight passes, compute and store the Seal and enter `TRACT_OFF`.
