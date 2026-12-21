@@ -174,7 +174,9 @@ function replayLedger(root: string, path: string) {
       const protectedChanges = Number(entry.protected_change_count ?? 0);
       if (!Number.isSafeInteger(protectedChanges) || protectedChanges < 0) throw new Error("session ledger has an invalid protected-change counter");
       const next = restoreSeal(root, entry.seal);
-      state.previousSeal = state.seal;
+      // Replay of a seal that follows a rework finds no active seal; keep the
+      // previousSeal already restored by the rework entry as the diff baseline.
+      if (state.seal) state.previousSeal = state.seal;
       state.seal = next; state.mode = "TRACT_OFF"; state.sealCount++;
       state.protectedChangeCount += protectedChanges;
     } else if (entry.type === "rework") {

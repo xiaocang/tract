@@ -298,6 +298,47 @@ test("ledger records seal, verify and rework events outside the repository", asy
   assert.ok(entries.every((entry, i) => entry.seq === i + 1 && typeof entry.prev_entry_sha256 === "string"));
 });
 
+test("a restart after rework keeps the previous seal as the next diff baseline", async t => {
+  const f = await fixture(t);
+  await f.requestOn(); await f.on();
+  f.write(f.spec, contractText + "# first rework\n");
+  const restart = async () => {
+    const handlers = {}, commands = {}, tools = {}, notes = [];
+    const zod = new Proxy({}, { get: () => () => zod });
+    extension({ zod, on(name, handler) { handlers[name] = handler; }, registerCommand(name, command) { commands[name] = command; }, registerTool(tool) { tools[tool.name] = tool; } });
+    const ctx = { cwd: f.root, ui: { notify(text, level) { notes.push({ text, level }); } } };
+    await handlers.session_start({}, ctx);
+    return { commands, tools, notes, ctx };
+  };
+  const sealPayload = notes => {
+    const line = notes.filter(note => note.text.includes("Sealed manifest")).at(-1);
+    return JSON.parse(line.text.slice(line.text.indexOf("{")));
+  };
+  // Restart while in TRACT_ON after an approved rework, then reseal.
+  const second = await restart();
+  assert.match(second.notes.at(-1).text, /Restored TRACT_ON/);
+  await second.commands["tract-start-implementation"].handler("", second.ctx);
+  const first = sealPayload(second.notes);
+  assert.equal(first.protected_change_count, 1);
+  assert.deepEqual(first.contract_diff_since_previous_seal.changed, [f.spec]);
+  assert.deepEqual(first.contract_diff_since_previous_seal.added, []);
+  // Restart again over [seal, rework, seal], approve another rework, and reseal.
+  const third = await restart();
+  assert.match(third.notes.at(-1).text, /Restored TRACT_OFF/);
+  const request = JSON.parse((await third.tools.tract_request_contract_change.execute("call", { trigger_basis: "RULE-1 failed", attribution: "The contract omitted the intended branch", proposed_scope: "contracts/reload.tract.yaml rules" }, undefined, undefined, third.ctx)).content[0].text);
+  assert.equal(request.status, "request_pending");
+  await third.commands["tract-approve-contract-change"].handler("", third.ctx);
+  f.write(f.spec, contractText + "# second rework\n");
+  await third.commands["tract-start-implementation"].handler("", third.ctx);
+  const secondSeal = sealPayload(third.notes);
+  // The counter accumulates across seals restored from the ledger, and the
+  // second rework must still be measured against its immediate previous seal.
+  assert.equal(secondSeal.protected_change_count, 2);
+  assert.deepEqual(secondSeal.contract_diff_since_previous_seal.changed, [f.spec]);
+  assert.deepEqual(secondSeal.contract_diff_since_previous_seal.added, []);
+  assert.deepEqual(secondSeal.contract_diff_since_previous_seal.removed, []);
+});
+
 test("corrupt or hash-broken ledgers fail closed on restart", async t => {
   const f = await fixture(t);
   const ledger = () => ledgerFiles(f.stateRoot)[0];
