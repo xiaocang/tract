@@ -136,7 +136,7 @@ The adapter must document how it identifies human approval. If the underlying Ag
 
 Before `write`, `edit`, `patch`, `delete`, `move`, `rename`, or equivalent file tools run, the Harness should inspect every target path:
 
-- `TRACT_ON` allows writes only to protected assets, and the ledger path is always protected.
+- `TRACT_ON` allows writes only to protected assets. The session ledger path is never writable in either mode, including through a symlink or path alias.
 - `TRACT_OFF` allows writes only outside the protected assets.
 - Out-of-scope writes are blocked immediately with the current mode, target file, and permitted operation.
 
@@ -149,7 +149,7 @@ Formal verification in `TRACT_OFF` must follow this order:
 1. **Preflight seal check.** If the Seal is missing, lost, or inconsistent with the Manifest, return `FAIL_CLOSE` immediately with the `added`, `removed`, and `changed` files. Do not run the workload or Tract.
 2. **Isolated recording.** Create an independent temporary evidence directory and expose it to the workload through environment variables.
 3. **Workload execution.** Use the command supplied by the Harness, then `TRACT_RUN_CMD`, and only then an explicit adapter default.
-4. **Post-workload seal check.** Recompute the Manifest after the workload and before parsing evidence or calling `tract check`. If the shell changed a contract or dialect, return `FAIL_CLOSE`, retain the evidence directory, and do not issue a verdict. `FAIL_CLOSE` takes priority over workload, JSONL, or Tract errors from the same run.
+4. **Post-workload seal check.** Recompute the Manifest after the workload and before parsing evidence or calling `tract check`. This check also runs when the workload times out, is cancelled or fails to spawn. If the shell changed a contract or dialect, return `FAIL_CLOSE`, retain the evidence directory, and do not issue a verdict. `FAIL_CLOSE` takes priority over workload, JSONL, or Tract errors from the same run.
 5. **Evidence checks.** Ensure JSONL exists, is non-empty, and contains valid lines. Evidence corruption is a Harness/Tract error and the directory must be retained.
 6. **Tract verdict.** Run `tract check`. Add `--src-hygiene` or `tract coverage` only when explicitly configured by the project adapter; v0.1 must not guess these options or require coverage by default.
 7. **Cleanup.** Remove the temporary directory only when the workload exits 0 and the Tract verdict is PASS. Retain the directory for every other failure.

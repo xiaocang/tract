@@ -33,7 +33,7 @@ On session restart, the ledger is replayed and the current protected manifest is
 
 The manifest covers sorted repository-relative POSIX paths and their per-file SHA-256 values. It detects edits, deletion, movement and addition of protected files. If a previous seal exists, the command prints the added, removed and changed files since that seal.
 
-In `TRACT_OFF`, business code, tests and build files remain writable. Protected assets are blocked by the file tool hook. Run `/tract-status` to inspect the mode, seal and current drift.
+In `TRACT_OFF`, business code, tests and build files remain writable. Protected assets are blocked by the file tool hook. The external session ledger is never writable in either mode. Run `/tract-status` to inspect the mode, seal and current drift.
 
 ## Verify implementation changes
 
@@ -43,7 +43,7 @@ The Agent may call the `tract_verify` tool repeatedly in implementation mode. Th
 2. `TRACT_RUN_CMD`
 3. no automatic project-language guess
 
-The workload receives `TRACT_EVIDENCE_DIR`, `TRACT_EVIDENCE`, `TRACT_EVIDENCE_OUT` and `TRACT_EVIDENCE_PATH`. It must write fresh JSONL evidence under that directory. Verification rechecks the Manifest Seal before the workload and after it finishes. Any missing seal or protected-surface drift returns the Harness-owned `FAIL_CLOSE` result and does not run Tract. The failed evidence directory is retained.
+The workload receives `TRACT_EVIDENCE_DIR`, `TRACT_EVIDENCE`, `TRACT_EVIDENCE_OUT` and `TRACT_EVIDENCE_PATH`. It must write fresh JSONL evidence under that directory. Verification rechecks the Manifest Seal before the workload and after it finishes, including when the workload times out, is cancelled or fails to spawn. Any missing seal or protected-surface drift returns the Harness-owned `FAIL_CLOSE` result and does not run Tract. The failed evidence directory is retained.
 
 Other failure results retain the directory too, including workload errors, invalid/empty JSONL, Tract `FAIL`, `INSUF` and configuration errors. Only workload exit code 0 together with Tract exit code 0 removes the temporary evidence directory.
 

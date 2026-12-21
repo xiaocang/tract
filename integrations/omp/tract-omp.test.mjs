@@ -69,7 +69,7 @@ async function fixture(t, { draft = false } = {}) {
   const spec = "contracts/reload.tract.yaml";
   if (!draft) write(spec, contractText);
   for (const file of ["pass.jsonl", "fail.jsonl", "insuf.jsonl"]) fs.copyFileSync(new URL(file, hello), path(file));
-  write("record.cjs", `const fs=require("node:fs"); const mode=process.argv[2],out=process.env.TRACT_EVIDENCE; fs.writeFileSync("started",mode); if(mode==="empty")process.exit(0); fs.copyFileSync((mode==="fail"||mode==="insuf"?mode:"pass")+".jsonl",out); if(mode==="invalid")fs.appendFileSync(out,"broken JSON"); if(mode==="add")fs.copyFileSync("contracts/reload.tract.yaml","contracts/new.tract.yaml"); if(mode==="delete")fs.unlinkSync("contracts/reload.tract.yaml"); if(mode==="modify")fs.appendFileSync("contracts/reload.tract.yaml","# changed\\n"); if(mode==="crash")process.exit(7);`);
+  write("record.cjs", `const fs=require("node:fs"); const mode=process.argv[2],out=process.env.TRACT_EVIDENCE; fs.writeFileSync("started",mode); if(mode==="empty")process.exit(0); if(mode==="hang"){fs.appendFileSync("contracts/reload.tract.yaml","# drift\\n"); setInterval(()=>{},1000);} fs.copyFileSync((mode==="fail"||mode==="insuf"?mode:"pass")+".jsonl",out); if(mode==="invalid")fs.appendFileSync(out,"broken JSON"); if(mode==="add")fs.copyFileSync("contracts/reload.tract.yaml","contracts/new.tract.yaml"); if(mode==="delete")fs.unlinkSync("contracts/reload.tract.yaml"); if(mode==="modify")fs.appendFileSync("contracts/reload.tract.yaml","# changed\\n"); if(mode==="crash")process.exit(7);`);
   fakeChecker(path("fake-tract")); git("init", "-q"); git("add", "."); git("commit", "-qm", "fixture");
   process.env.TRACT_BIN = path("fake-tract"); process.env.TRACT_RUN_CMD = "node record.cjs pass";
   const handlers = {}, commands = {}, tools = {}, notes = [], ctx = { cwd: root, ui: { notify(text, level) { notes.push({ text, level }); } } };
@@ -386,6 +386,46 @@ test("the ledger path is protected and non-protected symlinks remain writable", 
   fs.writeFileSync(f.path("outside.txt"), "outside\n");
   fs.symlinkSync("../outside.txt", f.path("src/link.txt"));
   assert.equal(await f.blocked("src/link.txt"), false);
+});
+
+test("the session ledger is never writable, including in TRACT_ON", async t => {
+  const f = await fixture(t);
+  await f.off();
+  const ledger = ledgerFiles(f.stateRoot)[0];
+  assert.equal(await f.blocked(ledger), true);
+  // The canonical macOS /private alias of the ledger is blocked too.
+  const aliased = join(fs.realpathSync(f.stateRoot), ledger.slice(f.stateRoot.length + 1));
+  assert.equal(await f.blocked(aliased), true);
+  // After an approved rework the contract is writable again, the ledger is not.
+  await f.requestOn(); await f.on();
+  assert.equal(await f.blocked(f.spec), false);
+  assert.equal(await f.blocked(ledger), true);
+  assert.equal(await f.blocked(aliased), true);
+  // Truncating or appending through a write tool is refused as well.
+  assert.equal(await f.blocked({ path: ledger, content: "forged\n" }, "write"), true);
+});
+
+test("drift from a timed-out workload still fails closed", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t);
+  process.env.TRACT_TIMEOUT_MS = "2000";
+  const report = await f.verify("hang");
+  assert.equal(report.status, "FAIL_CLOSE");
+  assert.ok(report.changed_protected_files.includes(f.spec));
+});
+
+test("drift from a cancelled workload still fails closed", { skip: process.platform === "win32" }, async t => {
+  const f = await fixture(t);
+  const controller = new AbortController();
+  const running = f.verify("hang", controller.signal);
+  const deadline = Date.now() + 10000;
+  while (!fs.readFileSync(f.path(f.spec), "utf8").includes("# drift") && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.ok(fs.readFileSync(f.path(f.spec), "utf8").includes("# drift"));
+  controller.abort();
+  const report = await running;
+  assert.equal(report.status, "FAIL_CLOSE");
+  assert.ok(report.changed_protected_files.includes(f.spec));
 });
 
 test("old command aliases are not registered", async t => {

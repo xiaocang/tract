@@ -380,12 +380,19 @@ function protectedTarget(s: State, path: string): boolean {
   // the contract directory or is a plain *.yaml file.
   return s.behaviorRefs().targets.has(path);
 }
-function protectedWrite(s: State, cwd: string, raw: string) {
+function writePaths(cwd: string, raw: string): string[] {
   const p = resolve(cwd, raw.startsWith("@") ? raw.slice(1) : raw);
   const paths = new Set([p]);
   try { paths.add(canonical(p)); } catch { /* invalid path is handled by the caller */ }
-  for (const path of paths) if (protectedTarget(s, path)) return true;
-  return false;
+  return [...paths];
+}
+function protectedWrite(s: State, cwd: string, raw: string) {
+  return writePaths(cwd, raw).some(path => protectedTarget(s, path));
+}
+function ledgerWrite(s: State, cwd: string, raw: string) {
+  const ledger = new Set([s.ledgerPath]);
+  try { ledger.add(canonical(s.ledgerPath)); } catch { /* compared against the resolved target */ }
+  return writePaths(cwd, raw).some(path => ledger.has(path));
 }
 
 type Diagnostic = { code: string; message?: string; scope_id?: string; trace_id?: string; event?: string; path?: string[]; expr?: string };
@@ -545,12 +552,20 @@ async function verify(s: State, cmd: string | undefined, signal?: AbortSignal) {
     mkdirSync(dir, { mode: 0o700 });
     info.evidence_dir = dir;
     phase = "workload";
-    const work = await run(s.root, workload, [], {
-      shell: true, tail: true, signal, env: {
-        ...process.env, TRACT_EVIDENCE: path, TRACT_EVIDENCE_DIR: dir,
-        TRACT_EVIDENCE_OUT: path, TRACT_EVIDENCE_PATH: path,
-      },
-    });
+    let work: Result;
+    try {
+      work = await run(s.root, workload, [], {
+        shell: true, tail: true, signal, env: {
+          ...process.env, TRACT_EVIDENCE: path, TRACT_EVIDENCE_DIR: dir,
+          TRACT_EVIDENCE_OUT: path, TRACT_EVIDENCE_PATH: path,
+        },
+      });
+    } catch (e) {
+      // A workload that timed out, was cancelled or failed to spawn may still have
+      // changed the protected surface; drift takes priority over its error.
+      checkGuard(s);
+      throw e;
+    }
     info.workload_exit_code = work.rc;
     if (work.rc) info.workload_tail = tail(work.out + "\n" + work.err);
     checkGuard(s);
@@ -787,6 +802,7 @@ export default function tractOmp(pi: ExtensionAPI) {
       if (!rawTargets.length) return { block: true, reason: "[tract] Cannot determine the write target, so the harness fails closed." };
       for (const raw of rawTargets) {
         const p = resolve(ctx.cwd, raw.startsWith("@") ? raw.slice(1) : raw);
+        if (ledgerWrite(s, ctx.cwd, raw)) return { block: true, reason: "[tract] The session ledger is never writable." };
         const isProtected = protectedWrite(s, ctx.cwd, raw);
         try {
           if (isProtected && followsSymlink(ctx.cwd, p)) return { block: true, reason: "[tract] Symlinked write paths are rejected on the protected surface." };
