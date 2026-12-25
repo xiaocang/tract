@@ -1,9 +1,86 @@
 # Contract authoring patterns
 
-Two choices come up in every new contract: whether one observation is one event or several, and
-what belongs in a dialect. Both have a default that keeps failures readable.
+## Boundaries and anti-patterns
 
-## One event with several fields, or one event per field
+Tract verifies **runtime behavior invariants** that survive refactoring: ordering, prohibitions,
+async lineage, side effects, and cross-boundary value preservation. It does not replace unit tests.
+
+| Concern | Where it belongs | Why |
+| --- | --- | --- |
+| Input/output fixture matrices (`expected == actual`, case lists) | **Native unit tests** (`go test`, Jest, pytest, xUnit) | Test runners already iterate tables exhaustively and enforce strict typed equality without duplicating case IDs into YAML. |
+| Cross-step behavior invariants (`precedes`, `forbids`, `preserve`, `count`, `on_error`, `async_from`) | **`.tract.yaml` contract** | Contracts stay decoupled from test structure and implementation details (N:M), and separate violations (`FAIL`) from missing coverage (`INSUF`). |
+
+Keep the recorder simple: **record raw facts at the behavior boundary, and never silently coerce
+types.**
+
+### Anti-pattern 1: Table-driven fixture comparison in YAML
+
+**Symptom:** A contract named "every fixture call matches" compares `expected` and `observed`
+payloads from a fixture table, using `count >= N` or duplicating fixture IDs in YAML to ensure no
+case was dropped.
+
+**Why it fails:** Duplicating a test's fixture list into `.tract.yaml` turns an N:M behavior contract
+into a 1:1 mirror of one test file. Every renamed or added fixture breaks the contract, while native
+table-driven assertions (`reflect.DeepEqual`, `strictEqual`, `assert ==`) already guarantee
+exhaustive iteration and strict type checks for free.
+
+**Do instead:** Keep the fixture table and I/O equality assertions in the unit test. Write a
+`.tract.yaml` contract only for the behavioral rules exercised during those calls: for example,
+that a cache hit forbids a provider request, or a no-op save preserves file bytes and `mtime`.
+
+### Anti-pattern 2: Producer-computed verdicts
+
+**Symptom:** The test or recorder computes a pass/fail boolean such as `request_matches: true` and
+emits it as an event field, while the contract only checks
+`assert: "field(call, request_matches) == true"`.
+
+**Why it fails:** The producer becomes its own judge. Tract cannot detect a broken comparison or a
+vacuous check if the verdict was pre-computed before reaching the evidence stream.
+
+**Do instead:** Emit the raw boundary facts (actual values, state transitions, or booleans returned
+by the application itself) and let the contract express the invariant (`preserve`, `assert`,
+`count`).
+
+### Anti-pattern 3: Silent type coercion in the recorder
+
+**Symptom:** Instrumentation normalizes values before writing JSONL (for example,
+`Number(value ?? 0)` or `value || ""`).
+
+**Why it fails:** Coercion collapses absent fields, explicit `null`, `0`, `false`, `""`, and
+numeric strings like `"42"` into fewer cases than the application actually produced. This violates
+`tract-evidence/0.1` value fidelity and can turn a real `FAIL` or `INSUF` into a silent `PASS`.
+
+**Do instead:** Serialize boundary values as observed:
+
+- Omit keys that are absent; write JSON `null` only for explicit nulls.
+- Preserve native JSON types (`42` vs. `"42"`, `false` vs. `null`).
+
+### Tip: Guarding conditional dispatch without new syntax
+
+If a contract dispatches `rules` on a discriminator event (such as `request.mode`), a scope that
+drops that event can slip past conditional `when` branches while sibling scopes keep the contract
+green. Guard it with existing unconditional invariants on the scope:
+
+```yaml
+invariants:
+  - id: require_single_mode
+    count: request.mode
+    bound: "== 1"
+  - id: known_mode_only
+    assert: "field(request.mode, kind) in ['accept', 'reject']"
+```
+
+The first invariant fails a scope that never recorded the discriminator; the second fails one whose
+discriminator is outside the dispatch table. Both use primitives the checker already has, so no new
+syntax is needed.
+
+## Choosing an event shape and a dialect
+
+Two choices come up in every new contract: whether one observation is one event or several
+(including one event per sample), and what belongs in a dialect. Both have a default that keeps
+failures readable.
+
+### One event with several fields, or one event per field
 
 The rule `preserve` compares the named top-level keys of two events' data, so it works on one event
 per side. Writing each field as its own event and comparing them with `facts` and `assert` also
@@ -63,7 +140,7 @@ two points. Split the events when the fields are produced by different code path
 carries its own timestamp, because then a single event would claim the fields were read together
 when they were not.
 
-## Measured samples across a run
+### Measured samples across a run
 
 A UI check seldom observes one value. It opens a window, streams frames, and asks whether a
 measurement stayed inside a bound the whole time. One event per sample keeps the raw measurement in
@@ -116,7 +193,7 @@ provenance nobody can check, the contract no longer says what was measured, and 
 aggregation is indistinguishable from a healthy run. Record one event per sample and let the
 contract read the extremes.
 
-## What belongs in a dialect
+### What belongs in a dialect
 
 A dialect carries a domain constant: event names, timing and anchor conventions, or a combination of
 primitives that spells out a convention once. `dialects/service.yaml` fixes the worker request and
