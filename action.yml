@@ -1,22 +1,26 @@
 name: Tract Check
 author: xiaocang
-description: Check recorded program behavior against a tract contract.
+description: Verify runtime business rules against YAML contracts in CI. Catches broken rules (FAIL) and missing evidence (INSUF).
 branding:
   icon: check-circle
   color: green
 inputs:
   contract:
-    description: Path to the tract contract YAML, relative to the caller workspace.
+    description: Path or glob pattern (e.g. contracts/*.tract.yaml) for tract contract YAML file(s), relative to the caller workspace.
     required: true
   evidence:
-    description: Path to the JSON Lines evidence, relative to the caller workspace.
+    description: Path or glob pattern (e.g. evidence/*.jsonl) for JSON Lines evidence file(s), relative to the caller workspace.
     required: true
   dialect-dir:
     description: Optional directory of external dialect YAML files, relative to the caller workspace. Passed as --dialect-dir.
     required: false
     default: ''
   svg:
-    description: Optional path for the report SVG, relative to the caller workspace. Passed as --svg, so it can be uploaded as an artifact.
+    description: Optional path for the single-contract report SVG, relative to the caller workspace. Passed as --svg, so it can be uploaded as an artifact.
+    required: false
+    default: ''
+  svg-dir:
+    description: Optional directory for per-pair report SVGs and manifest.json in batch mode. Passed as --svg-dir.
     required: false
     default: ''
   format:
@@ -71,6 +75,7 @@ runs:
         TRACT_EVIDENCE: ${{ inputs.evidence }}
         TRACT_DIALECT_DIR: ${{ inputs.dialect-dir }}
         TRACT_SVG: ${{ inputs.svg }}
+        TRACT_SVG_DIR: ${{ inputs.svg-dir }}
         TRACT_FORMAT: ${{ inputs.format }}
         TRACT_EXPECT_EXIT_CODE: ${{ inputs.expect-exit-code }}
         TRACT_EXPECT_STDERR: ${{ inputs.expect-stderr }}
@@ -79,22 +84,52 @@ runs:
         TRACT_DOWNLOADED_BINARY: ${{ steps.prepare.outputs.binary }}
       run: |
         set -euo pipefail
+        shopt -s globstar 2>/dev/null || true
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
-        # The CLI accepts several evidence paths but this input carries one string.
-        # Two paths arrive as a single name that does not exist, tract exits 3, and
-        # an expected exit code of 3 reports success for a check that read nothing.
-        # A genuinely missing file keeps its old behaviour, so negative controls that
-        # point at one absent path still work.
-        if [ ! -f "$TRACT_EVIDENCE" ]; then
+        expand_glob() {
+          local label=$1 raw=$2
+          expanded_files=()
+          if [[ "$raw" == *[*?\[]* ]]; then
+            while IFS= read -r path; do
+              [ -f "$path" ] && expanded_files+=("$path")
+            done < <(compgen -G "$raw" | LC_ALL=C sort || true)
+            if [ ${#expanded_files[@]} -eq 0 ]; then
+              echo "::error::no $label files matched: $raw" >&2
+              exit 3
+            fi
+          else
+            expanded_files=("$raw")
+          fi
+        }
+        # The single-file evidence input rejects space-separated literal paths so a
+        # misconfigured input never silently succeeds with expect-exit-code: '3'.
+        # A genuinely missing single path keeps its old behaviour for negative controls.
+        if [[ "$TRACT_EVIDENCE" != *[*?\[]* ]] && [ ! -f "$TRACT_EVIDENCE" ]; then
           found=false
           # Word splitting is intended: it is how several paths are told apart.
           for candidate in $TRACT_EVIDENCE; do
             if [ -f "$candidate" ]; then found=true; break; fi
           done
           if [ "$found" = true ]; then
-            echo "::error::evidence '$TRACT_EVIDENCE' contains several paths; this action takes exactly one evidence file" >&2
+            echo "::error::evidence '$TRACT_EVIDENCE' contains several paths; use a glob pattern (e.g. evidence/*.jsonl) for multiple evidence files" >&2
             exit 3
           fi
+        fi
+        expand_glob contract "$TRACT_CONTRACT"
+        contract_files=("${expanded_files[@]}")
+        expand_glob evidence "$TRACT_EVIDENCE"
+        evidence_files=("${expanded_files[@]}")
+        if [ -n "$TRACT_SVG" ] && [ -n "$TRACT_SVG_DIR" ]; then
+          echo "::error::svg and svg-dir cannot be used together" >&2
+          exit 3
+        fi
+        use_batch=false
+        if [ ${#contract_files[@]} -gt 1 ] || [ ${#evidence_files[@]} -gt 1 ] || [ -n "$TRACT_SVG_DIR" ]; then
+          use_batch=true
+        fi
+        if [ "$use_batch" = true ] && [ -n "$TRACT_SVG" ]; then
+          echo "::error::svg writes a single file; use svg-dir when checking multiple contracts or evidence files" >&2
+          exit 3
         fi
         work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
         trap 'rm -rf -- "$work"' EXIT
@@ -103,9 +138,16 @@ runs:
         else
           bash "$TRACT_ACTION_ROOT/scripts/build-tract.sh" "$work/tract"
         fi
-        args=(check "$TRACT_CONTRACT" "$TRACT_EVIDENCE")
+        if [ "$use_batch" = true ]; then
+          args=(check)
+          for path in "${contract_files[@]}"; do args+=(--contract "$path"); done
+          for path in "${evidence_files[@]}"; do args+=(--evidence "$path"); done
+          if [ -n "$TRACT_SVG_DIR" ]; then args+=(--svg-dir "$TRACT_SVG_DIR"); fi
+        else
+          args=(check "${contract_files[0]}" "${evidence_files[0]}")
+          if [ -n "$TRACT_SVG" ]; then args+=(--svg "$TRACT_SVG"); fi
+        fi
         if [ -n "$TRACT_DIALECT_DIR" ]; then args+=(--dialect-dir "$TRACT_DIALECT_DIR"); fi
-        if [ -n "$TRACT_SVG" ]; then args+=(--svg "$TRACT_SVG"); fi
         case "$TRACT_SRC_HYGIENE" in ''|portable|strict) ;; *) echo "::error::src-hygiene must be portable or strict" >&2; exit 3 ;; esac
         if [ -n "$TRACT_SRC_HYGIENE" ]; then args+=(--src-hygiene "$TRACT_SRC_HYGIENE"); fi
         case "$TRACT_FORMAT" in text|json) ;; *) echo "::error::format must be text or json" >&2; exit 3 ;; esac

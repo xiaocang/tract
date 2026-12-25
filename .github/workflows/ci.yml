@@ -112,6 +112,15 @@ jobs:
         with:
           contract: examples/self-check/contracts/lint-cli.tract.yaml
           evidence: examples/self-check/evidence/lint.jsonl
+      - name: Check all self-check contracts via glob
+        uses: ./
+        with:
+          contract: examples/self-check/contracts/*.tract.yaml
+          evidence: examples/self-check/evidence/*.jsonl
+          dialect-dir: examples/self-check/dialects
+          svg-dir: ${{ runner.temp }}/self-check-svgs
+      - name: Require the batch SVG manifest to be written
+        run: test -s "$RUNNER_TEMP/self-check-svgs/manifest.json"
       - name: Require the SVG output to be written
         run: test -s "$RUNNER_TEMP/self-check.svg"
       - uses: ./lint
