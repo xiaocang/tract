@@ -120,7 +120,8 @@ go install github.com/xiaocang/tract/cmd/tract@latest
 tract check contracts/order.tract.yaml evidence.jsonl
 tract check contracts/order.tract.yaml evidence.jsonl --svg report.svg
 tract check contracts/order.tract.yaml evidence.jsonl --explain   # inspect rule dependencies
-tract coverage contracts/order.tract.yaml evidence.jsonl          # measure behavior coverage
+tract coverage --behavior contracts/order.behavior.yaml \
+  --contract contracts/order.tract.yaml --evidence evidence.jsonl # measure behavior coverage
 ```
 
 ## Visual reports
