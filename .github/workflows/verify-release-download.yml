@@ -24,7 +24,7 @@ jobs:
 
       - name: Run the published action as a consumer
         id: tract
-        uses: xiaocang/tract@v1.2.0
+        uses: xiaocang/tract@v1.3.3
         with:
           contract: examples/hello/hello.tract.yaml
           evidence: examples/hello/pass.jsonl

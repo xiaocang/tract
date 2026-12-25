@@ -1,158 +1,143 @@
 # tract
 
-tract is a language-independent tool that checks recorded behavior against
-YAML contracts, helping coding agents catch broken business rules and identify
-where they need more evidence.
+**Verify runtime business rules against language-independent YAML contracts.**
+
+tract checks recorded execution evidence from your existing tests against behavioral rules that must hold across refactors and AI-assisted changes—in CI or locally.
 
 ```text
-Existing tests ──▶ evidence.jsonl ──▶ tract check ──▶ PASS  (0)
-                                                  ├──▶ FAIL  (1) ──▶ fix the behavior
-                                                  └──▶ INSUF (2) ──▶ gather more evidence
+Existing tests (+ generic recorder) ──▶ evidence.jsonl ──▶ tract check ──▶ PASS  (0)
+                                                                       ├──▶ FAIL  (1) ──▶ fix the behavior
+                                                                       └──▶ INSUF (2) ──▶ gather more evidence
 ```
 
-`INSUF` means the evidence cannot establish a verdict. A test may need another
-case, or the recording may need a missing event or close record.
+Unlike normal assertions that only pass or fail, **`INSUF`** tells you when the evidence is missing or incomplete (for example, a branch was never exercised or a scope never closed), instead of letting a gap silently pass.
 
-## What tract is not
+## When to use tract
 
-| Misconception | What tract does |
-| --- | --- |
-| A replacement for unit tests | Tests provide inputs, mocks, and execution. tract checks the recorded behavior against rules that should remain true across changes. |
-| A check tied to class or function names | Contracts describe events and their relationships. Internal refactoring can leave a contract unchanged when the recorded behavior stays compatible. |
-| A specific instrumentation tool | tract reads `tract-evidence/0.1` records. An SDK, an OpenTelemetry adapter, or a log converter can produce them; tract does not collect evidence itself. |
+### Good fit
 
-> **Early proof of concept:** tract implements part of `tract/0.1` and
-> `tract-evidence/0.1`. The complete protocol has not yet been validated, and
-> the formats and behavior may change.
+- **Cross-step business rules & side effects** — ordering (`precedes`), prohibitions (`forbids`, e.g., *a cache hit must never call upstream*), retry limits, value preservation across steps (`preserve`), and preventing error/secret leaks.
+- **Refactor-safe & coding-agent guardrails** — contracts check runtime events rather than class or function names, so internal refactors don't break contracts while broken rules (`FAIL`) and missing test cases (`INSUF`) are caught automatically.
+- **Any language or stack** — tract only reads JSON Lines evidence. Use a starter emitter (Go, Python, TypeScript, C#, Lua), an OpenTelemetry adapter, or a log converter.
 
-## Quick start
+### Keep in native unit tests
 
-Install Go 1.23 or later and install the CLI:
+- **Input/output fixture tables & exact equality** (`expected == actual`) — native test runners (`go test`, Jest, pytest, xUnit) already handle table-driven assertions better.
+- **Pure function unit tests** — if a single function's return value is all you need to check, write a unit test.
+- **Pre-computed verdicts** — don't emit `passed: true` from your test; emit raw boundary facts and let the YAML contract decide.
+
+See [Contract authoring patterns](docs/patterns.md#boundaries-and-anti-patterns) for concrete examples.
+
+## How it works (3 steps)
+
+### 1. Wrap your existing tests with a generic recorder
+
+You don't need to write separate tract-only tests. Wrap your existing test suite (via test-runner hooks, a shared test harness, boundary middleware/test doubles, or an OpenTelemetry/log adapter) with a thin generic recorder that writes raw boundary events to `$TRACT_EVIDENCE` when set, and stays a no-op otherwise.
+
+```ts
+// Shared test harness / hook wrapping existing tests (not a standalone tract test)
+export function withOrderRecorder(run: () => Promise<void>) {
+  return tract.scope("order.process", async emit => {
+    onCatalogLookup(item => emit("order.line", { sku: item.sku, catalog_found: item.found }));
+    onPaymentAttempt(res => emit("payment.attempt", { status: res.status }));
+    onOrderRejected(err => emit("order.rejected", { reason: err.code }));
+    await run();
+  });
+}
+```
+
+Single-file, zero-dependency starter emitters for **Go, Python, TypeScript, C#, and Lua** are in [`examples/emitters`](examples/emitters/README.md) to help you build that recorder.
+
+### 2. Write a YAML contract
+
+Describe the behavioral rules that must hold for that scope (excerpt from [`examples/order.tract.yaml`](examples/order.tract.yaml)):
+
+```yaml
+spec: tract/0.1
+scope: order.process
+rules:
+  - id: reject_unknown_item
+    when: "any(order.line, !it.data.catalog_found)"
+    requires: [order.rejected]
+    forbids: [payment.attempt]
+invariants:
+  - id: retry_transient_charge_once
+    when: "any(payment.attempt, it.data.status == 503)"
+    assert: "!any(payment.attempt, it.data.status == 503 && followed_by(payment.attempt, 2))"
+  - id: hide_provider_errors
+    when: "any(payment.attempt, it.err != null)"
+    assert: "!any(payment.attempt, it.err != null && it.err.message != '' && contains(field(order.response, body), it.err.message))"
+```
+
+### 3. Run in GitHub Actions (or locally)
+
+#### GitHub Actions
+
+Run your tests to produce `evidence.jsonl`, then check it with `xiaocang/tract`:
+
+```yaml
+- name: Run tests and record evidence
+  env:
+    TRACT_EVIDENCE: evidence.jsonl
+  run: npm test # or go test, pytest, dotnet test, etc.
+
+- name: Check behavior contracts
+  uses: xiaocang/tract@v1.3.3
+  with:
+    contract: contracts/*.tract.yaml # single path or glob pattern
+    evidence: evidence.jsonl         # single path or glob pattern (e.g. evidence/*.jsonl)
+    svg-dir: ${{ runner.temp }}/tract-reports # optional visual reports (use `svg` for a single contract)
+```
+
+> **Tip:** Pin an exact release tag (e.g., `@v1.3.3`) to download the verified prebuilt binary. Moving tags like `@v1` build from source and require Go on the runner.
+
+Each run automatically writes a verdict summary (pass/fail/insuf counts, failed rule IDs, and unclosed scopes) to the **GitHub Actions Step Summary**.
+
+**Action inputs**
+
+| Input | Required | Description |
+| --- | --- | --- |
+| `contract` | Yes | Path or glob pattern (e.g., `contracts/*.tract.yaml`) for `.tract.yaml` contract(s). Recursive `**` needs bash 4+ (not the macOS system bash). |
+| `evidence` | Yes | Path or glob pattern (e.g., `evidence/*.jsonl`) for recorded `.jsonl` evidence file(s). |
+| `svg` | No | Output path for an interactive SVG report when checking a single contract and evidence file. |
+| `svg-dir` | No | Output directory for per-pair SVG reports and `manifest.json` when checking multiple contracts/evidence files. |
+| `dialect-dir` | No | Directory of reusable dialect YAML files. |
+| `format` | No | Log output format: `text` (default) or `json`. |
+| `src-hygiene` | No | Gate evidence source paths before checking: `portable` or `strict`. |
+| `expect-exit-code` | No | Expect a specific exit code (`0`–`3`), useful for negative-control tests. |
+
+**Action outputs:** `verdict` (`PASS`, `FAIL`, `INSUF`, or `ERROR`) and `exit-code` (`0`, `1`, `2`, or `3`). See [CI & contract linting](docs/ci.md) for all options (`expect-stderr`, `runner-path`, and `xiaocang/tract/lint`).
+
+#### Local CLI
+
+Install with Go 1.23+ (or download a prebuilt binary from [Releases](https://github.com/xiaocang/tract/releases)):
 
 ```sh
 go install github.com/xiaocang/tract/cmd/tract@latest
 ```
 
-Run `tract -version` to print the version embedded in a release binary.
-Locally built binaries, including those installed with `go install`, report `dev`.
-
-To run the included examples, clone the repository and build a local binary:
-
 ```sh
-git clone https://github.com/xiaocang/tract.git
-cd tract
-go build -o tract ./cmd/tract
+tract check contracts/order.tract.yaml evidence.jsonl
+tract check contracts/order.tract.yaml evidence.jsonl --svg report.svg
+tract check contracts/order.tract.yaml evidence.jsonl --explain   # inspect rule dependencies
+tract coverage --behavior contracts/order.behavior.yaml \
+  --contract contracts/order.tract.yaml --evidence evidence.jsonl # measure behavior coverage
 ```
 
-Run these three examples without changing any application code. The contract
-checks one tract behavior: a run reporting `PASS` must exit with code 0.
-Each sample provides different evidence:
+## Visual reports
 
-![Illustrative view of the Hello World evidence and verdicts](examples/hello/graph-preview.svg)
+Pass `--svg report.svg` (or the `svg` action input) to generate a standalone interactive SVG showing execution traces and rule verdicts (`PASS`, `FAIL`, `INSUF`)—open it in a browser to search, zoom, and inspect events.
 
-This illustration shows the sample recordings. Each row is a separate recording;
-missing blocks are annotations rather than recorded events.
+![Illustrative view of tract evidence and verdicts](examples/hello/graph-preview.svg)
 
-Generate an SVG from one or more evidence files:
+## Documentation
 
-```sh
-./tract graph examples/hello/pass.jsonl examples/hello/fail.jsonl examples/hello/insuf.jsonl -o graph.svg
-./tract check examples/hello/hello.tract.yaml examples/hello/fail.jsonl --svg report.svg
-```
+- [Contract authoring patterns](docs/patterns.md) — boundaries, anti-patterns, and event modeling
+- [Recording evidence from tests](examples/emitters/README.md) — copy-pasteable emitters for Go, Python, TypeScript, C#, and Lua
+- [CI actions and contract linting](docs/ci.md) — full action reference, negative controls, and dry-run validation
+- [Copy-ready coding agent workflow](prompts/agent-workflow.md) — using tract with coding agents
+- [Contract specification](docs/spec.md) — full YAML syntax, expressions, dialects, and coverage
+- [Evidence JSONL protocol](docs/evidence-protocol.md) — wire format for custom producers
+- [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
 
-Each file has its own icicle graph. Read from a scope root down its recorded
-parent chains. Each scope contributes one unit of width, divided equally among
-siblings before frames with the same name and kind are merged. Blank space
-below a frame shows the share of paths that ended there. Dashed amber outlines
-identify frames that include an incomplete scope.
-In check graphs, hue shows the most severe visible scope verdict. The shade
-gets stronger as the fraction of scopes with that verdict grows. A deep red
-frame with white text marks an observed forbidden event. Unrated branches
-use stable blue-gray shades derived from the event name.
-
-Open an SVG in a browser for interactive event and stack views. Search with
-`/`, reset with `Esc`, and select a frame to zoom into it. See
-[dialects and sugar](docs/spec.md#33-dialects-and-sugar) for contract helpers.
-
-```text
-$ ./tract check examples/hello/hello.tract.yaml examples/hello/pass.jsonl
-PASS pass_exits_zero: 1 matching subtree(s) satisfied the branch
-missing_closure: 0
-$ echo $?
-0
-
-$ ./tract check examples/hello/hello.tract.yaml examples/hello/fail.jsonl
-FAIL pass_exits_zero: scope hello_run: required event "exit.zero" never appeared
-missing_closure: 0
-$ echo $?
-1
-
-$ ./tract check examples/hello/hello.tract.yaml examples/hello/insuf.jsonl
-INSUF pass_exits_zero: scope hello_run: required event "exit.zero" never appeared; scope hello_run emitted 2 events but has no close record
-scope hello_run has 2 events but no close record
-hint: check that the evidence producer emits a close record when each scope finishes
-missing_closure: 1
-$ echo $?
-2
-```
-
-The samples are static demonstration data. The Go tests also execute the CLI
-and check recorded verdicts and exit codes.
-
-## Diagnose and measure behavior
-
-Use `tract check --explain` to inspect dependencies, and `tract coverage` to
-measure behavior coverage. See the [specification](docs/spec.md#behavior-coverage)
-for details and batch checks.
-
-## Check a real rule
-
-This contract checks tract's own behavior: when a run reports `PASS`, it must
-also record an exit code of zero. The three example recordings above show a
-satisfied rule, a violation, and a run whose evidence cannot prove the result.
-
-```yaml
-# yaml-language-server: $schema=../../schema/tract-0.1.schema.json
-spec: tract/0.1
-scope: tract.run
-rules:
-  - id: pass_exits_zero
-    when: "verdict.status == 'PASS'"
-    requires: [exit.zero]
-```
-
-The schema enables completion and structural diagnostics in compatible YAML
-editors. Adjust the path to match your contract's location. tract checks expression
-syntax and semantics when it reads the contract.
-
-## Use it in CI
-
-A workflow step runs the composite action with a contract and a recorded
-evidence file:
-
-```yaml
-- uses: xiaocang/tract@vX.Y.Z
-  with:
-    contract: path/to/contract.tract.yaml
-    evidence: path/to/evidence.jsonl
-```
-
-Replace `vX.Y.Z` with the exact release you pin. **Pin an exact release tag to
-use the prebuilt binary**: the moving `@v1` tag, branch refs, and local paths
-build from source instead, which needs Go on the runner and is slower. See
-[CI actions and contract linting](docs/ci.md) for inputs, outputs, and the
-verification rules.
-
-## Learn more
-
-- [Copy-ready coding agent workflow](prompts/agent-workflow.md)
-- [Contract specification and verdicts](docs/spec.md)
-- [Authoring patterns](docs/patterns.md): one event with several fields or one per field, and what belongs in a dialect
-- [Evidence JSONL protocol](docs/evidence-protocol.md)
-- [Recording evidence from a test](examples/emitters/README.md) (Go, Python, TypeScript, C#, Lua)
-- [CI actions and contract linting](docs/ci.md)
-- [Contributing](CONTRIBUTING.md) and [MIT license](LICENSE)
-
-The checker groups events by exact `scope_id`; parent scopes do not see nested
-scope events. The `examples/emitters` files are starting points, not a supported
-SDK, and the self-check is not a complete protocol conformance suite.
+> **Status:** Early proof of concept (`tract/0.1` and `tract-evidence/0.1`). Formats and behavior may evolve.

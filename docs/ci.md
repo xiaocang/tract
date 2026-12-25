@@ -24,7 +24,8 @@ Optional inputs mirror the CLI flags:
 | Input | Passed as | Use |
 | --- | --- | --- |
 | `dialect-dir` | `--dialect-dir` | Load or override dialects from your repository. |
-| `svg` | `--svg` | Write the report SVG, for example to upload as a build artifact. |
+| `svg` | `--svg` | Write a single-contract report SVG, for example to upload as a build artifact. |
+| `svg-dir` | `--svg-dir` | Write per-pair report SVGs and `manifest.json` in batch mode (when `contract` or `evidence` matches multiple files). |
 | `format` | `--format` | Choose `text` (default) or `json` for the action log. |
 | `expect-exit-code` | | Require a particular check exit code, from `0` to `3`. |
 | `expect-stderr` | | Require a single-line, literal, case-sensitive substring in the check's standard error. |
@@ -124,9 +125,11 @@ JSON verdicts also contain structured `diagnostics` with a reason code and
 available location fields; consumers should use these fields rather than parse
 the human-readable reason.
 
-For multi-contract checks or behavior coverage, invoke the CLI directly. The
-root composite action above accepts one contract and one evidence path per
-step; its inputs do not expose batch checking or coverage:
+Both `contract` and `evidence` accept either a single path or a glob pattern
+(such as `contracts/*.tract.yaml` and `evidence/*.jsonl`). When a pattern
+matches multiple files (or when `svg-dir` is set), the action runs batch mode
+(`--contract` / `--evidence` / `--svg-dir`). For behavior coverage, invoke the
+CLI directly:
 
 ```sh
 tract check --contract examples/order.tract.yaml \

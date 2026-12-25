@@ -55,6 +55,8 @@ jobs:
         run: node --test internal/graph/script_test.cjs
       - name: Check release selection and verification
         run: bash scripts/prepare-action-tract.test.sh
+      - name: Check action input handling
+        run: bash scripts/action-inputs.test.sh
 
   action:
     runs-on: ubuntu-latest
@@ -112,6 +114,15 @@ jobs:
         with:
           contract: examples/self-check/contracts/lint-cli.tract.yaml
           evidence: examples/self-check/evidence/lint.jsonl
+      - name: Check all self-check contracts via glob
+        uses: ./
+        with:
+          contract: examples/self-check/contracts/*.tract.yaml
+          evidence: examples/self-check/evidence/*.jsonl
+          dialect-dir: examples/self-check/dialects
+          svg-dir: ${{ runner.temp }}/self-check-svgs
+      - name: Require the batch SVG manifest to be written
+        run: test -s "$RUNNER_TEMP/self-check-svgs/manifest.json"
       - name: Require the SVG output to be written
         run: test -s "$RUNNER_TEMP/self-check.svg"
       - uses: ./lint
