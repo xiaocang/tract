@@ -55,6 +55,8 @@ jobs:
         run: node --test internal/graph/script_test.cjs
       - name: Check release selection and verification
         run: bash scripts/prepare-action-tract.test.sh
+      - name: Check action input handling
+        run: bash scripts/action-inputs.test.sh
 
   action:
     runs-on: ubuntu-latest

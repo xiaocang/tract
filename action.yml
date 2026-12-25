@@ -6,10 +6,10 @@ branding:
   color: green
 inputs:
   contract:
-    description: Path or glob pattern (e.g. contracts/*.tract.yaml) for tract contract YAML file(s), relative to the caller workspace.
+    description: Path or glob pattern (e.g. contracts/*.tract.yaml) for tract contract YAML file(s), relative to the caller workspace. ** needs bash 4 or later.
     required: true
   evidence:
-    description: Path or glob pattern (e.g. evidence/*.jsonl) for JSON Lines evidence file(s), relative to the caller workspace.
+    description: Path or glob pattern (e.g. evidence/*.jsonl) for JSON Lines evidence file(s), relative to the caller workspace. ** needs bash 4 or later.
     required: true
   dialect-dir:
     description: Optional directory of external dialect YAML files, relative to the caller workspace. Passed as --dialect-dir.
@@ -84,21 +84,56 @@ runs:
         TRACT_DOWNLOADED_BINARY: ${{ steps.prepare.outputs.binary }}
       run: |
         set -euo pipefail
-        shopt -s globstar 2>/dev/null || true
+        globstar=true
+        shopt -s globstar 2>/dev/null || globstar=false
         : "${TRACT_CONTRACT:?set the contract input}" "${TRACT_EVIDENCE:?set the evidence input}"
+        case "$TRACT_EXPECT_EXIT_CODE" in ''|0|1|2|3) ;; *) echo "::error::expect-exit-code must be 0, 1, 2, or 3" >&2; exit 3 ;; esac
+        case "$TRACT_EXPECT_STDERR" in *$'\n'*|*$'\r'*) echo "::error::expect-stderr must be a single line" >&2; exit 3 ;; esac
+        work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
+        trap 'rm -rf -- "$work"' EXIT
+        : > "$work/stderr"
+        # Sets the outputs, applies expect-stderr and expect-exit-code, and exits.
+        finish() {
+          local status=$1 verdict
+          case "$status" in 0) verdict=PASS ;; 1) verdict=FAIL ;; 2) verdict=INSUF ;; *) verdict=ERROR ;; esac
+          printf 'exit-code=%s\nverdict=%s\n' "$status" "$verdict" >> "$GITHUB_OUTPUT"
+          if [ -n "$TRACT_EXPECT_STDERR" ] && ! grep -Fq -- "$TRACT_EXPECT_STDERR" "$work/stderr"; then
+            echo "::error::Expected text was not found in tract stderr" >&2
+            exit 1
+          fi
+          if [ -n "$TRACT_EXPECT_EXIT_CODE" ]; then
+            if [ "$status" -ne "$TRACT_EXPECT_EXIT_CODE" ]; then
+              echo "::error::Expected tract exit code $TRACT_EXPECT_EXIT_CODE, got $status" >&2
+              exit 1
+            fi
+            exit 0
+          fi
+          exit "$status"
+        }
+        input_error() {
+          printf '%s\n' "$1" > "$work/stderr"
+          echo "::error::$1" >&2
+          finish 3
+        }
         expand_glob() {
           local label=$1 raw=$2
           expanded_files=()
-          if [[ "$raw" == *[*?\[]* ]]; then
-            while IFS= read -r path; do
-              [ -f "$path" ] && expanded_files+=("$path")
-            done < <(compgen -G "$raw" | LC_ALL=C sort || true)
-            if [ ${#expanded_files[@]} -eq 0 ]; then
-              echo "::error::no $label files matched: $raw" >&2
-              exit 3
-            fi
-          else
+          # An existing file wins, so paths such as app/[id]/e.jsonl stay literal.
+          if [ -f "$raw" ] || [[ "$raw" != *[*?\[]* ]]; then
             expanded_files=("$raw")
+            return
+          fi
+          local pattern=$raw
+          # Backslashes are escapes in a glob, but separators in Windows paths.
+          if [ "${RUNNER_OS:-}" = Windows ]; then pattern=${pattern//\\//}; fi
+          if [ "$globstar" = false ] && [[ "$pattern" == *'**'* ]]; then
+            input_error "$label pattern '$raw' uses **, which needs bash 4 or later"
+          fi
+          while IFS= read -r path; do
+            [ -f "$path" ] && expanded_files+=("$path")
+          done < <(compgen -G "$pattern" | LC_ALL=C sort || true)
+          if [ ${#expanded_files[@]} -eq 0 ]; then
+            input_error "no $label files matched: $raw"
           fi
         }
         # The single-file evidence input rejects space-separated literal paths so a
@@ -120,19 +155,15 @@ runs:
         expand_glob evidence "$TRACT_EVIDENCE"
         evidence_files=("${expanded_files[@]}")
         if [ -n "$TRACT_SVG" ] && [ -n "$TRACT_SVG_DIR" ]; then
-          echo "::error::svg and svg-dir cannot be used together" >&2
-          exit 3
+          input_error "svg and svg-dir cannot be used together"
         fi
         use_batch=false
         if [ ${#contract_files[@]} -gt 1 ] || [ ${#evidence_files[@]} -gt 1 ] || [ -n "$TRACT_SVG_DIR" ]; then
           use_batch=true
         fi
         if [ "$use_batch" = true ] && [ -n "$TRACT_SVG" ]; then
-          echo "::error::svg writes a single file; use svg-dir when checking multiple contracts or evidence files" >&2
-          exit 3
+          input_error "svg writes a single file; use svg-dir when checking multiple contracts or evidence files"
         fi
-        work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/tract.XXXXXX")
-        trap 'rm -rf -- "$work"' EXIT
         if [ "$TRACT_RUNNER_PATH" = download ]; then
           cp "$TRACT_DOWNLOADED_BINARY" "$work/tract"
         else
@@ -151,15 +182,11 @@ runs:
         case "$TRACT_SRC_HYGIENE" in ''|portable|strict) ;; *) echo "::error::src-hygiene must be portable or strict" >&2; exit 3 ;; esac
         if [ -n "$TRACT_SRC_HYGIENE" ]; then args+=(--src-hygiene "$TRACT_SRC_HYGIENE"); fi
         case "$TRACT_FORMAT" in text|json) ;; *) echo "::error::format must be text or json" >&2; exit 3 ;; esac
-        case "$TRACT_EXPECT_EXIT_CODE" in ''|0|1|2|3) ;; *) echo "::error::expect-exit-code must be 0, 1, 2, or 3" >&2; exit 3 ;; esac
-        case "$TRACT_EXPECT_STDERR" in *$'\n'*|*$'\r'*) echo "::error::expect-stderr must be a single line" >&2; exit 3 ;; esac
         set +e
         "$work/tract" "${args[@]}" --format json > "$work/report.json" 2> "$work/stderr"
         status=$?
         set -e
         cat "$work/stderr" >&2
-        case "$status" in 0) verdict=PASS ;; 1) verdict=FAIL ;; 2) verdict=INSUF ;; *) verdict=ERROR ;; esac
-        printf 'exit-code=%s\nverdict=%s\n' "$status" "$verdict" >> "$GITHUB_OUTPUT"
         if [ "$status" -le 2 ]; then
           if [ "$TRACT_FORMAT" = json ]; then
             cat "$work/report.json"
@@ -170,15 +197,4 @@ runs:
             node "$TRACT_ACTION_ROOT/scripts/check-summary.cjs" "$work/report.json" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not write tract summary" >&2
           fi
         fi
-        if [ -n "$TRACT_EXPECT_STDERR" ] && ! grep -Fq -- "$TRACT_EXPECT_STDERR" "$work/stderr"; then
-          echo "::error::Expected text was not found in tract stderr" >&2
-          exit 1
-        fi
-        if [ -n "$TRACT_EXPECT_EXIT_CODE" ]; then
-          if [ "$status" -ne "$TRACT_EXPECT_EXIT_CODE" ]; then
-            echo "::error::Expected tract exit code $TRACT_EXPECT_EXIT_CODE, got $status" >&2
-            exit 1
-          fi
-          exit 0
-        fi
-        exit "$status"
+        finish "$status"

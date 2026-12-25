@@ -82,14 +82,14 @@ Run your tests to produce `evidence.jsonl`, then check it with `xiaocang/tract`:
   run: npm test # or go test, pytest, dotnet test, etc.
 
 - name: Check behavior contracts
-  uses: xiaocang/tract@v1.3.2
+  uses: xiaocang/tract@v1.3.3
   with:
     contract: contracts/*.tract.yaml # single path or glob pattern
     evidence: evidence.jsonl         # single path or glob pattern (e.g. evidence/*.jsonl)
     svg-dir: ${{ runner.temp }}/tract-reports # optional visual reports (use `svg` for a single contract)
 ```
 
-> **Tip:** Pin an exact release tag (e.g., `@v1.3.2`) to download the verified prebuilt binary. Moving tags like `@v1` build from source and require Go on the runner.
+> **Tip:** Pin an exact release tag (e.g., `@v1.3.3`) to download the verified prebuilt binary. Moving tags like `@v1` build from source and require Go on the runner.
 
 Each run automatically writes a verdict summary (pass/fail/insuf counts, failed rule IDs, and unclosed scopes) to the **GitHub Actions Step Summary**.
 
@@ -97,7 +97,7 @@ Each run automatically writes a verdict summary (pass/fail/insuf counts, failed 
 
 | Input | Required | Description |
 | --- | --- | --- |
-| `contract` | Yes | Path or glob pattern (e.g., `contracts/*.tract.yaml`) for `.tract.yaml` contract(s). |
+| `contract` | Yes | Path or glob pattern (e.g., `contracts/*.tract.yaml`) for `.tract.yaml` contract(s). Recursive `**` needs bash 4+ (not the macOS system bash). |
 | `evidence` | Yes | Path or glob pattern (e.g., `evidence/*.jsonl`) for recorded `.jsonl` evidence file(s). |
 | `svg` | No | Output path for an interactive SVG report when checking a single contract and evidence file. |
 | `svg-dir` | No | Output directory for per-pair SVG reports and `manifest.json` when checking multiple contracts/evidence files. |
