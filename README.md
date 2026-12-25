@@ -127,18 +127,20 @@ syntax and semantics when it reads the contract.
 
 ## Use it in CI
 
-A workflow step runs the composite action with a contract and a recorded
-evidence file:
+For a new test-backed contract, start with the [fixture example](docs/patterns.md#test-backed-contracts).
+It records raw values and checks that every declared scenario ran. Enable the
+same check in the composite action:
 
 ```yaml
 - uses: xiaocang/tract@vX.Y.Z
   with:
     contract: path/to/contract.tract.yaml
     evidence: path/to/evidence.jsonl
+    require-scenario-coverage: 'true'
 ```
 
-Replace `vX.Y.Z` with the exact release you pin. **Pin an exact release tag to
-use the prebuilt binary**: the moving `@v1` tag, branch refs, and local paths
+Replace `vX.Y.Z` with an exact release that includes scenario coverage.
+**Pin an exact release tag to use the prebuilt binary**: the moving `@v1` tag, branch refs, and local paths
 build from source instead, which needs Go on the runner and is slower. See
 [CI actions and contract linting](docs/ci.md) for inputs, outputs, and the
 verification rules.
@@ -147,7 +149,7 @@ verification rules.
 
 - [Copy-ready coding agent workflow](prompts/agent-workflow.md)
 - [Contract specification and verdicts](docs/spec.md)
-- [Authoring patterns](docs/patterns.md): one event with several fields or one per field, and what belongs in a dialect
+- [Authoring patterns](docs/patterns.md): test-backed contracts, event granularity, sampling, and dialects
 - [Evidence JSONL protocol](docs/evidence-protocol.md)
 - [Recording evidence from a test](examples/emitters/README.md) (Go, Python, TypeScript, C#, Lua)
 - [CI actions and contract linting](docs/ci.md)

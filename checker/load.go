@@ -80,10 +80,14 @@ func checkContractMetaTypes(b []byte) error {
 	}
 	dialect := ""
 	var anchors *yaml.Node
+	scanScenarios := false
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, value := root.Content[i], root.Content[i+1]
 		if key.Kind != yaml.ScalarNode {
 			continue
+		}
+		if key.Value == "scenario_coverage" || key.Tag == "!!merge" {
+			scanScenarios = true
 		}
 		switch key.Value {
 		case "dialect":
@@ -102,6 +106,11 @@ func checkContractMetaTypes(b []byte) error {
 			if err := checkAnchorTypes(value); err != nil {
 				return err
 			}
+		}
+	}
+	if scanScenarios {
+		if err := checkScenarioCoverageYAML(root); err != nil {
+			return err
 		}
 	}
 	if anchors != nil && dialect == "" {

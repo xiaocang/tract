@@ -17,7 +17,11 @@ source.
   with:
     contract: path/to/contract.tract.yaml
     evidence: path/to/evidence.jsonl
+    require-scenario-coverage: 'true'
 ```
+
+Use a Tract ref that includes scenario coverage with this input. Start with the
+[test-backed contract example](patterns.md#test-backed-contracts).
 
 Optional inputs mirror the CLI flags:
 
@@ -29,6 +33,7 @@ Optional inputs mirror the CLI flags:
 | `expect-exit-code` | | Require a particular check exit code, from `0` to `3`. |
 | `expect-stderr` | | Require a single-line, literal, case-sensitive substring in the check's standard error. |
 | `src-hygiene` | `--src-hygiene` | Gate the evidence before any verdict; `portable` or `strict`. |
+| `require-scenario-coverage` | `--require-scenario-coverage` | Require the scenario declaration. Use `'true'` for new test-backed contracts. Defaults to `'false'`. |
 
 ```yaml
 - uses: xiaocang/tract@v1

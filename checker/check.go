@@ -62,6 +62,7 @@ type preparedContract struct {
 	hitPolicy  string
 	rules      []preparedRule
 	invariants []preparedInvariant
+	scenarios  *preparedScenarioCoverage
 }
 
 // Check runs the contract against one evidence file.
@@ -115,22 +116,10 @@ func CheckWithOptions(c *Contract, ev *Evidence, opts Options) (*Report, error) 
 		}
 	}
 
-	if len(subs) == 0 {
-		// Nothing to judge: the scope itself is missing from the evidence, which
-		// is a different cause from any single event being absent.
-		absent := func(id, kind string) Verdict {
-			msg := fmt.Sprintf("scope %q never appeared in the evidence", pc.scope)
-			return Verdict{
-				ID: id, Kind: kind, Status: Insuf, Reason: msg,
-				Diagnostics: []Diagnostic{{Code: CodeScopeAbsent, Event: pc.scope, Message: msg}},
-			}
-		}
-		for _, r := range pc.rules {
-			rep.Rules = append(rep.Rules, absent(r.id, "rule"))
-		}
-		for _, inv := range pc.invariants {
-			rep.Rules = append(rep.Rules, absent(inv.id, "invariant"))
-		}
+	if len(subs) == 0 && pc.scenarios == nil {
+		// An absent scope is distinct from a missing event in a selected scope.
+		msg := fmt.Sprintf("scope %q never appeared in the evidence", pc.scope)
+		rep.Rules = appendUnverifiedChecks(rep.Rules, pc, Diagnostic{Code: CodeScopeAbsent, Event: pc.scope, Message: msg})
 		rep.Code = rep.exitCode()
 		return rep, nil
 	}
@@ -148,6 +137,18 @@ func CheckWithOptions(c *Contract, ev *Evidence, opts Options) (*Report, error) 
 		}
 		return indices[i]
 	}
+	if pc.scenarios != nil {
+		scenarios := pc.scenarios.check(subs, degraded, indexFor, opts, probe)
+		rep.Rules = append(rep.Rules, scenarios)
+		if scenarios.Status != Pass {
+			rep.Rules = appendUnverifiedChecks(rep.Rules, pc, Diagnostic{
+				Code: CodeScenarioGateBlocked, Message: "scenario coverage must pass before evaluating rules and invariants",
+			})
+			rep.Code = rep.exitCode()
+			rep.Observed = probe.observed()
+			return rep, nil
+		}
+	}
 	rep.Rules = append(rep.Rules, checkRules(pc, subs, degraded, indexFor, opts, probe)...)
 	for _, inv := range pc.invariants {
 		rep.Rules = append(rep.Rules, checkInvariant(inv, subs, degraded, indexFor, opts, probe))
@@ -156,6 +157,21 @@ func CheckWithOptions(c *Contract, ev *Evidence, opts Options) (*Report, error) 
 	rep.Code = rep.exitCode()
 	rep.Observed = probe.observed()
 	return rep, nil
+}
+
+// appendUnverifiedChecks retains the declared check IDs in the report when a
+// prerequisite leaves those checks unevaluable.
+func appendUnverifiedChecks(verdicts []Verdict, pc *preparedContract, diagnostic Diagnostic) []Verdict {
+	unverified := func(id, kind string) Verdict {
+		return Verdict{ID: id, Kind: kind, Status: Insuf, Reason: diagnostic.Message, Diagnostics: []Diagnostic{diagnostic}}
+	}
+	for _, r := range pc.rules {
+		verdicts = append(verdicts, unverified(r.id, "rule"))
+	}
+	for _, inv := range pc.invariants {
+		verdicts = append(verdicts, unverified(inv.id, "invariant"))
+	}
+	return verdicts
 }
 
 func validID(s string) bool {
@@ -212,16 +228,23 @@ func prepareFacts(bindings FactBindings) (map[string]factNode, error) {
 		if reservedName(name) {
 			return nil, fmt.Errorf("fact name %q is reserved", name)
 		}
-		binding := bindings[name]
-		if strings.TrimSpace(binding.From) == "" {
-			return nil, fmt.Errorf("fact %q: from must not be blank", name)
+		fact, err := prepareFact(fmt.Sprintf("fact %q", name), bindings[name])
+		if err != nil {
+			return nil, err
 		}
-		if !validDottedName(binding.Path) {
-			return nil, fmt.Errorf("fact %q: invalid path %q", name, binding.Path)
-		}
-		facts[name] = factNode{event: binding.From, path: strings.Split(binding.Path, ".")}
+		facts[name] = fact
 	}
 	return facts, nil
+}
+
+func prepareFact(label string, binding Fact) (factNode, error) {
+	if strings.TrimSpace(binding.From) == "" {
+		return factNode{}, fmt.Errorf("%s: from must not be blank", label)
+	}
+	if !validDottedName(binding.Path) {
+		return factNode{}, fmt.Errorf("%s: invalid path %q", label, binding.Path)
+	}
+	return factNode{event: binding.From, path: strings.Split(binding.Path, ".")}, nil
 }
 
 // reservedName reports whether a fact or predicate name would collide with an
@@ -313,7 +336,12 @@ func prepareContract(c *Contract) (*preparedContract, error) {
 	if err != nil {
 		return nil, err
 	}
+	scenarios, err := prepareScenarioCoverage(c.ScenarioCoverage)
+	if err != nil {
+		return nil, err
+	}
 	pc := &preparedContract{
+		scenarios:  scenarios,
 		scope:      c.Scope,
 		hitPolicy:  hitPolicy,
 		rules:      make([]preparedRule, 0, len(c.Rules)),
@@ -1488,7 +1516,7 @@ func evalAsyncFrom(sub *Subtree, inv Invariant, degraded map[string]bool, sink *
 // instrumentation was reported as degraded. An already-decided FAIL is kept:
 // a violation that was actually observed stays a violation.
 // ReferencedEvents returns the set of event names referenced by the contract
-// (including its scope root name, rules, invariants, facts, predicates, and
+// (including its scope root name, scenario operands, rules, invariants, facts, predicates, and
 // legacy dotted paths resolved against the provided subtrees).
 func ReferencedEvents(c *Contract, subs []*Subtree) (map[string]bool, error) {
 	pc, err := prepareContract(c)
@@ -1497,6 +1525,13 @@ func ReferencedEvents(c *Contract, subs []*Subtree) (map[string]bool, error) {
 	}
 	byRule := contractRuleRefs(pc, subs)
 	out := map[string]bool{pc.scope: true}
+	if pc.scenarios != nil {
+		out[pc.scenarios.discriminator.event] = true
+		for _, comparison := range pc.scenarios.comparisons {
+			out[comparison.expected.event] = true
+			out[comparison.observed.event] = true
+		}
+	}
 	for _, names := range byRule {
 		for _, name := range names {
 			out[name] = true

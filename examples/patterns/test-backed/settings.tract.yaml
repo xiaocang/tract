@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../schema/tract-0.1.schema.json
+spec: tract/0.1
+scope: settings.fixture
+scenario_coverage:
+  # Copy these IDs from the test's fixture table. Keep this declaration in the
+  # contract so an unfinished run cannot decide which cases were expected.
+  expected: [accept_limit, reject_string]
+  discriminator: {from: fixture.identity, path: id}
+  comparisons:
+    - expected: {from: fixture.expected, path: response}
+      observed: {from: settings.observed, path: response}
+facts:
+  scenario_id: {from: fixture.identity, path: id}
+rules:
+  - id: accepts_numeric_limit
+    when: "scenario_id == 'accept_limit'"
+    requires: [settings.accepted]
+    forbids: [settings.rejected]
+  - id: rejects_string_limit
+    when: "scenario_id == 'reject_string'"
+    requires: [settings.rejected]
+    forbids: [settings.accepted]

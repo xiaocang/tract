@@ -42,6 +42,33 @@
         "$ref": "#/$defs/fact"
       }
     },
+    "scenario_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["discriminator", "expected"],
+      "description": "Require exactly one selected scope for each expected scenario before evaluating rules and invariants.",
+      "properties": {
+        "discriminator": {"$ref": "#/$defs/fact"},
+        "expected": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "pattern": ".*\\S.*"}
+        },
+        "comparisons": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["expected", "observed"],
+            "properties": {
+              "expected": {"$ref": "#/$defs/fact"},
+              "observed": {"$ref": "#/$defs/fact"}
+            }
+          }
+        }
+      }
+    },
     "predicates": {
       "type": ["object", "null"],
       "description": "Named scope-level boolean expressions. A predicate may reference facts and other predicates (no cycles), but not it, err or followed_by outside any(...).",

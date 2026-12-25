@@ -60,6 +60,7 @@ An executable contract is a single YAML mapping document with unique, known keys
 | `predicates` | Optional mapping of names to scope-level boolean expressions for use in expressions (§5.4). An empty mapping or `null` declares no predicates. |
 | `rules` | Optional sequence of decision rules. |
 | `invariants` | Optional sequence of independent checks. |
+| `scenario_coverage` | Optional per-recording scenario and comparison checks (§3.4). |
 | `dialect` | Optional runtime dialect name (§3.3). Sugar invariants are expanded before the checks above apply. |
 | `anchors` | Optional compatibility mapping of event name to anchor signature string; see [Appendix A](#appendix-a-source-anchors-compatibility). A native `event.src` is the main path. |
 | `behavior_ref` | Optional list of `"<behavior file>#<rule id>"` references to the behavior rules this contract implements. Takes no part in verdicts; `tract lint` verifies every reference resolves. |
@@ -179,6 +180,39 @@ A contract and a dialect file are each exactly one YAML document. A second docum
 Every bad entry in a contract is reported in one run rather than stopping at the first, so one edit fixes them all. The behavior contract is the only authority for rule ids: an executable contract may only reference ids, never define them.
 
 The [source example](../examples/source/source.tract.yaml) is a `service` contract checked against evidence whose emitted events carry a native `src`. A contract that instead uses the compatibility mapping from [Appendix A](#appendix-a-source-anchors-compatibility) is shown in the [anchors example](../examples/source/anchors.tract.yaml). The [order example](../examples/order.tract.yaml) carries a `behavior_ref` pointing at [order.behavior.yaml](../examples/order.behavior.yaml).
+
+### 3.4. Scenario coverage
+
+Use `scenario_coverage` for test-backed contracts that expect one selected
+scope per case. It applies automatically when declared. To require the
+declaration in CLI or CI, use `--require-scenario-coverage` or the Action
+input `require-scenario-coverage`.
+
+- `expected` is a non-empty list of distinct, non-blank strings supplied
+  independently of the evidence run.
+- `discriminator` is a `{from, path}` operand like a fact binding. Every
+  selected scope must close reliably and contain exactly one event with that
+  name and a non-blank string at that data path. The recorded IDs must match
+  the declared set exactly, once per ID.
+- Optional `comparisons` pairs an `expected` and an `observed` operand in each
+  entry. Both distinct operands are required in every selected scope. Each
+  reads one event occurrence and one dotted data path. Equality is recursive
+  and type-preserving, using the same comparison as `==`. Explicit null
+  compares as a value. A missing operand is insufficient evidence.
+- Missing scenarios, missing or repeated operand events, missing fields,
+  degraded instrumentation and unreliable closure yield `INSUF` unless a
+  failure is also observed. Unexpected or duplicated scenario IDs, invalid
+  recorded discriminator values and unequal comparisons yield `FAIL`.
+
+The `scenario-coverage` verdict precedes evaluation of rules and invariants.
+If the gate does not pass, their verdicts report insufficient evidence
+without evaluating their conditions. Each evidence file is checked
+independently. For batch checks, an evidence file participates in a contract
+when it contains that contract's scope, as with contracts without
+`scenario_coverage`.
+
+See the [test-backed authoring pattern](patterns.md#test-backed-contracts) for a
+complete recorder and contract.
 
 ## 4. Evaluation and verdicts
 

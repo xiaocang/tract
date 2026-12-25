@@ -132,6 +132,9 @@ func coverageCommand(args []string, output io.Writer) (int, error) {
 	}
 	for _, batchResult := range batchResults {
 		contract := coverage.Contract{Path: batchResult.Input.Path, Bindings: bindings[batchResult.Input.Path], Absent: batchResult.ScopeAbsent, NoEvidence: len(evidence) == 0}
+		if batchResult.Input.Contract.ScenarioCoverage != nil {
+			contract.Checks = append(contract.Checks, coverage.Check{Kind: checker.ScenarioCoverageKind, ID: checker.ScenarioCoverageID})
+		}
 		for _, rule := range batchResult.Input.Contract.Rules {
 			contract.Checks = append(contract.Checks, coverage.Check{Kind: "rule", ID: rule.ID})
 		}

@@ -21,12 +21,13 @@ const (
 
 // checkOptions is the parsed `tract check` command line.
 type checkOptions struct {
-	contractPath string
-	evidencePath []string
-	svgPath      string
-	dialectDir   string
-	dryRun       bool
-	explain      bool
+	contractPath            string
+	evidencePath            []string
+	svgPath                 string
+	dialectDir              string
+	dryRun                  bool
+	explain                 bool
+	requireScenarioCoverage bool
 	// formatsJSON selects the machine-readable document instead of the human
 	// report. Both carry the same verdicts and return the same exit code.
 	formatsJSON bool
@@ -55,17 +56,20 @@ func parseCheckArgs(args []string) (*checkOptions, error) {
 			continue
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
-		if name == "--dry-run" || name == "--show-values" || name == "--explain" {
+		if name == "--dry-run" || name == "--show-values" || name == "--explain" || name == "--require-scenario-coverage" {
 			if hasValue || seen[name] {
 				return nil, fmt.Errorf("flag %q takes no value and may only be given once\n%s", name, usage)
 			}
 			seen[name] = true
-			if name == "--dry-run" {
+			switch name {
+			case "--dry-run":
 				out.dryRun = true
-			} else if name == "--show-values" {
+			case "--show-values":
 				out.showValues = true
-			} else {
+			case "--explain":
 				out.explain = true
+			case "--require-scenario-coverage":
+				out.requireScenarioCoverage = true
 			}
 			continue
 		}

@@ -45,6 +45,7 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 	opts := checker.Options{}
 	var hygiene srcHygieneMode
 	hygieneSeen := false
+	requireScenarioCoverage := false
 	for index := 0; index < len(args); index++ {
 		flagName, value, hasValue := strings.Cut(args[index], "=")
 		switch flagName {
@@ -92,6 +93,11 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 				}
 				svgDir = args[index]
 			}
+		case "--require-scenario-coverage":
+			if hasValue || requireScenarioCoverage {
+				return 3, fmt.Errorf("flag %q takes no value and may only be given once", flagName)
+			}
+			requireScenarioCoverage = true
 		case "--show-values":
 			if hasValue {
 				return 3, fmt.Errorf("unknown batch check argument %q", args[index])
@@ -114,6 +120,9 @@ func batchCheckCommand(args []string, output io.Writer, obs *stageObserver) (int
 		contract, loadedDialect, err := loadContractWithInputs(path, dialectDir, obs, &dialectInputs)
 		if err != nil {
 			return 3, fmt.Errorf("contract %s: %w", path, err)
+		}
+		if requireScenarioCoverage && contract.ScenarioCoverage == nil {
+			return 3, fmt.Errorf("contract %s: --require-scenario-coverage needs a scenario_coverage declaration", path)
 		}
 		contracts = append(contracts, batch.ContractInput{Path: path, Contract: contract})
 		dialects = append(dialects, loadedDialect)

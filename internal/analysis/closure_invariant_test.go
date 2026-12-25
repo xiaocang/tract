@@ -10,12 +10,12 @@ import (
 	"github.com/xiaocang/tract/checker"
 )
 
-// The eight primitives, whatever a new one is called. Keeping this list next to
-// the invariant test means adding a primitive without classifying it fails here.
+// Recognized dependency classifications for rules, the eight invariant
+// primitives, and the scenario coverage gate.
 var knownPrimitives = map[string]bool{
 	"rule": true, "requires": true, "forbids": true, "precedes": true,
 	"preserve": true, "count": true, "on_error": true, "async_from": true,
-	"assert": true,
+	"assert": true, checker.ScenarioCoverageKind: true,
 }
 
 // Every check must be classified. An empty or unknown Prim means a primitive was

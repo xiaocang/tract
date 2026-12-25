@@ -1,7 +1,49 @@
 # Contract authoring patterns
 
-Two choices come up in every new contract: whether one observation is one event or several, and
-what belongs in a dialect. Both have a default that keeps failures readable.
+## Test-backed contracts
+
+For a new test-backed contract, record one scope per fixture call. Declare the
+expected scenario IDs from the fixture table in the contract before running the
+tests. Record exactly one discriminator in each scope so a missing call or a
+repeated case cannot hide behind the successful cases.
+
+At the behavior boundary, record the actual inputs and outputs as they were
+received. Keep a missing key absent, write an explicit null as JSON `null`,
+and preserve distinctions such as `42` versus `"42"`. An application-returned
+boolean is an observation. A match flag computed by the recorder loses the
+two values Tract needs to judge the comparison.
+
+The [settings fixture example](../examples/patterns/test-backed/settings_test.go)
+supplies expected responses from its fixture table and observes the responses
+returned by the application separately. Its
+[contract](../examples/patterns/test-backed/settings.tract.yaml) selects both
+scenario IDs, compares the two response objects, then checks the accepted and
+rejected branches:
+
+```yaml
+scenario_coverage:
+  expected: [accept_limit, reject_string]
+  discriminator: {from: fixture.identity, path: id}
+  comparisons:
+    - expected: {from: fixture.expected, path: response}
+      observed: {from: settings.observed, path: response}
+```
+
+From the repository root:
+
+```sh
+go build -o tract ./cmd/tract
+evidence_dir=$(mktemp -d)
+TRACT_EVIDENCE="$evidence_dir/settings.jsonl" go test -count=1 ./examples/patterns/test-backed
+./tract check examples/patterns/test-backed/settings.tract.yaml "$evidence_dir/settings.jsonl" \
+  --require-scenario-coverage --src-hygiene strict
+```
+
+The complete run exits 0. Dropping a scope or its discriminator, repeating a
+scenario, or changing a response makes the check exit nonzero. Use
+[`require-scenario-coverage: 'true'`](ci.md) in CI so removing the whole
+declaration also fails. The recorder is responsible for reading the application
+boundary and obtaining expectations from an independent fixture source.
 
 ## One event with several fields, or one event per field
 

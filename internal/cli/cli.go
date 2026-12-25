@@ -21,9 +21,9 @@ import (
 
 const usage = `usage:
   tract -version
-  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>] [--show-values] [--explain]
-  tract check --contract <contract.tract.yaml>... --evidence <evidence.jsonl>... [--dialect-dir <dir>] [--format <text|json>] [--src-hygiene <portable|strict>] [--svg-dir <dir>] [--show-values]
-  tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>] [--format <text|json>] [--explain]
+  tract check <contract.tract.yaml> <evidence.jsonl>... [--svg <report.svg>] [--dialect-dir <dir>] [--format <text|tree|json>] [--src-hygiene <portable|strict>] [--show-values] [--explain] [--require-scenario-coverage]
+  tract check --contract <contract.tract.yaml>... --evidence <evidence.jsonl>... [--dialect-dir <dir>] [--format <text|json>] [--src-hygiene <portable|strict>] [--svg-dir <dir>] [--show-values] [--require-scenario-coverage]
+  tract check --dry-run <contract.tract.yaml> [--dialect-dir <dir>] [--format <text|json>] [--explain] [--require-scenario-coverage]
   tract coverage --behavior <behavior.yaml>... [--contract <contract.tract.yaml>...] [--evidence <evidence.jsonl>...] [--dialect-dir <dir>] [--format <text|json>]
   tract graph <evidence.jsonl>... -o <graph.svg|-> [--view <events|stack>] [--scope <name-or-id>]... [--contract <contract.tract.yaml> [--dialect-dir <dir>] [--proof-only]] [--src-hygiene <portable|strict>] (-o alias: --output)
   tract lint [--strict] <behavior.yaml>...
@@ -95,6 +95,9 @@ func checkCommand(args []string, output io.Writer, obs *stageObserver) (int, err
 	spec, loadedDialect, err := loadContract(options.contractPath, options.dialectDir, obs)
 	if err != nil {
 		return 3, fmt.Errorf("contract %s: %w", options.contractPath, err)
+	}
+	if options.requireScenarioCoverage && spec.ScenarioCoverage == nil {
+		return 3, fmt.Errorf("contract %s: --require-scenario-coverage needs a scenario_coverage declaration", options.contractPath)
 	}
 	if options.dryRun {
 		if options.explain || options.formatsJSON {

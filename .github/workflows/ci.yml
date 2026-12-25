@@ -83,6 +83,40 @@ jobs:
           contract: examples/source/source.tract.yaml
           evidence: examples/source/source.jsonl
           src-hygiene: strict
+      - name: Record the test-backed contract example
+        run: go test -count=1 ./examples/patterns/test-backed
+        env:
+          TRACT_EVIDENCE: ${{ runner.temp }}/settings-fixtures.jsonl
+      - name: Check the complete fixture run
+        uses: ./
+        with:
+          contract: examples/patterns/test-backed/settings.tract.yaml
+          evidence: ${{ runner.temp }}/settings-fixtures.jsonl
+          require-scenario-coverage: 'true'
+          src-hygiene: strict
+      - name: Remove one scope's discriminator
+        run: |
+          awk '
+            !dropped && /"name":"fixture.identity"/ { dropped = 1; next }
+            { print }
+            END { if (!dropped) exit 1 }
+          ' "$RUNNER_TEMP/settings-fixtures.jsonl" > "$RUNNER_TEMP/settings-missing-id.jsonl"
+      - name: Require nonzero for a closed scope missing its discriminator
+        uses: ./
+        with:
+          contract: examples/patterns/test-backed/settings.tract.yaml
+          evidence: ${{ runner.temp }}/settings-missing-id.jsonl
+          require-scenario-coverage: 'true'
+          src-hygiene: strict
+          expect-exit-code: '2'
+      - name: Require the declaration when the Action flag is enabled
+        uses: ./
+        with:
+          contract: examples/hello/hello.tract.yaml
+          evidence: examples/hello/pass.jsonl
+          require-scenario-coverage: 'true'
+          expect-exit-code: '3'
+          expect-stderr: 'needs a scenario_coverage declaration'
       - name: Check historical source anchor compatibility
         uses: ./
         with:

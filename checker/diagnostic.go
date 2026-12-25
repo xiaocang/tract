@@ -110,6 +110,16 @@ const (
 	// CodeBranchPreempted: under hit_policy: first an earlier branch already
 	// matched this scope, so this one was not judged. Not a data problem.
 	CodeBranchPreempted = "BRANCH_PREEMPTED"
+	// CodeScenarioIDInvalid: a recorded discriminator is not a non-blank string.
+	CodeScenarioIDInvalid = "SCENARIO_ID_INVALID"
+	// CodeScenarioUnexpected: a recorded ID is outside the declared set.
+	CodeScenarioUnexpected = "SCENARIO_UNEXPECTED"
+	// CodeScenarioDuplicate: two selected scopes recorded the same scenario ID.
+	CodeScenarioDuplicate = "SCENARIO_DUPLICATE"
+	// CodeScenarioMissing: a declared scenario was not recorded.
+	CodeScenarioMissing = "SCENARIO_MISSING"
+	// CodeScenarioGateBlocked: rule and invariant checks require scenario coverage.
+	CodeScenarioGateBlocked = "SCENARIO_GATE_BLOCKED"
 )
 
 // knownCodes lists every code, so a test can assert that no site invents one.
@@ -133,6 +143,11 @@ var knownCodes = map[string]bool{
 	CodeLineageBroken:           true,
 	CodeConditionUnmet:          true,
 	CodeBranchPreempted:         true,
+	CodeScenarioIDInvalid:       true,
+	CodeScenarioUnexpected:      true,
+	CodeScenarioDuplicate:       true,
+	CodeScenarioMissing:         true,
+	CodeScenarioGateBlocked:     true,
 }
 
 // cause is one reason a check did not pass, before it is rendered. Every site

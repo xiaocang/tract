@@ -111,8 +111,8 @@ func (d Dependency) String() string {
 // CheckDeps is one rule's or invariant's dependency set.
 type CheckDeps struct {
 	ID   string `json:"id"`
-	Kind string `json:"kind"` // "rule" | "invariant"
-	// Prim is the invariant primitive (requires, forbids, ...) or "rule".
+	Kind string `json:"kind"` // "rule" | "invariant" | "scenario_coverage"
+	// Prim identifies an invariant primitive, rule, or scenario coverage gate.
 	Prim string `json:"primitive"`
 	// NeedsClosure is true when this check cannot decide in an unterminated
 	// scope. That is true for the absence-shaped primitives, and also for any
@@ -165,6 +165,23 @@ func AnalyzeContract(c *checker.Contract) (*ContractDeps, error) {
 	}
 	out.Predicates = predDeps
 
+	if scenarios := c.ScenarioCoverage; scenarios != nil {
+		deps := []Dependency{{Kind: DepClosure, Origin: OriginStatic, NeedsClosure: true}}
+		addOperand := func(operand checker.Fact) {
+			deps = append(deps, Dependency{
+				Kind: DepField, Event: operand.From, Path: splitPath(operand.Path), Origin: OriginStatic, NeedsClosure: true,
+			})
+		}
+		addOperand(scenarios.Discriminator)
+		for _, comparison := range scenarios.Comparisons {
+			addOperand(comparison.Expected)
+			addOperand(comparison.Observed)
+		}
+		out.Checks = append(out.Checks, CheckDeps{
+			ID: checker.ScenarioCoverageID, Kind: checker.ScenarioCoverageKind, Prim: checker.ScenarioCoverageKind,
+			NeedsClosure: true, Deps: mergeDeps(deps),
+		})
+	}
 	for _, r := range c.Rules {
 		cd, err := ruleDeps(c, r)
 		if err != nil {

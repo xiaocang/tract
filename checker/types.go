@@ -13,14 +13,15 @@ const ContractSpec = "tract/0.1"
 
 // Contract is one *.tract.yaml file.
 type Contract struct {
-	Spec        string            `yaml:"spec"`
-	Scope       string            `yaml:"scope"`
-	Description string            `yaml:"description"`
-	HitPolicy   string            `yaml:"hit_policy"` // "first" (default) | "unique"
-	Facts       FactBindings      `yaml:"facts"`
-	Predicates  PredicateBindings `yaml:"predicates"`
-	Rules       []Rule            `yaml:"rules"`
-	Invariants  []Invariant       `yaml:"invariants"`
+	Spec             string            `yaml:"spec"`
+	Scope            string            `yaml:"scope"`
+	Description      string            `yaml:"description"`
+	HitPolicy        string            `yaml:"hit_policy"` // "first" (default) | "unique"
+	Facts            FactBindings      `yaml:"facts"`
+	Predicates       PredicateBindings `yaml:"predicates"`
+	Rules            []Rule            `yaml:"rules"`
+	Invariants       []Invariant       `yaml:"invariants"`
+	ScenarioCoverage *ScenarioCoverage `yaml:"scenario_coverage,omitempty"`
 
 	// Dialect names the external runtime dialect that sugar invariants are
 	// desugared against. Anchors maps an event name to a source anchor string
@@ -144,10 +145,10 @@ type ScopeOutcome struct {
 	PolicyViolation *Violation `json:"policy_violation,omitempty"`
 }
 
-// Verdict is the result for one rule or invariant.
+// Verdict is the result for one check.
 type Verdict struct {
 	ID      string `json:"id"`
-	Kind    string `json:"kind"` // "rule" | "invariant"
+	Kind    string `json:"kind"` // "rule" | "invariant" | "scenario_coverage"
 	Status  Status `json:"status"`
 	Reason  string `json:"reason,omitempty"`
 	TraceID string `json:"trace_id,omitempty"`
