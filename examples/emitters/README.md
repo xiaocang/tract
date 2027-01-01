@@ -146,3 +146,5 @@ reading its message.
 - `spawn` counts work only while the scope is open. A handle finished after the close cannot rewrite the record, and a launch the callback never reports through `spawn` is invisible to the ledger.
 - C# accepts JSON-shaped values in string-keyed maps, arrays, and plain public properties. Values requiring implicit conversion (such as dates, enums, or binary arrays), public fields, and custom JSON property mappings are rejected instead of silently rewritten or omitted.
 - Nothing is redacted here. Pass only the fields your contract needs.
+
+For the Go reference emitter, `TRACT_SRC_ROOT` remains supported as a legacy alias when `TRACT_SOURCE_ROOT` is unset.
