@@ -1,0 +1,94 @@
+package tract
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestInvalidPayloadIsContainedAndIncomplete(t *testing.T) {
+	old := path
+	path = filepath.Join(t.TempDir(), "evidence.jsonl")
+	defer func() { path = old }()
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cyclic := map[string]any{}
+	cyclic["self"] = cyclic
+	continued := false
+	Scope("bad", func(emit Emit) {
+		emit("nan", map[string]any{"x": math.NaN()})
+		emit("cycle", cyclic)
+		emit("bytes", map[string]any{"x": []byte{1}})
+		continued = true
+	})
+	if !continued {
+		t.Fatal("invalid payload stopped application")
+	}
+	records := readRecords(t, path)
+	if len(records) != 2 {
+		t.Fatalf("unexpected records: %#v", records)
+	}
+	close := records[1]
+	if close["complete"] != false || close["err"].(map[string]any)["type"] != "InvalidPayload" {
+		t.Fatalf("close: %#v", close)
+	}
+}
+
+func TestPanicPreservesIdentityAndRecordsSafeType(t *testing.T) {
+	old := path
+	path = filepath.Join(t.TempDir(), "evidence.jsonl")
+	defer func() { path = old }()
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := &struct{ Secret string }{"secret-never-log"}
+	func() {
+		defer func() {
+			if got := recover(); got != sentinel {
+				t.Errorf("panic identity changed: %v", got)
+			}
+		}()
+		Scope("panic", func(Emit) { panic(sentinel) })
+	}()
+	records := readRecords(t, path)
+	close := records[len(records)-1]
+	if close["complete"] != false || close["err"] == nil {
+		t.Fatalf("close: %#v", close)
+	}
+	contents, _ := os.ReadFile(path)
+	if strings.Contains(string(contents), "secret-never-log") || strings.Contains(string(contents), "Secret") {
+		t.Fatal("panic contents leaked")
+	}
+}
+func TestSourceRootRejectsOutsideAndFindsFile(t *testing.T) {
+	t.Setenv("TRACT_SOURCE_ROOT", t.TempDir())
+	if got := source(0); len(got) != 0 {
+		t.Fatalf("outside accepted: %#v", got)
+	}
+	t.Setenv("TRACT_SOURCE_ROOT", "")
+	got := source(0)
+	file, _ := got["file"].(string)
+	if !strings.HasSuffix(file, "examples/emitters/go/tract_test.go") {
+		t.Fatalf("source: %#v", got)
+	}
+}
+func readRecords(t *testing.T, p string) []map[string]any {
+	t.Helper()
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var v map[string]any
+		if e := json.Unmarshal([]byte(line), &v); e != nil {
+			t.Fatal(e)
+		}
+		out = append(out, v)
+	}
+	return out
+}
