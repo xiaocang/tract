@@ -30,6 +30,7 @@ internal static class Program
             case "03":
                 if (variant != "nested" && variant != "git-root" && variant != "git-root-outside-cwd" && variant != "root-outside") return 3;
                 await SourceScenario();
+                if (variant != "root-outside") SourceVerifier.Verify(Environment.GetEnvironmentVariable("TRACT_EVIDENCE")!);
                 break;
             case "04":
                 if (variant != "sentinel") return 3;
