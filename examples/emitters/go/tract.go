@@ -222,6 +222,11 @@ func source(skip int) map[string]any {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return nil
 	}
+	// A literal backslash in a Unix filename cannot be represented safely as
+	// a normalized protocol path.
+	if strings.Contains(filepath.ToSlash(rel), "\\") {
+		return nil
+	}
 	function := runtime.FuncForPC(pc)
 	if function == nil {
 		return nil
