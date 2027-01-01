@@ -3,7 +3,7 @@
 Set TRACT_EVIDENCE before import to write one UTF-8/LF session. Set
 TRACT_SOURCE_ROOT to override discovery of the checkout from the scope caller
 and its nearest .git marker. Recorded sources must exist within that root.
-Event data accepts plain dicts, lists and JSON scalars. Invalid observations
+Event data accepts string-keyed dictionaries, lists and JSON scalars. Invalid observations
 leave an incomplete scope without raising into the application. An exception
 from the scope body propagates unchanged, with only its type in close.err.
 """
@@ -26,7 +26,7 @@ _run = uuid.uuid4().hex if _path else ""
 
 def _json_value(value):
     kind = type(value)
-    if kind is dict:
+    if issubclass(kind, dict):
         result = {}
         for key, item in value.items():
             if type(key) is not str:
@@ -190,7 +190,7 @@ def async_scope(name):
             if closed:
                 return
             try:
-                if data is not None and type(data) is not dict:
+                if data is not None and not issubclass(type(data), dict):
                     raise ValueError("event data must be a dict or None")
                 fields = {"data": _json_value(data)}
                 if parent is not None:

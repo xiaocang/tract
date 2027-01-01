@@ -1,4 +1,5 @@
 """Regression tests for the Python emitter's evidence boundary."""
+from collections import OrderedDict
 import json
 import os
 from pathlib import Path
@@ -71,7 +72,31 @@ def test_values_keep_type_and_presence():
     assert scope_close(records, root["id"])["complete"] is True
 
 
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), {1: "a", "1": "b"}, (42,), object()])
+def test_dict_subclasses_preserve_top_level_and_nested_fields():
+    ordered = OrderedDict([("false", False), ("zero", 0)])
+    with tract.scope("emitter.dict_subclasses") as emit:
+        emit("emitter.ordered.top", ordered)
+        emit("emitter.ordered.nested", {"value": ordered})
+
+    records = read_evidence()
+    root = scope_root(records, "emitter.dict_subclasses")
+    expected = {"false": False, "zero": 0}
+    top = by_name(records, root["id"], "emitter.ordered.top")["data"]
+    nested = by_name(records, root["id"], "emitter.ordered.nested")["data"]["value"]
+    for actual in (top, nested):
+        assert actual == expected
+        assert type(actual["false"]) is bool
+        assert type(actual["zero"]) is int
+    assert scope_close(records, root["id"])["complete"] is True
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        float("nan"), float("inf"), {1: "a", "1": "b"},
+        OrderedDict([(1, "a"), ("1", "b")]), (42,), object(),
+    ],
+)
 def test_invalid_fact_is_dropped_and_following_fact_is_recorded(bad):
     with tract.scope("emitter.payload.rejected") as emit:
         emit("emitter.invalid", {"value": bad})
