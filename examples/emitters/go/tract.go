@@ -175,6 +175,22 @@ type Spawned struct {
 	Finish func()
 }
 
+// findSourceRoot finds a checkout from the caller's source, independent of cwd.
+func findSourceRoot(file string) string {
+	root := filepath.Dir(file)
+	for root != "" {
+		if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+			return root
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			return ""
+		}
+		root = parent
+	}
+	return ""
+}
+
 func source(skip int) map[string]any {
 	pc, file, line, ok := runtime.Caller(skip + 1)
 	if !ok {
@@ -185,18 +201,10 @@ func source(skip int) map[string]any {
 		root = os.Getenv("TRACT_SRC_ROOT")
 	}
 	if root == "" {
-		root = filepath.Dir(file)
-		for root != "" {
-			if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-				break
-			}
-			parent := filepath.Dir(root)
-			if parent == root {
-				root = ""
-				break
-			}
-			root = parent
-		}
+		root = findSourceRoot(file)
+	}
+	if root == "" {
+		return nil
 	}
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil || root == "" {

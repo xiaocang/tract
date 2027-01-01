@@ -249,3 +249,13 @@ func TestLongPanicTypeIsBoundedAndPreservesIdentity(t *testing.T) {
 		t.Fatalf("unbounded or incomplete metadata: %#v", close)
 	}
 }
+
+func TestNoCheckoutRootFailsClosed(t *testing.T) {
+	sourceFile := filepath.Join(t.TempDir(), "source.go")
+	if err := os.WriteFile(sourceFile, []byte("package p"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := findSourceRoot(sourceFile); got != "" {
+		t.Fatalf("found unexpected checkout: %q", got)
+	}
+}
