@@ -223,3 +223,29 @@ func TestRecursiveAndGenericPanicTypesAreSafe(t *testing.T) {
 		t.Fatalf("unexpected closures: %#v", records)
 	}
 }
+
+type LongPanicTypeXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX struct{}
+
+func TestLongPanicTypeIsBoundedAndPreservesIdentity(t *testing.T) {
+	old := path
+	path = filepath.Join(t.TempDir(), "evidence.jsonl")
+	defer func() { path = old }()
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := &LongPanicTypeXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX{}
+	func() {
+		defer func() {
+			if recover() != sentinel {
+				t.Error("panic identity changed")
+			}
+		}()
+		Scope("long-type", func(Emit) { panic(sentinel) })
+	}()
+	records := readRecords(t, path)
+	close := records[len(records)-1]
+	kind, ok := close["err"].(map[string]any)["type"].(string)
+	if !ok || len(kind) > 128 || close["complete"] != false {
+		t.Fatalf("unbounded or incomplete metadata: %#v", close)
+	}
+}

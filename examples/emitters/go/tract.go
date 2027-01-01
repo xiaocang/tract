@@ -361,7 +361,7 @@ func safeTypeName(value any) string {
 		seen[typ] = true
 		typ = typ.Elem()
 	}
-	if typ == nil || typ.Name() == "" {
+	if typ == nil || typ.Name() == "" || len(typ.Name()) > 128 {
 		return "anonymous"
 	}
 	// Generic names may include anonymous struct fields and tags.
