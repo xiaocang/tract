@@ -1,0 +1,23 @@
+spec: tract/0.1
+scope: tck05.scope
+invariants:
+  - id: null_is_null
+    assert: "field(tck05.values, null_field) == null"
+  - id: zero_is_zero
+    assert: "field(tck05.values, zero) == 0"
+  - id: zero_not_false
+    assert: "field(tck05.values, zero) != false"
+  - id: false_is_false
+    assert: "field(tck05.values, false_field) == false"
+  - id: empty_is_empty
+    assert: "field(tck05.values, empty) == ''"
+  - id: num_is_42
+    assert: "field(tck05.values, num) == 42"
+  - id: num_not_string
+    assert: "field(tck05.values, num) != '42'"
+  - id: num_str_is_string
+    assert: "field(tck05.values, num_str) == '42'"
+  - id: nested_ok
+    assert: "field(tck05.values, nested.a) == 1 && field(tck05.values, nested.b) == [true, null, 'x']"
+  - id: extra_kept
+    assert: "field(tck05.values, extra) == 'kept'"

@@ -1,0 +1,5 @@
+spec: tract/0.1
+scope: tck08.scope
+invariants:
+  - id: delta_bounded
+    assert: "abs(max(tck08.frame, delta)) <= 2 && abs(min(tck08.frame, delta)) <= 2"

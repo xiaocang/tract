@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: tck07.scope
+invariants:
+  - id: work_lineage
+    async_from: tck07.spawn
+    target: tck07.work.done

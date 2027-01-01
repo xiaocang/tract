@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: tck03.scope
+rules:
+  - id: flow_complete
+    when: "exists(tck03.start)"
+    requires: [tck03.start, tck03.nested, tck03.async_done, tck03.done]

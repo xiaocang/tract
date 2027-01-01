@@ -1,0 +1,64 @@
+{
+  "case": "02",
+  "title": "single-session truncation and encoding",
+  "contract": "cases/02-session/contract.tract.yaml",
+  "scope": "tck02.scope",
+  "variants": {
+    "pair": {
+      "driver": [
+        {
+          "args": ["first"],
+          "exit": "zero",
+          "evidence_check": {
+            "evidence": "present",
+            "scopes": [
+              {
+                "name": "tck02.scope",
+                "count": 1,
+                "complete": true,
+                "pending_async": 0,
+                "events": {"tck02.scope": 1, "tck02.marker": 1}
+              }
+            ],
+            "data": {
+              "event": "tck02.marker",
+              "fields": {"which": {"type": "string", "value": "A"}}
+            },
+            "check": {
+              "exit": 2,
+              "missing_closure": 0,
+              "rules": {
+                "marker_is_b": {"status": "INSUF", "diagnostics": ["CONDITION_UNMET"]}
+              }
+            }
+          }
+        },
+        {"args": ["second"], "exit": "zero"}
+      ],
+      "run_id_must_change": true,
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "meta": {"count": 1},
+      "scopes": [
+        {
+          "name": "tck02.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck02.scope": 1, "tck02.marker": 1}
+        }
+      ],
+      "data": {
+        "event": "tck02.marker",
+        "fields": {"which": {"type": "string", "value": "B"}}
+      },
+      "check": {
+        "exit": 0,
+        "missing_closure": 0,
+        "rules": {
+          "marker_is_b": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    }
+  }
+}

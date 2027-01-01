@@ -1,0 +1,96 @@
+{
+  "case": "08",
+  "title": "raw numeric samples",
+  "contract": "cases/08-samples/contract.tract.yaml",
+  "scope": "tck08.scope",
+  "variants": {
+    "bounded": {
+      "driver": [{"args": ["bounded"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck08.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck08.scope": 1, "tck08.frame": 4}
+        }
+      ],
+      "samples": {"event": "tck08.frame", "field": "delta", "values": [1, -2, 0, 2]},
+      "check": {
+        "exit": 0,
+        "missing_closure": 0,
+        "rules": {
+          "delta_bounded": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
+    "over-positive": {
+      "driver": [{"args": ["over-positive"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck08.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck08.scope": 1, "tck08.frame": 2}
+        }
+      ],
+      "samples": {"event": "tck08.frame", "field": "delta", "values": [3, 1]},
+      "check": {
+        "exit": 1,
+        "missing_closure": 0,
+        "rules": {
+          "delta_bounded": {"status": "FAIL", "evaluated": 1, "diagnostics": ["ASSERT_FALSE"]}
+        }
+      }
+    },
+    "over-negative": {
+      "driver": [{"args": ["over-negative"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck08.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck08.scope": 1, "tck08.frame": 2}
+        }
+      ],
+      "samples": {"event": "tck08.frame", "field": "delta", "values": [-3, 1]},
+      "check": {
+        "exit": 1,
+        "missing_closure": 0,
+        "rules": {
+          "delta_bounded": {"status": "FAIL", "evaluated": 1, "diagnostics": ["ASSERT_FALSE"]}
+        }
+      }
+    },
+    "zero-sample": {
+      "driver": [{"args": ["zero-sample"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck08.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck08.scope": 1}
+        }
+      ],
+      "samples": {"event": "tck08.frame", "field": "delta", "values": []},
+      "check": {
+        "exit": 2,
+        "missing_closure": 0,
+        "rules": {
+          "delta_bounded": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]}
+        }
+      }
+    }
+  }
+}

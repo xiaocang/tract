@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: tck06.scope
+rules:
+  - id: tag_and_done
+    when: "exists(tck06.tag)"
+    requires: [tck06.tag, tck06.done]

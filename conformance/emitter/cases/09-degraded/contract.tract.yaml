@@ -1,0 +1,12 @@
+spec: tract/0.1
+scope: tck09.scope
+invariants:
+  - id: hook_observed
+    when: "exists(tck09.start)"
+    requires: [tck09.hook]
+  - id: no_forbidden
+    when: "exists(tck09.start)"
+    forbids: [tck09.forbidden]
+  - id: unrelated_ok
+    when: "exists(tck09.start)"
+    requires: [tck09.unrelated]

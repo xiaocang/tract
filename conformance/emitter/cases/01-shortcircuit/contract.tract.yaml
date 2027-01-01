@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: tck01.scope
+rules:
+  - id: done_recorded
+    when: "tck01.done == true"
+    requires: [tck01.done]

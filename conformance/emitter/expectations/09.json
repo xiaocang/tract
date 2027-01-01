@@ -1,0 +1,97 @@
+{
+  "case": "09",
+  "title": "degraded instrumentation honesty (dynamic adapters only)",
+  "contract": "cases/09-degraded/contract.tract.yaml",
+  "scope": "tck09.scope",
+  "dynamic_only": true,
+  "variants": {
+    "dependent": {
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "meta": {"count": 1, "degraded": ["tck09.hook"]},
+      "scopes": [
+        {
+          "name": "tck09.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck09.scope": 1, "tck09.start": 1, "tck09.unrelated": 1}
+        }
+      ],
+      "check": {
+        "exit": 2,
+        "missing_closure": 0,
+        "rules": {
+          "hook_observed": {
+            "status": "INSUF",
+            "evaluated": 1,
+            "diagnostics": ["EVENT_ABSENT", "INSTRUMENTATION_DEGRADED"]
+          },
+          "no_forbidden": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "unrelated_ok": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
+    "observed-violation": {
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "meta": {"count": 1, "degraded": ["tck09.forbidden"]},
+      "scopes": [
+        {
+          "name": "tck09.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {
+            "tck09.scope": 1,
+            "tck09.start": 1,
+            "tck09.unrelated": 1,
+            "tck09.hook": 1,
+            "tck09.forbidden": 1
+          }
+        }
+      ],
+      "check": {
+        "exit": 1,
+        "missing_closure": 0,
+        "rules": {
+          "hook_observed": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "no_forbidden": {
+            "status": "FAIL",
+            "evaluated": 1,
+            "diagnostics": ["EVENT_UNEXPECTED", "INSTRUMENTATION_DEGRADED"]
+          },
+          "unrelated_ok": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
+    "unrelated": {
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "meta": {"count": 1, "degraded": ["tck09.other"]},
+      "scopes": [
+        {
+          "name": "tck09.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {
+            "tck09.scope": 1,
+            "tck09.start": 1,
+            "tck09.unrelated": 1,
+            "tck09.hook": 1
+          }
+        }
+      ],
+      "check": {
+        "exit": 0,
+        "missing_closure": 0,
+        "rules": {
+          "hook_observed": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "no_forbidden": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "unrelated_ok": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    }
+  }
+}

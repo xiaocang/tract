@@ -1,0 +1,172 @@
+{
+  "case": "05",
+  "title": "value fidelity and anti-coercion",
+  "contract": "cases/05-values/contract.tract.yaml",
+  "scope": "tck05.scope",
+  "variants": {
+    "values": {
+      "driver": [{"args": ["values"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck05.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck05.scope": 1, "tck05.values": 1}
+        }
+      ],
+      "data": {
+        "event": "tck05.values",
+        "fields": {
+          "null_field": {"type": "null"},
+          "zero": {"type": "number", "value": 0},
+          "false_field": {"type": "bool", "value": false},
+          "empty": {"type": "string", "value": ""},
+          "num": {"type": "number", "value": 42},
+          "num_str": {"type": "string", "value": "42"},
+          "nested.a": {"type": "number", "value": 1},
+          "nested.b": {"type": "list", "value": [true, null, "x"]},
+          "extra": {"type": "string", "value": "kept"}
+        }
+      },
+      "check": {
+        "exit": 0,
+        "missing_closure": 0,
+        "rules": {
+          "null_is_null": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "zero_is_zero": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "zero_not_false": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "false_is_false": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "empty_is_empty": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "num_is_42": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "num_not_string": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "num_str_is_string": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "nested_ok": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "extra_kept": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
+    "missing": {
+      "driver": [{"args": ["missing"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck05.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck05.scope": 1, "tck05.values": 1}
+        }
+      ],
+      "data": {
+        "event": "tck05.values",
+        "fields": {
+          "null_field": {"absent": true},
+          "zero": {"type": "number", "value": 0},
+          "false_field": {"type": "bool", "value": false},
+          "empty": {"type": "string", "value": ""},
+          "num": {"type": "number", "value": 42},
+          "num_str": {"type": "string", "value": "42"},
+          "nested.a": {"type": "number", "value": 1},
+          "nested.b": {"type": "list", "value": [true, null, "x"]},
+          "extra": {"type": "string", "value": "kept"}
+        }
+      },
+      "check": {
+        "exit": 2,
+        "missing_closure": 0,
+        "rules": {
+          "null_is_null": {"status": "INSUF", "evaluated": 1, "diagnostics": ["FIELD_MISSING"]},
+          "zero_is_zero": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "zero_not_false": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "false_is_false": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "empty_is_empty": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "num_is_42": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "num_not_string": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "num_str_is_string": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "nested_ok": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "extra_kept": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
+    "coerced": {
+      "driver": [{"args": ["coerced"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck05.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck05.scope": 1, "tck05.values": 1}
+        }
+      ],
+      "data": {
+        "event": "tck05.values",
+        "fields": {
+          "null_field": {"type": "null"},
+          "zero": {"type": "number", "value": 0},
+          "false_field": {"type": "bool", "value": false},
+          "empty": {"type": "string", "value": ""},
+          "num": {"type": "string", "value": "42"},
+          "num_str": {"type": "string", "value": "42"},
+          "nested.a": {"type": "number", "value": 1},
+          "nested.b": {"type": "list", "value": [true, null, "x"]},
+          "extra": {"type": "string", "value": "kept"}
+        }
+      },
+      "check": {
+        "exit": 1,
+        "missing_closure": 0,
+        "rules": {
+          "null_is_null": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "zero_is_zero": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "zero_not_false": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "false_is_false": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "empty_is_empty": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "num_is_42": {"status": "FAIL", "evaluated": 1, "diagnostics": ["ASSERT_FALSE"]},
+          "num_not_string": {"status": "FAIL", "evaluated": 1, "diagnostics": ["ASSERT_FALSE"]},
+          "num_str_is_string": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "nested_ok": {"status": "PASS", "evaluated": 1, "diagnostics": []},
+          "extra_kept": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
+    "unsupported": {
+      "driver": [{"args": ["unsupported"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck05.scope",
+          "count": 1,
+          "complete": false,
+          "pending_async": 0,
+          "events": {"tck05.scope": 1, "tck05.after": 1},
+          "err": "shape"
+        }
+      ],
+      "events_absent": ["tck05.values"],
+      "check": {
+        "exit": 2,
+        "missing_closure": 0,
+        "rules": {
+          "null_is_null": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "zero_is_zero": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "zero_not_false": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "false_is_false": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "empty_is_empty": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "num_is_42": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "num_not_string": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "num_str_is_string": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "nested_ok": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]},
+          "extra_kept": {"status": "INSUF", "evaluated": 1, "diagnostics": ["EXPR_UNEVALUABLE"]}
+        }
+      }
+    }
+  }
+}
