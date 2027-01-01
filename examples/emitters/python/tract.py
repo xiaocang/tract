@@ -129,12 +129,16 @@ class Spawned:
         self._finish()
 
 
-def _noop(*args):
+def _noop_emit(event, data=None):
     pass
 
 
-def _noop_spawn(name):
-    return Spawned("", _noop, _noop)
+def _noop_finish():
+    pass
+
+
+def _noop_spawn(spawn_name):
+    return Spawned("", _noop_emit, _noop_finish)
 
 
 @contextlib.contextmanager
@@ -146,7 +150,7 @@ def async_scope(name):
     written as a reliable close.
     """
     if not _path:
-        yield _noop, _noop_spawn
+        yield _noop_emit, _noop_spawn
         return
 
     root = _id()
@@ -171,7 +175,7 @@ def async_scope(name):
         record("scope", name, caller)
     except Exception:
         # Without a valid root the checker cannot select a scope to evaluate.
-        yield _noop, _noop_spawn
+        yield _noop_emit, _noop_spawn
         return
 
     # Order events, outstanding work, and the close for this scope.

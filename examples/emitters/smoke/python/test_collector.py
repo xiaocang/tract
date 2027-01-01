@@ -27,3 +27,11 @@ def test_bad_payload_does_not_interrupt_business():
 def test_key_collision_does_not_interrupt_business():
     with tract.scope("emitter.swallowed") as emit:
         emit("emitter.bad", {"values": {1: "a", "1": "b"}})
+
+
+def test_callbacks_accept_keyword_arguments():
+    with tract.async_scope("emitter.keywords") as (emit, spawn):
+        emit(event="emitter.keyword", data={"ok": True})
+        work = spawn(spawn_name="emitter.launch")
+        work.emit(event="emitter.child", data={"ok": True})
+        work.finish()

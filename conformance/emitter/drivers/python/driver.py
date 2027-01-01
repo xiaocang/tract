@@ -1,12 +1,15 @@
 """Python scenarios invoked by the black-box emitter conformance runner."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import sys
 from threading import Barrier, Event
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "examples" / "emitters" / "python"))
+SOURCE = Path(__file__).resolve()
+REPO_ROOT = SOURCE.parents[4]
+sys.path.insert(0, str(REPO_ROOT / "examples" / "emitters" / "python"))
 
 import tract
 
@@ -55,6 +58,26 @@ async def locations():
         nested(emit)
         await async_done(emit)
         emit("tck03.done", {"ok": True})
+
+
+def source_locations(variant):
+    asyncio.run(locations())
+    if variant == "root-outside":
+        return
+    with Path(os.environ["TRACT_EVIDENCE"]).open(encoding="utf-8") as evidence:
+        records = [json.loads(line) for line in evidence]
+    sources = {record["name"]: record["src"] for record in records if record.get("kind") == "emit"}
+    expected = {
+        "tck03.start": "start",
+        "tck03.nested": "nested",
+        "tck03.async_done": "async_done",
+        "tck03.done": "locations",
+    }
+    assert sources.keys() == expected.keys()
+    for event, function in expected.items():
+        source = sources[event]
+        assert source["file"] == SOURCE.relative_to(REPO_ROOT).as_posix(), source
+        assert source["func"] == function and source["line"] > 0, source
 
 
 class SentinelError(Exception):
@@ -155,7 +178,7 @@ def main(case, variant):
     elif case == "02":
         session(variant)
     elif case == "03":
-        asyncio.run(locations())
+        source_locations(variant)
     elif case == "04":
         exception()
     elif case == "05":

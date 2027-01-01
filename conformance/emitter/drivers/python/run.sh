@@ -2,4 +2,4 @@
 set -euo pipefail
 
 driver_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-exec python -B "$driver_dir/driver.py" "$@"
+exec "${PYTHON:-python3}" -B "$driver_dir/driver.py" "$@"
