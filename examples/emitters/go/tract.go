@@ -51,8 +51,9 @@ func scope(name string, fn func(Emit, Spawn)) {
 	closed := false
 	src := source(2)
 	if len(src) == 0 {
-		ok = false
-		failureType = "SourceUnavailable"
+		// Without a trustworthy scope location, do not manufacture a scope.
+		fn(func(string, map[string]any) {}, func(string) Spawned { return Spawned{Emit: func(string, map[string]any) {}, Finish: func() {}} })
+		return
 	}
 	if !write(map[string]any{"type": "event", "id": id, "trace_id": id, "scope_id": id, "seq": n, "name": name, "kind": "scope", "src": src}) {
 		ok = false
