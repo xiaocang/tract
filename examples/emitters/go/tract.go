@@ -2,6 +2,7 @@ package tract
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"math"
 	"os"
@@ -184,7 +185,7 @@ func source(skip int) map[string]any {
 		root = os.Getenv("TRACT_SRC_ROOT")
 	}
 	if root == "" {
-		root, _ = os.Getwd()
+		root = filepath.Dir(file)
 		for root != "" {
 			if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 				break
@@ -265,6 +266,9 @@ func validJSON(v reflect.Value, seen map[visit]bool) bool {
 		if _, custom := v.Interface().(json.Marshaler); custom {
 			return false
 		}
+		if _, custom := v.Interface().(encoding.TextMarshaler); custom {
+			return false
+		}
 	}
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -295,7 +299,7 @@ func validJSON(v reflect.Value, seen map[visit]bool) bool {
 		defer delete(seen, key)
 		iter := v.MapRange()
 		for iter.Next() {
-			if !utf8.ValidString(iter.Key().String()) || !validJSON(iter.Value(), seen) {
+			if !validJSON(iter.Key(), seen) || !validJSON(iter.Value(), seen) {
 				return false
 			}
 		}

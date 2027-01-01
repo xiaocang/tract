@@ -121,3 +121,37 @@ func TestLegacySourceRoot(t *testing.T) {
 		t.Fatal("new source root must take precedence")
 	}
 }
+
+type customText int
+
+func (customText) MarshalText() ([]byte, error) { return []byte("converted"), nil }
+
+type customKey string
+
+func (customKey) MarshalText() ([]byte, error) { return []byte("converted"), nil }
+func TestCustomTextMarshalersRejected(t *testing.T) {
+	for _, value := range []any{customText(42), map[customKey]any{"original": 1}} {
+		if validJSON(reflect.ValueOf(value), make(map[visit]bool)) {
+			t.Fatalf("accepted custom marshaler %T", value)
+		}
+	}
+}
+func TestSourceDiscoveryOutsideCheckout(t *testing.T) {
+	t.Setenv("TRACT_SOURCE_ROOT", "")
+	t.Setenv("TRACT_SRC_ROOT", "")
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Chdir(old); err != nil {
+			t.Error(err)
+		}
+	}()
+	if got := source(0); len(got) == 0 {
+		t.Fatal("failed to locate source checkout")
+	}
+}
