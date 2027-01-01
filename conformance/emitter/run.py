@@ -55,12 +55,20 @@ def build_tract_bin() -> str:
     return str(binary)
 
 
+def resolve_binary_path(candidate: str) -> str:
+    # Bare command names keep PATH lookup; anything with a separator is a
+    # filesystem path and must survive the verifier's temporary cwd.
+    if os.sep in candidate or (os.altsep and os.altsep in candidate):
+        return str(Path(candidate).expanduser().resolve())
+    return candidate
+
+
 def resolve_tract_bin(args) -> str:
     if args.tract_bin:
-        return args.tract_bin
+        return resolve_binary_path(args.tract_bin)
     env_bin = os.environ.get("TRACT_BIN")
     if env_bin:
-        return env_bin
+        return resolve_binary_path(env_bin)
     return build_tract_bin()
 
 
@@ -245,7 +253,12 @@ def main(argv: list[str] | None = None) -> int:
         print("no drivers found under conformance/emitter/drivers/", file=sys.stderr)
         return 2
 
-    cases = args.case or REQUIRED_CASES
+    if args.case:
+        cases = args.case
+    elif args.include_09:
+        cases = CASE_IDS
+    else:
+        cases = REQUIRED_CASES
     passed = 0
     failed = 0
     for driver_name, driver in selected.items():
