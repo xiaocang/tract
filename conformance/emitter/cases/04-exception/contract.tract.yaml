@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: tck04.scope
+rules:
+  - id: no_forbidden
+    when: "exists(tck04.before)"
+    forbids: [tck04.forbidden]

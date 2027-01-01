@@ -1,0 +1,38 @@
+{
+  "case": "04",
+  "title": "exception closure and safe close.err",
+  "contract": "cases/04-exception/contract.tract.yaml",
+  "scope": "tck04.scope",
+  "variants": {
+    "sentinel": {
+      "driver": [
+        {
+          "args": ["sentinel"],
+          "exit": "nonzero",
+          "stderr_contains": ["TCK04-SENTINEL-7f3a9c"],
+          "stderr_not_contains": ["TCK04-SENTINEL-REPLACED"]
+        }
+      ],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck04.scope",
+          "count": 1,
+          "complete": false,
+          "pending_async": 0,
+          "events": {"tck04.scope": 1, "tck04.before": 1},
+          "err": "shape"
+        }
+      ],
+      "events_absent": ["tck04.forbidden"],
+      "check": {
+        "exit": 2,
+        "missing_closure": 0,
+        "rules": {
+          "no_forbidden": {"status": "INSUF", "evaluated": 1, "diagnostics": ["CLOSURE_UNRELIABLE"]}
+        }
+      }
+    }
+  }
+}

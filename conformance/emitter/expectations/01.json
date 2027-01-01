@@ -1,0 +1,26 @@
+{
+  "case": "01",
+  "title": "zero-overhead short-circuit",
+  "contract": "cases/01-shortcircuit/contract.tract.yaml",
+  "scope": "tck01.scope",
+  "variants": {
+    "unset": {
+      "driver": [{"args": ["unset"], "exit": "zero", "stdout_contains": ["TCK01-CALLBACK-OK"]}],
+      "env": {"evidence": "unset", "source_root": "repo", "cwd": "temp"},
+      "evidence": "absent",
+      "cwd_empty": true
+    },
+    "empty-env": {
+      "driver": [{"args": ["empty-env"], "exit": "zero", "stdout_contains": ["TCK01-CALLBACK-OK"]}],
+      "env": {"evidence": "empty", "source_root": "repo", "cwd": "temp"},
+      "evidence": "absent",
+      "cwd_empty": true
+    },
+    "business-error": {
+      "driver": [{"args": ["business-error"], "exit": "zero", "stdout_contains": ["TCK01-CALLBACK-OK"]}],
+      "env": {"evidence": "unset", "source_root": "repo", "cwd": "temp"},
+      "evidence": "absent",
+      "cwd_empty": true
+    }
+  }
+}

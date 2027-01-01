@@ -1,0 +1,6 @@
+spec: tract/0.1
+scope: tck02.scope
+rules:
+  - id: marker_is_b
+    when: "field(tck02.marker, which) == 'B'"
+    requires: [tck02.marker]

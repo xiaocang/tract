@@ -1,0 +1,37 @@
+{
+  "case": "06",
+  "title": "concurrent scope isolation",
+  "contract": "cases/06-concurrent/contract.tract.yaml",
+  "scope": "tck06.scope",
+  "variants": {
+    "concurrent": {
+      "driver": [{"args": ["concurrent"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "meta": {"count": 1},
+      "scopes": [
+        {
+          "name": "tck06.scope",
+          "count": 4,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck06.scope": 1, "tck06.tag": 1, "tck06.mid": 1, "tck06.done": 1}
+        }
+      ],
+      "tags": {
+        "event": "tck06.tag",
+        "field": "tag",
+        "values": [1, 2, 3, 4],
+        "same_tag_events": ["tck06.tag", "tck06.mid", "tck06.done"]
+      },
+      "all_roots_before_first_close": true,
+      "check": {
+        "exit": 0,
+        "missing_closure": 0,
+        "rules": {
+          "tag_and_done": {"status": "PASS", "evaluated": 4, "all_scopes_evaluated": true, "diagnostics": []}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "case": "07",
+  "title": "async lineage and pending detection",
+  "contract": "cases/07-async/contract.tract.yaml",
+  "scope": "tck07.scope",
+  "variants": {
+    "finished": {
+      "driver": [{"args": ["finished"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck07.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {"tck07.scope": 1, "tck07.spawn": 1, "tck07.work.done": 1}
+        }
+      ],
+      "lineage": {"spawn": "tck07.spawn", "target": "tck07.work.done", "count": 1, "parents_match_spawn": true},
+      "check": {
+        "exit": 0,
+        "missing_closure": 0,
+        "rules": {
+          "work_lineage": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
+    "pending": {
+      "driver": [{"args": ["pending"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "repo", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck07.scope",
+          "count": 1,
+          "complete": false,
+          "pending_async": 1,
+          "events": {"tck07.scope": 1, "tck07.spawn": 2, "tck07.work.done": 1}
+        }
+      ],
+      "lineage": {"spawn": "tck07.spawn", "target": "tck07.work.done", "count": 1, "parents_match_spawn": true},
+      "check": {
+        "exit": 2,
+        "missing_closure": 0,
+        "rules": {
+          "work_lineage": {"status": "INSUF", "evaluated": 1, "diagnostics": ["CLOSURE_UNRELIABLE"]}
+        }
+      }
+    }
+  }
+}
