@@ -29,7 +29,7 @@ tract_bin=${TRACT_BIN:-tract}
 go_collector='TestRecordsEvidence|TestSwallowedBadPayloadStaysIncomplete|TestExceptionClosesScope'
 go_async='TestScopeSourceCallers|TestSpawnLinksParentAndClosesReliably|TestUnfinishedSpawnIsNotACompleteClose|TestFinishAfterCloseWritesNothing|TestSpawnedGoroutineFinishesBeforeClose'
 csharp_collector='FullyQualifiedName~CollectorTests|FullyQualifiedName~ParallelTests|FullyQualifiedName~SourceNormalizationTests'
-csharp_async='FullyQualifiedName~AsyncTests|FullyQualifiedName~AsyncLockOrderTests'
+csharp_async='FullyQualifiedName~AsyncTests|FullyQualifiedName~AsyncLockOrderTests|FullyQualifiedName~RunAsyncTests'
 
 # Each language loads its collector through its own loader, so the tests always
 # see examples/emitters/<language> as the module under test.
