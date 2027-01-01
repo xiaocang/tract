@@ -219,6 +219,10 @@ public static class Tract
         if (value is string text) { ValidateText(text); return text; }
         if (value is JsonElement element) { ValidateElement(element); return element; }
         var type = value.GetType();
+        // Collection subclasses may also carry custom converters. Check before
+        // any collection branch can return a different representation.
+        foreach (var attr in type.CustomAttributes)
+            if (attr.AttributeType.Namespace == "System.Text.Json.Serialization") throw new ArgumentException("Custom JSON mapping is unsupported");
         if (type.IsEnum) throw new ArgumentException("Enums are not JSON values");
         if (value is double d) return double.IsFinite(d) ? d : throw new ArgumentException("Non-finite number");
         if (value is float f) return float.IsFinite(f) ? f : throw new ArgumentException("Non-finite number");
@@ -266,8 +270,6 @@ public static class Tract
                 foreach (var item in items) array.Add(JsonValue(item, seen, depth + 1));
                 return array;
             }
-            foreach (var attr in type.CustomAttributes)
-                if (attr.AttributeType.Namespace == "System.Text.Json.Serialization") throw new ArgumentException("Custom JSON mapping is unsupported");
             var result = new Dictionary<string, object?>();
             if (type.GetFields(BindingFlags.Instance | BindingFlags.Public).Length != 0)
                 throw new ArgumentException("Public fields cannot be silently omitted");

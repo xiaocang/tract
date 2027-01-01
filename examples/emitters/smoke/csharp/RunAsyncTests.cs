@@ -11,6 +11,28 @@ public class EmitterExclusiveCollection { }
 [Collection("Emitter exclusive")]
 public class RunAsyncTests
 {
+    [System.Text.Json.Serialization.JsonConverter(typeof(ConvertedMapConverter))]
+    public sealed class ConvertedMap : System.Collections.Generic.Dictionary<string, int> { }
+
+    public sealed class ConvertedMapConverter : System.Text.Json.Serialization.JsonConverter<ConvertedMap>
+    {
+        public override ConvertedMap Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => throw new NotSupportedException();
+        public override void Write(Utf8JsonWriter writer, ConvertedMap value, JsonSerializerOptions options) => writer.WriteStringValue("converted");
+    }
+
+    [Fact]
+    public void RejectsCollectionWithCustomJsonConverter()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRACT_EVIDENCE"))) return;
+        var converted = new ConvertedMap { ["answer"] = 42 };
+        Assert.Equal("\"converted\"", JsonSerializer.Serialize(converted));
+        var continued = false;
+        Tract.Scope("runasync.converted-map", emit => { emit("bad.converted-map", new { converted }); continued = true; });
+        Assert.True(continued);
+        Assert.False(Close("runasync.converted-map").GetProperty("complete").GetBoolean());
+        Assert.True(Close("runasync.converted-map").TryGetProperty("err", out _));
+        Assert.DoesNotContain(Records(), r => r.TryGetProperty("name", out var n) && n.GetString() == "bad.converted-map");
+    }
     [Fact]
     public void RejectsRectangularArraysWithoutChangingBusinessFlow()
     {
