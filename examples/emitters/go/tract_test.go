@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -91,4 +92,32 @@ func readRecords(t *testing.T, p string) []map[string]any {
 		out = append(out, v)
 	}
 	return out
+}
+
+func TestAcyclicSubsliceAccepted(t *testing.T) {
+	values := make([]any, 2)
+	values[0] = 1
+	values[1] = values[:1]
+	if !validJSON(reflect.ValueOf(values), make(map[visit]bool)) {
+		t.Fatal("acyclic shared subslice rejected")
+	}
+	values[1] = values
+	if validJSON(reflect.ValueOf(values), make(map[visit]bool)) {
+		t.Fatal("cycle accepted")
+	}
+}
+func TestLegacySourceRoot(t *testing.T) {
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TRACT_SOURCE_ROOT", "")
+	t.Setenv("TRACT_SRC_ROOT", root)
+	if got := source(0); len(got) == 0 {
+		t.Fatal("legacy root not recognized")
+	}
+	t.Setenv("TRACT_SOURCE_ROOT", t.TempDir())
+	if got := source(0); len(got) != 0 {
+		t.Fatal("new source root must take precedence")
+	}
 }

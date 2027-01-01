@@ -181,6 +181,9 @@ func source(skip int) map[string]any {
 	}
 	root := os.Getenv("TRACT_SOURCE_ROOT")
 	if root == "" {
+		root = os.Getenv("TRACT_SRC_ROOT")
+	}
+	if root == "" {
 		root, _ = os.Getwd()
 		for root != "" {
 			if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
@@ -249,8 +252,9 @@ func write(v any) bool {
 // validJSON accepts plain JSON-shaped data and refuses conversions performed by
 // encoding/json (such as []byte to base64 and custom marshalers).
 type visit struct {
-	typ reflect.Type
-	ptr uintptr
+	typ    reflect.Type
+	ptr    uintptr
+	length int
 }
 
 func validJSON(v reflect.Value, seen map[visit]bool) bool {
@@ -283,7 +287,7 @@ func validJSON(v reflect.Value, seen map[visit]bool) bool {
 		if v.Type().Key().Kind() != reflect.String {
 			return false
 		}
-		key := visit{v.Type(), v.Pointer()}
+		key := visit{typ: v.Type(), ptr: v.Pointer()}
 		if seen[key] {
 			return false
 		}
@@ -303,7 +307,7 @@ func validJSON(v reflect.Value, seen map[visit]bool) bool {
 		if v.Type().Elem().Kind() == reflect.Uint8 {
 			return false
 		}
-		key := visit{v.Type(), v.Pointer()}
+		key := visit{typ: v.Type(), ptr: v.Pointer(), length: v.Len()}
 		if seen[key] {
 			return false
 		}

@@ -135,3 +135,5 @@ should name the checkout, not the build machine:
 - Source locations come from the runtime's call stack. Release builds or minified stacks may report a line of `0`; `src` is display-only and never changes a verdict.
 - `spawn` counts work only while the scope is open. A handle finished after the close cannot rewrite the record, and a launch the callback never reports through `spawn` is invisible to the ledger.
 - Nothing is redacted here. Pass only the fields your contract needs.
+
+For the Go reference emitter, `TRACT_SRC_ROOT` remains supported as a legacy alias when `TRACT_SOURCE_ROOT` is unset.
