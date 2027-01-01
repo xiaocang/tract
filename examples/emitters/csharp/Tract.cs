@@ -58,12 +58,13 @@ public static class Tract
         try
         {
             if (string.IsNullOrWhiteSpace(path)) return "";
+            var full = PhysicalPath(path);
+            if (!System.IO.File.Exists(full)) return "";
             var root = repositoryRoot ?? Environment.GetEnvironmentVariable("TRACT_SOURCE_ROOT");
-            if (string.IsNullOrWhiteSpace(root)) root = RepositoryRootOf(Environment.CurrentDirectory);
+            if (string.IsNullOrWhiteSpace(root)) root = RepositoryRootOf(Path.GetDirectoryName(full)!);
             if (string.IsNullOrWhiteSpace(root)) return "";
             root = PhysicalPath(root);
-            var full = PhysicalPath(path);
-            if (!Directory.Exists(root) || !System.IO.File.Exists(full)) return "";
+            if (!Directory.Exists(root)) return "";
             var relative = Path.GetRelativePath(root, full);
             if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) return "";
             // On Unix a backslash is a literal filename character, not a separator.
@@ -222,6 +223,8 @@ public static class Tract
         if (value is double d) return double.IsFinite(d) ? d : throw new ArgumentException("Non-finite number");
         if (value is float f) return float.IsFinite(f) ? f : throw new ArgumentException("Non-finite number");
         if (value is byte || value is sbyte || value is short || value is ushort || value is int || value is uint || value is long || value is ulong || value is decimal) return value;
+        if (value is Array clrArray && (clrArray.Rank != 1 || clrArray.GetLowerBound(0) != 0))
+            throw new ArgumentException("Only zero-based one-dimensional arrays are supported");
         if (value is byte[] || value is char || type.Namespace?.StartsWith("System", StringComparison.Ordinal) == true && value is not IEnumerable)
             throw new ArgumentException("Value is not a native JSON value");
         if (!type.IsValueType && !seen.Add(value)) throw new ArgumentException("Cyclic value");

@@ -3,8 +3,26 @@ using System.Collections.Generic;
 using System.IO;
 using Xunit;
 
+[Collection("Emitter exclusive")]
 public class SourceNormalizationTests
 {
+    [Fact]
+    public void FindsRepositoryFromSourceOutsideCurrentDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tract-source-git-" + Guid.NewGuid().ToString("N"));
+        var source = Path.Combine(root, "nested", "App.cs");
+        var previousRoot = Environment.GetEnvironmentVariable("TRACT_SOURCE_ROOT");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        Directory.CreateDirectory(Path.Combine(root, ".git"));
+        try
+        {
+            File.WriteAllText(source, "// test");
+            Environment.SetEnvironmentVariable("TRACT_SOURCE_ROOT", null);
+            Assert.Equal("nested/App.cs", Tract.NormalizeSourcePath(source));
+            Assert.Equal("", Tract.NormalizeSourcePath(source, Path.GetTempPath() + "-not-the-root"));
+        }
+        finally { Environment.SetEnvironmentVariable("TRACT_SOURCE_ROOT", previousRoot); Directory.Delete(root, true); }
+    }
     [Fact]
     public void ExistingFileUnderRootBecomesRelativePosix()
     {

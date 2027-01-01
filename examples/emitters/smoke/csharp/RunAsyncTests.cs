@@ -11,6 +11,17 @@ public class EmitterExclusiveCollection { }
 [Collection("Emitter exclusive")]
 public class RunAsyncTests
 {
+    [Fact]
+    public void RejectsRectangularArraysWithoutChangingBusinessFlow()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRACT_EVIDENCE"))) return;
+        var continued = false;
+        Tract.Scope("runasync.matrix", emit => { emit("bad.matrix", new { matrix = new int[,] { { 1, 2 }, { 3, 4 } } }); continued = true; });
+        Assert.True(continued);
+        Assert.False(Close("runasync.matrix").GetProperty("complete").GetBoolean());
+        Assert.True(Close("runasync.matrix").TryGetProperty("err", out _));
+        Assert.DoesNotContain(Records(), r => r.TryGetProperty("name", out var n) && n.GetString() == "bad.matrix");
+    }
     static JsonElement[] Records() => File.ReadLines(Environment.GetEnvironmentVariable("TRACT_EVIDENCE")!)
         .Select(line => { using var doc = JsonDocument.Parse(line); return doc.RootElement.Clone(); }).ToArray();
     static JsonElement Close(string name)

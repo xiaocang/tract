@@ -28,7 +28,7 @@ internal static class Program
                 Tract.Scope("tck02.scope", emit => emit("tck02.marker", new { which = variant == "first" ? "A" : "B" }));
                 break;
             case "03":
-                if (variant != "nested" && variant != "git-root" && variant != "root-outside") return 3;
+                if (variant != "nested" && variant != "git-root" && variant != "git-root-outside-cwd" && variant != "root-outside") return 3;
                 await SourceScenario();
                 break;
             case "04":
