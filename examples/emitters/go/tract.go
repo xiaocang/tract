@@ -286,6 +286,12 @@ func validJSON(v reflect.Value, seen map[visit]bool) bool {
 		}
 	}
 	if v.CanInterface() {
+		// encoding/json silently converts an empty json.Number to 0. Reject
+		// that conversion and any malformed numeric literal before writing.
+		if number, ok := v.Interface().(json.Number); ok {
+			encoded, err := json.Marshal(number)
+			return err == nil && string(encoded) == string(number)
+		}
 		if _, custom := v.Interface().(json.Marshaler); custom {
 			return false
 		}

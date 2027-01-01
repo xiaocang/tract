@@ -259,3 +259,31 @@ func TestNoCheckoutRootFailsClosed(t *testing.T) {
 		t.Fatalf("found unexpected checkout: %q", got)
 	}
 }
+
+func TestJSONNumberValidationAndPreservation(t *testing.T) {
+	old := path
+	path = filepath.Join(t.TempDir(), "evidence.jsonl")
+	defer func() { path = old }()
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	Scope("numbers", func(emit Emit) {
+		emit("valid", map[string]any{"value": json.Number("42")})
+		emit("invalid", map[string]any{"value": json.Number("")})
+	})
+	records := readRecords(t, path)
+	if len(records) != 3 {
+		t.Fatalf("invalid event emitted: %#v", records)
+	}
+	if got := records[1]["data"].(map[string]any)["value"]; got != float64(42) {
+		t.Fatalf("number changed type/value: %#v", got)
+	}
+	if records[2]["complete"] != false {
+		t.Fatalf("scope not incomplete: %#v", records[2])
+	}
+	for _, value := range []json.Number{"NaN", "true", "01"} {
+		if validJSON(reflect.ValueOf(value), make(map[visit]bool)) {
+			t.Fatalf("invalid number accepted: %q", value)
+		}
+	}
+}
