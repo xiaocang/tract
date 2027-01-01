@@ -25,6 +25,7 @@
         "same_tag_events": ["tck06.tag", "tck06.mid", "tck06.done"]
       },
       "all_roots_before_first_close": true,
+      "all_first_events_before_first_close": true,
       "check": {
         "exit": 0,
         "missing_closure": 0,

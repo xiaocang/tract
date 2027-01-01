@@ -341,13 +341,27 @@ def check_src(session: Session, src_spec: dict, source_root: Path) -> None:
                 fail(f"line {rec.line}: src.func contains compiler state-machine noise {token!r}: {func!r}")
 
 
-def check_scope_expectations(session: Session, scopes_spec: list[dict]) -> None:
+def check_scope_expectations(session: Session, scopes_spec: list[dict], spawn_names: set[str] | None = None) -> None:
+    spawn_names = spawn_names or set()
     for spec in scopes_spec:
         name = spec["name"]
         found = session.scope_by_name(name)
         if len(found) != spec.get("count", 1):
             fail(f"scope {name!r}: found {len(found)} scopes, want {spec.get('count', 1)}")
         for scope in found:
+            for rec in scope.events:
+                event_name = rec.obj["name"]
+                if event_name == name:
+                    want_kind = "scope"
+                elif event_name in spawn_names:
+                    want_kind = "spawn"
+                else:
+                    want_kind = "emit"
+                if rec.obj["kind"] != want_kind:
+                    fail(
+                        f"line {rec.line}: event {event_name!r} has kind {rec.obj['kind']!r}, "
+                        f"want {want_kind!r}"
+                    )
             if "events" in spec:
                 actual = scope.event_names()
                 if actual != spec["events"]:
@@ -600,7 +614,9 @@ def verify_variant(
         if got != meta_spec["degraded"]:
             fail(f"meta.degraded {got} != expected {meta_spec['degraded']}")
     if "scopes" in spec:
-        check_scope_expectations(session, spec["scopes"])
+        lineage = spec.get("lineage") or {}
+        spawn_names = {lineage["spawn"]} if isinstance(lineage.get("spawn"), str) else set()
+        check_scope_expectations(session, spec["scopes"], spawn_names)
     if "events_absent" in spec:
         for name in spec["events_absent"]:
             if session.all_events(name):
@@ -612,6 +628,19 @@ def verify_variant(
         for scope in session.roots():
             if scope.root.line > first_close:
                 fail(f"scope {scope.name!r} root appears after the first close record")
+    if spec.get("all_first_events_before_first_close"):
+        if not session.closes:
+            fail("no close record to compare with scope first events")
+        first_close = min(r.line for r in session.closes)
+        for scope in session.roots():
+            first_event = min((r.line for r in scope.events if r.obj["kind"] != "scope"), default=None)
+            if first_event is None:
+                fail(f"scope {scope.name!r} has no business event before the first close record")
+            if first_event > first_close:
+                fail(
+                    f"scope {scope.name!r} first business event is on line {first_event}, "
+                    f"after the first close record on line {first_close}"
+                )
     if "src" in spec:
         check_src(session, spec["src"], source_root)
     if "data" in spec:

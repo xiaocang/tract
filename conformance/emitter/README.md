@@ -41,6 +41,9 @@ python3 conformance/emitter/run.py --driver python
 python3 conformance/emitter/run.py --driver python --case 03
 python3 conformance/emitter/run.py --driver python --case 03 --variant git-root
 
+# Windows: run drivers through Git Bash explicitly
+python3 conformance/emitter/run.py --driver python --bash "C:\Program Files\Git\bin\bash.exe"
+
 # List cases and variants
 python3 conformance/emitter/run.py --list
 ```
@@ -48,7 +51,14 @@ python3 conformance/emitter/run.py --list
 `run.py` builds `./cmd/tract` once with `go build` when `--tract-bin` is not
 given and `TRACT_BIN` is unset. It runs every variant in its own temporary
 directory and prints one line per variant (`PASS` or `FAIL`) plus a summary.
-Any failed variant makes the process exit non-zero.
+Any failed variant makes the process exit non-zero, and so does a filter that
+selects no variant at all (for example a mistyped `--variant`).
+
+On Windows native Python cannot execute `run.sh` directly. The runner invokes
+drivers as `<bash> <driver>/run.sh <case> <variant>`: it uses `--bash` when
+given, else `TCK_BASH`, else Git for Windows' `bash.exe` under
+`%ProgramFiles%\Git`, `%ProgramFiles(x86)%\Git` or `%LOCALAPPDATA%\Programs\Git`,
+and only then any `bash` on `PATH`. A built `tract` binary is named `tract.exe`.
 
 ## Driver contract (v1)
 
@@ -63,6 +73,8 @@ no registry to update.
 drivers/<language>/run.sh <case> <variant>
 ```
 
+On Windows the same script runs through bash: `bash drivers/<language>/run.sh <case> <variant>`.
+
 - `<case>` is a two-digit id, `01` through `09`.
 - `<variant>` is the variant id from `expectations/<case>.json`, except for
   TCK-02: the variant is `pair`, and the runner invokes the driver twice with
@@ -73,7 +85,7 @@ drivers/<language>/run.sh <case> <variant>
 | Variable | Meaning |
 | --- | --- |
 | `TRACT_EVIDENCE` | Absolute path of this session's evidence file. Not set for TCK-01 `unset` and `business-error`; the empty string for TCK-01 `empty-env`. TCK-02 `first` and `second` receive the same path. |
-| `TRACT_SOURCE_ROOT` | Absolute path of the tract checkout root. Unset for TCK-03 `git-root` (the emitter must find the root by walking up to `.git`). For TCK-03 `root-outside` it points to an empty directory that contains no source file. |
+| `TRACT_SOURCE_ROOT` | Absolute path of the tract checkout root. Unset for TCK-03 `git-root` and `git-root-outside-cwd` (the emitter must find the root by walking up to `.git` from the source file). For TCK-03 `root-outside` it points to an empty directory that contains no source file. |
 | `TRACT_TCK_ROOT` | Absolute path of `conformance/emitter`. |
 
 The legacy `TRACT_SRC_ROOT` variable is removed from the environment. The
@@ -81,7 +93,8 @@ runner also clears any inherited `TRACT_EVIDENCE` and `TRACT_SOURCE_ROOT`.
 
 **Working directory.** A fresh empty temporary directory outside the checkout,
 except for TCK-03 `git-root`, where it is `conformance/emitter` (a checkout
-subdirectory, not the root). Drivers must not write into the working
+subdirectory, not the root); TCK-03 `git-root-outside-cwd` uses the temporary
+directory outside the checkout with `TRACT_SOURCE_ROOT` unset. Drivers must not write into the working
 directory; build artifacts belong in the driver directory or a system
 temporary directory. TCK-01 asserts the working directory is still empty.
 
@@ -111,7 +124,9 @@ verifier cannot know:
   (identity where the language has it, or the same value otherwise), and the
   driver re-raises it unchanged.
 - TCK-06: four workers use a real barrier so all four scopes are open before
-  any closes; closes are staggered.
+  any closes; closes are staggered. Every scope must also have emitted its
+  first business event (`tck06.tag`) before the earliest close record, so the
+  scopes overlap instead of running one after another.
 - TCK-07 `pending`: the blocked worker is released only after the scope call
   returns (the close record has been written), then joined and cleaned up.
 - TCK-01: a payload that cannot be serialized is passed while recording is
@@ -128,11 +143,11 @@ statuses and diagnostic codes are in `expectations/<case>.json`.
 | Case | Scope | Variants | What it proves |
 | --- | --- | --- | --- |
 | 01 short-circuit | `tck01.scope` | `unset`, `empty-env`, `business-error` | No file, no serialization, no emitter exception when `TRACT_EVIDENCE` is unset or empty; business callback still runs; business exception propagates. |
-| 02 session | `tck02.scope` | `pair` (`first`, `second`) | Second process truncates the first: one `meta`, only session B, UTF-8 without BOM, LF only, trailing LF, new `run_id`. |
-| 03 source | `tck03.scope` | `nested`, `git-root`, `root-outside` | Real checkout-relative source file and clean function names from a non-root cwd and via `.git` discovery; out-of-root source fails closed without leaking a path. |
+| 02 session | `tck02.scope` | `pair` (`first`, `second`) | First process writes a complete A session (checked before the second runs); the second process truncates it: one `meta`, only session B, UTF-8 without BOM, LF only, trailing LF, new `run_id`. |
+| 03 source | `tck03.scope` | `nested`, `git-root`, `git-root-outside-cwd`, `root-outside` | Real checkout-relative source file and clean function names from a non-root cwd and via `.git` discovery, including a cwd outside the checkout; out-of-root source fails closed without leaking a path. |
 | 04 exception | `tck04.scope` | `sentinel` | Original exception escapes; `close.complete=false`, `pending_async=0`, minimal `close.err`; check `2/INSUF/CLOSURE_UNRELIABLE`, `missing_closure=[]`. |
 | 05 values | `tck05.scope` | `values`, `missing`, `coerced`, `unsupported` | Explicit null vs missing vs falsey vs `42`/`"42"` and nested values; missing gives `2/FIELD_MISSING`; coercion gives `1/ASSERT_FALSE`; unrepresentable payload is rejected without crashing the caller and closes incomplete. |
-| 06 concurrent | `tck06.scope` (x4) | `concurrent` | Four interleaved scopes keep separate ids, seq and events; all four roots precede the first close; every scope is evaluated. |
+| 06 concurrent | `tck06.scope` (x4) | `concurrent` | Four interleaved scopes keep separate ids, seq and events; all four roots and all four `tck06.tag` events precede the first close; every scope is evaluated. |
 | 07 async | `tck07.scope` | `finished`, `pending` | Completed spawn passes `async_from`; an unfinished spawn closes with `pending_async=1` and yields `2/INSUF/CLOSURE_UNRELIABLE`; a late event is not recorded. |
 | 08 samples | `tck08.scope` | `bounded`, `over-positive`, `over-negative`, `zero-sample` | Raw numeric deltas; bounded passes, both overruns fail with `ASSERT_FALSE`; a reliably closed scope with zero samples is `2/INSUF/EXPR_UNEVALUABLE`. |
 | 09 degraded | `tck09.scope` | `dependent`, `observed-violation`, `unrelated` | `meta.degraded` downgrades dependent rules to `INSUF`, leaves an observed forbidden event `FAIL` (exit 1), and leaves unrelated healthy rules `PASS`. Dynamic adapters only. |
@@ -166,7 +181,8 @@ type first.
 variant, verifies it through the same path, and then mutates one property at a
 time (BOM, CRLF, duplicate key, `NaN`, two metas, missing/extra close, missing
 `close.err`, extra `close.err` keys, multiline or over-long message, `false`
-for `0`, coerced `"42"`, tag leak, missing scope, wrong parent, pending
+for `0`, coerced `"42"`, tag leak, missing scope, serial non-interleaved
+scopes, business events recorded as `kind=spawn`, wrong parent, pending
 claimed complete, string sample, dropped `degraded`, absolute/`..`/missing
 `src`, state-machine `src.func`, missing `src`). Every mutation must be
 rejected. It also checks the nearby CLI outcomes the harness relies on:

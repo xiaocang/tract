@@ -68,6 +68,38 @@
         }
       }
     },
+    "git-root-outside-cwd": {
+      "driver": [{"args": ["git-root-outside-cwd"], "exit": "zero"}],
+      "env": {"evidence": "path", "source_root": "unset", "cwd": "temp"},
+      "evidence": "present",
+      "scopes": [
+        {
+          "name": "tck03.scope",
+          "count": 1,
+          "complete": true,
+          "pending_async": 0,
+          "events": {
+            "tck03.scope": 1,
+            "tck03.start": 1,
+            "tck03.nested": 1,
+            "tck03.async_done": 1,
+            "tck03.done": 1
+          }
+        }
+      ],
+      "src": {
+        "require_file_exists": true,
+        "prefix": "conformance/emitter/drivers/",
+        "deny_func_substrings": ["MoveNext", "d__", "StateMachine"]
+      },
+      "check": {
+        "exit": 0,
+        "missing_closure": 0,
+        "rules": {
+          "flow_complete": {"status": "PASS", "evaluated": 1, "diagnostics": []}
+        }
+      }
+    },
     "root-outside": {
       "driver": [{"args": ["root-outside"], "exit": "zero"}],
       "env": {"evidence": "path", "source_root": "other", "cwd": "temp"},

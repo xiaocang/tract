@@ -205,6 +205,7 @@ GOLDEN_CASES = [
     ("02", "pair"),
     ("03", "nested"),
     ("03", "git-root"),
+    ("03", "git-root-outside-cwd"),
     ("04", "sentinel"),
     ("05", "values"),
     ("05", "missing"),
@@ -259,6 +260,21 @@ class Harness:
             self.workdir,
         )
 
+    def verify_spec(self, case: str, spec: dict, payload: bytes) -> None:
+        path = self.write(payload)
+        exp = self.expectations[case]
+        contract = TCK_ROOT / exp["contract"]
+        ve.verify_variant(
+            case,
+            "step",
+            path,
+            {"variants": {"step": spec}},
+            self.tract_bin,
+            contract,
+            self.source_root,
+            self.workdir,
+        )
+
     def cli(self, case: str, payload: bytes):
         path = self.write(payload)
         exp = self.expectations[case]
@@ -273,6 +289,16 @@ class Harness:
 def expect_fail(harness: Harness, name: str, case: str, variant: str, payload: bytes, needle: str) -> None:
     try:
         harness.verify(case, variant, payload)
+    except ve.VerifyError as exc:
+        if needle not in str(exc):
+            raise AssertionError(f"{name}: rejected but message {str(exc)!r} lacks {needle!r}")
+        return
+    raise AssertionError(f"{name}: harness accepted the mutation")
+
+
+def expect_spec_fail(harness: Harness, name: str, case: str, spec: dict, payload: bytes, needle: str) -> None:
+    try:
+        harness.verify_spec(case, spec, payload)
     except ve.VerifyError as exc:
         if needle not in str(exc):
             raise AssertionError(f"{name}: rejected but message {str(exc)!r} lacks {needle!r}")
@@ -349,6 +375,25 @@ def mutation_cases(harness: Harness) -> list[tuple[str, str, str, bytes, str]]:
     out.append(("tag-leak", "06", "concurrent", dump(leak), "tag"))
     dropped_scope = [r for r in g("06", "concurrent") if r.get("scope_id") != "s64"]
     out.append(("missing-scope", "06", "concurrent", dump(dropped_scope), "want 4"))
+    serial = [meta()]
+    for i in range(1, 5):
+        serial.append(event(f"s6{i}", f"t6{i}", f"s6{i}", 1, "tck06.scope", kind="scope", src=False))
+    for i in range(1, 5):
+        serial.append(event(f"e6{i}2", f"t6{i}", f"s6{i}", 2, "tck06.tag", data={"tag": i}))
+        serial.append(event(f"e6{i}3", f"t6{i}", f"s6{i}", 3, "tck06.mid", data={"tag": i}))
+        serial.append(event(f"e6{i}4", f"t6{i}", f"s6{i}", 4, "tck06.done", data={"tag": i}))
+        serial.append(close(f"t6{i}", f"s6{i}"))
+    out.append(("serial-scopes", "06", "concurrent", dump(serial), "after the first close"))
+
+    # Kind spoofing: a business event recorded as kind=spawn must not bypass src/kind checks.
+    for case, variant in (("03", "nested"), ("05", "values"), ("08", "bounded")):
+        spoof = []
+        for rec in g(case, variant):
+            if rec.get("kind") == "emit":
+                rec = {k: v for k, v in rec.items() if k != "src"}
+                rec["kind"] = "spawn"
+            spoof.append(rec)
+        out.append((f"emit-spoofed-as-spawn-{case}", case, variant, dump(spoof), "kind"))
 
     # TCK-07 lineage and pending.
     wrong_parent = [dict(r) for r in g("07", "finished")]
@@ -473,6 +518,20 @@ def run_controls(harness: Harness) -> None:
         pass
     else:
         raise AssertionError("root-outside accepted a recorded src.file")
+
+    # 02: the first process must already have written a complete A session.
+    step_spec = h.expectations["02"]["variants"]["pair"]["driver"][0]["evidence_check"]
+    a_session = dump(
+        [
+            meta(),
+            event("s2", "t2", "s2", 1, "tck02.scope", kind="scope", src=False),
+            event("e2", "t2", "s2", 2, "tck02.marker", data={"which": "A"}),
+            close("t2", "s2"),
+        ]
+    )
+    h.verify_spec("02", step_spec, a_session)
+    expect_spec_fail(h, "02-first-round-meta-only", "02", step_spec, dump([meta()]), "found 0 scopes")
+    expect_spec_fail(h, "02-first-round-b-marker", "02", step_spec, dump(golden("02", "pair")), "want 'A'")
 
 
 def run(tract_bin: str, verbose: bool = False) -> list[str]:

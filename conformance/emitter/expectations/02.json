@@ -6,7 +6,33 @@
   "variants": {
     "pair": {
       "driver": [
-        {"args": ["first"], "exit": "zero"},
+        {
+          "args": ["first"],
+          "exit": "zero",
+          "evidence_check": {
+            "evidence": "present",
+            "scopes": [
+              {
+                "name": "tck02.scope",
+                "count": 1,
+                "complete": true,
+                "pending_async": 0,
+                "events": {"tck02.scope": 1, "tck02.marker": 1}
+              }
+            ],
+            "data": {
+              "event": "tck02.marker",
+              "fields": {"which": {"type": "string", "value": "A"}}
+            },
+            "check": {
+              "exit": 2,
+              "missing_closure": 0,
+              "rules": {
+                "marker_is_b": {"status": "INSUF", "diagnostics": ["CONDITION_UNMET"]}
+              }
+            }
+          }
+        },
         {"args": ["second"], "exit": "zero"}
       ],
       "run_id_must_change": true,
