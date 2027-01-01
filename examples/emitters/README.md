@@ -50,6 +50,12 @@ void TestOrder() {
 }
 ```
 
+For asynchronous C# code, use `await Tract.RunAsync("order.process", async emit => { ... })`.
+`Scope` and `AsyncScope` accept synchronous delegates; an `async void` delegate cannot be
+awaited and is rejected when evidence is enabled. `RunAsync` also has an overload that supplies
+`spawn` for explicitly tracked child work. An exception is rethrown unchanged after an incomplete
+close; `close.err` contains the exception type, without its message or stack trace.
+
 **Lua**
 ```lua
 local function test_order()
@@ -114,13 +120,11 @@ The CI smoke workflow runs these collectors from Go's test package, [pytest](htt
 Every collector writes `src.file`, `src.func` and `src.line` from the call stack, and the value
 should name the checkout, not the build machine:
 
-- **Relative POSIX paths.** A Windows separator becomes `/`, and a path under the checkout becomes
-  repository-relative. An absolute path is never written: it differs between a developer and CI, and
-  it leaks the machine layout. The checkout is found by walking up from the source file to the
-  directory holding `.git`, so a test runner that starts in an output directory still reports a path
-  relative to the repository. `TRACT_SRC_ROOT` overrides that when the source is not inside a git
-  checkout. A file outside the checkout reports an empty `src.file` rather than a `..` path, which a
-  hygiene gate rejects.
+- **Relative POSIX paths.** C# resolves the checkout from `TRACT_SOURCE_ROOT`, or by walking up
+  from the current directory to `.git`. The source file must exist inside that root. Missing,
+  outside, or symlinked sources are not written: an invalid scope source suppresses its scope,
+  while an invalid event source leaves its scope incomplete. Other collectors may use different
+  source-root conventions until they are upgraded to the emitter specification.
 - **The method, not the state machine.** An `async` method shows up as `<Outer>d__12.MoveNext`;
   the collector reports `Outer`, which is what a reader recognizes and what survives the compiler
   renumbering. A bare `d__12.MoveNext` names nothing findable, so it is left as it is.
@@ -132,6 +136,7 @@ should name the checkout, not the build machine:
 
 - One session per process: the collector truncates the file at startup, so give each test process its own `TRACT_EVIDENCE` path.
 - Event data must be a map that JSON can represent. Sequences, scalars, non-finite numbers and values the runtime cannot serialize are rejected, and the scope closes incomplete, so a check reports `INSUF` rather than proving absence from evidence that was never recorded.
-- Source locations come from the runtime's call stack. Release builds or minified stacks may report a line of `0`; `src` is display-only and never changes a verdict.
+- Source locations come from the runtime's call stack. Release builds or minified stacks may not provide usable symbols. The C# collector omits an unlocatable scope, or drops an unlocatable event and marks its scope incomplete.
 - `spawn` counts work only while the scope is open. A handle finished after the close cannot rewrite the record, and a launch the callback never reports through `spawn` is invisible to the ledger.
+- C# accepts JSON-shaped values in string-keyed maps, arrays, and plain public properties. Values requiring implicit conversion (such as dates, enums, or binary arrays), public fields, and custom JSON property mappings are rejected instead of silently rewritten or omitted.
 - Nothing is redacted here. Pass only the fields your contract needs.

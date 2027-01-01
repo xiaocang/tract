@@ -1,230 +1,322 @@
 // Minimal BCL-only tract-evidence/0.1 collector; copy this file into your project.
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 public static class Tract
 {
     static readonly string File = Environment.GetEnvironmentVariable("TRACT_EVIDENCE") ?? "";
     static readonly string Run = File.Length == 0 ? "" : Guid.NewGuid().ToString("N");
-    static int _seq;
     static readonly object Gate = new();
+    static readonly Action<string, object?> Noop = (_, _) => { };
+    static int _id;
     static Tract()
     {
         if (File.Length == 0) return;
-        System.IO.File.WriteAllText(File, "");
-        Write(new { type="meta", spec="tract-evidence/0.1", run_id=Run, sdk="tract-csharp/0.1", ts=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+        System.IO.File.WriteAllText(File, "", new UTF8Encoding(false));
+        Write(new { type = "meta", spec = "tract-evidence/0.1", run_id = Run, sdk = "tract-csharp/0.1", ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
     }
-    static string Id()
-    {
-        lock (Gate) return $"{Run}-{++_seq}";
-    }
-    // Reopen in append mode for each record so completed records are visible immediately.
+    static string Id() { lock (Gate) return $"{Run}-{++_id}"; }
     static void Write(object value)
     {
         if (File.Length == 0) return;
-        lock (Gate) System.IO.File.AppendAllText(File, JsonSerializer.Serialize(value) + "\n");
+        lock (Gate) System.IO.File.AppendAllText(File, JsonSerializer.Serialize(value) + "\n", new UTF8Encoding(false));
     }
-    // Stack frames provide call-site file, line and function without dependencies.
-    static object Src(int skip)
+
+    // Find the application frame, including async state-machine frames, rather than
+    // attributing an event to the collector or to a framework continuation.
+    static Source Src()
     {
-        var frame = new StackTrace(true).GetFrame(skip);
-        return new
+        foreach (var frame in new StackTrace(true).GetFrames() ?? Array.Empty<StackFrame>())
         {
-            file = NormalizeSourcePath(frame?.GetFileName() ?? ""),
-            line = frame?.GetFileLineNumber() ?? 0,
-            func = NormalizeFunction(frame?.GetMethod()?.ToString() ?? ""),
-        };
+            var method = frame.GetMethod();
+            if (IsCollectorMethod(method)) continue;
+            var file = frame.GetFileName();
+            if (string.IsNullOrEmpty(file)) continue;
+            return new Source(NormalizeSourcePath(file), frame.GetFileLineNumber(), NormalizeFunction(method?.Name == "MoveNext" ? method.DeclaringType?.Name ?? "" : method?.Name ?? ""));
+        }
+        return new Source("", 0, "");
     }
-    /// <summary>
-    /// Turn a build-machine path into a repository-relative POSIX path, or "" when
-    /// it cannot be made relative. An absolute path is never written to evidence:
-    /// it leaks the machine layout and differs between the developer and CI.
-    /// </summary>
+    static bool IsCollectorMethod(MethodBase? method)
+    {
+        for (var type = method?.DeclaringType; type != null; type = type.DeclaringType)
+            if (type == typeof(Tract)) return true;
+        return false;
+    }
+    sealed record Source(string file, int line, string func);
+
     public static string NormalizeSourcePath(string path) => NormalizeSourcePath(path, null);
-    /// <summary>
-    /// As above, with an explicit checkout root. TRACT_SRC_ROOT is used when no root is
-    /// given, because a test runner does not run at the checkout root.
-    /// </summary>
     public static string NormalizeSourcePath(string path, string? repositoryRoot)
     {
-        if (string.IsNullOrEmpty(path)) return "";
-        var p = path.Replace('\\', '/');
-        var root = (repositoryRoot
-                    ?? Environment.GetEnvironmentVariable("TRACT_SRC_ROOT")
-                    ?? RepositoryRootOf(path)
-                    ?? Environment.CurrentDirectory ?? "").Replace('\\', '/').TrimEnd('/');
-        if (root.Length > 0 && p.StartsWith(root + "/", StringComparison.Ordinal))
-            return p.Substring(root.Length + 1);
-        // The last matching directory name wins, so an outer directory called the same
-        // as the repository cannot cut the path in the wrong place.
-        if (root.Length > 0)
+        try
         {
-            var name = root.Substring(root.LastIndexOf('/') + 1);
-            if (name.Length > 0)
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            var root = repositoryRoot ?? Environment.GetEnvironmentVariable("TRACT_SOURCE_ROOT");
+            if (string.IsNullOrWhiteSpace(root)) root = RepositoryRootOf(Environment.CurrentDirectory);
+            if (string.IsNullOrWhiteSpace(root)) return "";
+            root = Path.GetFullPath(root);
+            var full = Path.GetFullPath(path);
+            var relative = Path.GetRelativePath(root, full);
+            if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) return "";
+            if (!System.IO.File.Exists(full)) return "";
+            // Refuse symbolic links in the source path: they may point outside root.
+            var current = root;
+            foreach (var part in relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             {
-                var marker = "/" + name + "/";
-                var at = p.LastIndexOf(marker, StringComparison.Ordinal);
-                if (at >= 0) return p.Substring(at + marker.Length);
+                current = Path.Combine(current, part);
+                if ((System.IO.File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return "";
             }
+            return relative.Replace('\\', '/');
         }
-        // Whatever is left describes a file outside the checkout. A path that climbs
-        // out of the repository with ".." is not repository-relative either, and a
-        // hygiene gate rejects it, so report nothing: an empty src.file is visible in
-        // the record without claiming the file lives at a place it does not.
-        return "";
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException) { return ""; }
     }
-    /// <summary>
-    /// The checkout a source file belongs to, found by walking up to the directory that
-    /// holds .git. A test runner starts in an output directory, so the working directory
-    /// is not the checkout and a path relative to it climbs out with "..".
-    /// </summary>
     static string? RepositoryRootOf(string path)
     {
-        string? dir;
-        try { dir = Path.GetDirectoryName(Path.GetFullPath(path)); }
-        catch { return null; }
+        var dir = Path.GetFullPath(path);
         while (!string.IsNullOrEmpty(dir))
         {
-            // .git is a directory in a normal clone and a file in a worktree or
-            // submodule, so both shapes mark a checkout.
-            // The collector shadows File with the evidence path, so these use System.IO.
             var marker = Path.Combine(dir, ".git");
-            if (System.IO.Directory.Exists(marker) || System.IO.File.Exists(marker)) return dir;
+            if (Directory.Exists(marker) || System.IO.File.Exists(marker)) return dir;
             dir = Path.GetDirectoryName(dir);
         }
         return null;
     }
-    /// <summary>
-    /// Report the method a call came from, not the compiler's state machine. An async
-    /// method appears as "&lt;Outer&gt;d__12.MoveNext"; the outer name is what a reader
-    /// recognizes, and what stays stable when the compiler renumbers.
-    /// </summary>
     public static string NormalizeFunction(string func)
     {
         if (string.IsNullOrEmpty(func)) return "";
-        var lt = func.IndexOf('<');
-        var gt = lt >= 0 ? func.IndexOf('>', lt + 1) : -1;
-        if (lt >= 0 && gt > lt + 1)
-        {
-            var inner = func.Substring(lt + 1, gt - lt - 1);
-            var stateMachine = inner.IndexOf("d__", StringComparison.Ordinal);
-            if (stateMachine > 0) inner = inner.Substring(0, stateMachine);
-            inner = inner.TrimEnd('.');
-            if (inner.Length > 0) return inner;
-        }
-        // A bare "d__12.MoveNext" names nothing a reader can find, so it is kept as is.
+        var lt = func.IndexOf('<'); var gt = lt >= 0 ? func.IndexOf('>', lt + 1) : -1;
+        if (lt >= 0 && gt > lt + 1) return func.Substring(lt + 1, gt - lt - 1).TrimStart('<');
         return func;
     }
-    /// <summary>
-    /// Write one event for one observation. Spreading the fields of a single event
-    /// across several records makes the next reader reconstruct what happened from
-    /// timestamps, so a snapshot is always a single emit.
-    /// </summary>
     public static void Snapshot(Action<string, object?> emit, string eventName, params (string Key, object? Value)[] fields)
     {
         if (emit == null) throw new ArgumentNullException(nameof(emit));
-        var data = new System.Collections.Generic.Dictionary<string, object?>(fields.Length);
+        if (ReferenceEquals(emit, Noop)) return;
+        var data = new Dictionary<string, object?>(fields.Length);
         foreach (var field in fields) data[field.Key] = field.Value;
         emit(eventName, data);
     }
-    /// <summary>A recorded launch: Emit writes work that names it as the parent.</summary>
     public sealed class Spawned
     {
         public string Id { get; init; } = "";
         public Action<string, object?> Emit { get; init; } = (_, _) => { };
         public Action Finish { get; init; } = () => { };
     }
-
-    /// <summary>Record a scope and emit close even if the delegate throws.</summary>
-    public static void Scope(string name, Action<Action<string, object?>> body) =>
-        ScopeImpl(name, (emit, _) => body(emit), File.Length == 0 ? null : Src(2));
-
-    /// <summary>
-    /// Record a scope that may launch work finishing after the body returns. The close
-    /// reports the work still outstanding, so a scope that leaves a spawn unfinished is
-    /// never written as a reliable close.
-    /// </summary>
-    public static void AsyncScope(string name, Action<Action<string, object?>, Func<string, Spawned>> body) =>
-        ScopeImpl(name, body, File.Length == 0 ? null : Src(2));
-
-    static void ScopeImpl(string name, Action<Action<string, object?>, Func<string, Spawned>> body, object? source)
+    static void RejectAsyncVoid(Delegate body)
     {
-        if (File.Length == 0)
+        if (body.Method.ReturnType == typeof(void) && body.Method.GetCustomAttribute<AsyncStateMachineAttribute>() != null)
+            throw new ArgumentException("An async void delegate cannot be observed. Use RunAsync instead.", nameof(body));
+    }
+    public static void Scope(string name, Action<Action<string, object?>> body)
+    {
+        if (File.Length == 0) { body(Noop); return; }
+        RejectAsyncVoid(body);
+        var state = new ScopeState(name, Src());
+        try { body(state.Emit); }
+        catch (Exception e)
         {
-            body((_, _) => { }, _ => new Spawned());
-            return;
+            state.Fail(e);
+            try { state.Close(); } catch { /* Preserve the original business exception. */ }
+            throw;
         }
-        var root = Id(); var seq = 1; var trace = Run; var gate = new object();
-        var closed = false;
-        var pending = 0;
-        var broken = false;
-        Write(new { type="event", id=root, trace_id=trace, scope_id=root, seq, name, kind="scope", src=source });
-        // One lock orders every state change with its record, so the closed flag, the
-        // outstanding count and the writes they describe can never interleave.
-        Action<string, object?, string?> record = (eventName, data, parent) =>
+        state.Close();
+    }
+    public static void AsyncScope(string name, Action<Action<string, object?>, Func<string, Spawned>> body)
+    {
+        if (File.Length == 0) { body(Noop, _ => new Spawned()); return; }
+        RejectAsyncVoid(body);
+        var state = new ScopeState(name, Src());
+        try { body(state.Emit, state.Spawn); }
+        catch (Exception e)
         {
-            lock (gate)
-            {
-                if (closed) return;
-                try
-                {
-                    var payload = data == null ? (object?)null : JsonSerializer.SerializeToElement(data);
-                    if (payload is JsonElement element && element.ValueKind != JsonValueKind.Object) throw new ArgumentException("event data must be an object or null", nameof(data));
-                    if (parent == null)
-                        Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", data = payload, src=Src(3) });
-                    else
-                        Write(new { type="event", id=Id(), trace_id=trace, scope_id=root, seq=++seq, name=eventName, kind="emit", parent_id=parent, data = payload, src=Src(3) });
-                }
-                catch { broken = true; throw; }
-            }
-        };
-        var complete = false;
+            state.Fail(e);
+            try { state.Close(); } catch { /* Preserve the original business exception. */ }
+            throw;
+        }
+        state.Close();
+    }
+    public static async Task RunAsync(string name, Func<Action<string, object?>, Task> body)
+    {
+        if (File.Length == 0) { await body(Noop).ConfigureAwait(false); return; }
+        var state = new ScopeState(name, Src());
+        try { await body(state.Emit).ConfigureAwait(false); }
+        catch (Exception e)
+        {
+            state.Fail(e);
+            try { state.Close(); } catch { /* Preserve the original business exception. */ }
+            throw;
+        }
+        state.Close();
+    }
+    public static async Task RunAsync(string name, Func<Action<string, object?>, Func<string, Spawned>, Task> body)
+    {
+        if (File.Length == 0) { await body(Noop, _ => new Spawned()).ConfigureAwait(false); return; }
+        var state = new ScopeState(name, Src());
+        try { await body(state.Emit, state.Spawn).ConfigureAwait(false); }
+        catch (Exception e)
+        {
+            state.Fail(e);
+            try { state.Close(); } catch { /* Preserve the original business exception. */ }
+            throw;
+        }
+        state.Close();
+    }
+    public static async Task<T> RunAsync<T>(string name, Func<Action<string, object?>, Task<T>> body)
+    {
+        if (File.Length == 0) return await body(Noop).ConfigureAwait(false);
+        var state = new ScopeState(name, Src());
+        T result;
+        try { result = await body(state.Emit).ConfigureAwait(false); }
+        catch (Exception e)
+        {
+            state.Fail(e);
+            try { state.Close(); } catch { /* Preserve the original business exception. */ }
+            throw;
+        }
+        state.Close();
+        return result;
+    }
+    public static async Task<T> RunAsync<T>(string name, Func<Action<string, object?>, Func<string, Spawned>, Task<T>> body)
+    {
+        if (File.Length == 0) return await body(Noop, _ => new Spawned()).ConfigureAwait(false);
+        var state = new ScopeState(name, Src());
+        T result;
+        try { result = await body(state.Emit, state.Spawn).ConfigureAwait(false); }
+        catch (Exception e)
+        {
+            state.Fail(e);
+            try { state.Close(); } catch { /* Preserve the original business exception. */ }
+            throw;
+        }
+        state.Close();
+        return result;
+    }
+    // Build a JSON-shaped snapshot once. Reject CLR values that System.Text.Json
+    // would silently reinterpret (for example dates, enums, byte arrays or map keys).
+    static object? JsonValue(object? value, HashSet<object> seen, int depth = 0)
+    {
+        if (depth > 64) throw new ArgumentException("JSON value is too deeply nested");
+        if (value == null || value is string || value is bool) return value;
+        if (value is JsonElement element) { ValidateElement(element); return element; }
+        var type = value.GetType();
+        if (type.IsEnum) throw new ArgumentException("Enums are not JSON values");
+        if (value is double d) return double.IsFinite(d) ? d : throw new ArgumentException("Non-finite number");
+        if (value is float f) return float.IsFinite(f) ? f : throw new ArgumentException("Non-finite number");
+        if (value is byte || value is sbyte || value is short || value is ushort || value is int || value is uint || value is long || value is ulong || value is decimal) return value;
+        if (value is byte[] || value is char || type.Namespace?.StartsWith("System", StringComparison.Ordinal) == true && value is not IEnumerable)
+            throw new ArgumentException("Value is not a native JSON value");
+        if (!type.IsValueType && !seen.Add(value)) throw new ArgumentException("Cyclic value");
         try
         {
-            body((eventName, data) =>
+            if (value is IDictionary dictionary)
             {
-                record(eventName, data, null);
-            }, spawnName =>
-            {
-                string launch;
-                lock (gate)
+                var obj = new Dictionary<string, object?>();
+                foreach (DictionaryEntry item in dictionary)
                 {
-                    if (closed) return new Spawned();
-                    launch = Id();
-                    try { Write(new { type="event", id=launch, trace_id=trace, scope_id=root, seq=++seq, name=spawnName, kind="spawn", src=Src(2) }); }
-                    catch { broken = true; throw; }
-                    pending++;
+                    if (item.Key is not string key) throw new ArgumentException("JSON object keys must be strings");
+                    obj.Add(key, JsonValue(item.Value, seen, depth + 1));
                 }
-                var finished = false;
-                return new Spawned
-                {
-                    Id = launch,
-                    // Work launched here names the launch record as its parent.
-                    Emit = (eventName, data) =>
-                    {
-                        record(eventName, data, launch);
-                    },
-                    Finish = () =>
-                    {
-                        lock (gate)
-                        {
-                            if (finished || closed) return;
-                            finished = true;
-                            pending--;
-                        }
-                    },
-                };
-            });
-            complete = true;
+                return obj;
+            }
+            if (value is IEnumerable items)
+            {
+                var array = new List<object?>();
+                foreach (var item in items) array.Add(JsonValue(item, seen, depth + 1));
+                return array;
+            }
+            foreach (var attr in type.CustomAttributes)
+                if (attr.AttributeType.Namespace == "System.Text.Json.Serialization") throw new ArgumentException("Custom JSON mapping is unsupported");
+            var result = new Dictionary<string, object?>();
+            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public).Length != 0)
+                throw new ArgumentException("Public fields cannot be silently omitted");
+            foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+            {
+                if (property.GetMethod == null || property.GetIndexParameters().Length != 0) throw new ArgumentException("Unsupported property");
+                foreach (var attr in property.CustomAttributes)
+                    if (attr.AttributeType.Namespace == "System.Text.Json.Serialization") throw new ArgumentException("Custom JSON mapping is unsupported");
+                result.Add(property.Name, JsonValue(property.GetValue(value), seen, depth + 1));
+            }
+            return result;
         }
-        finally
+        finally { if (!type.IsValueType) seen.Remove(value); }
+    }
+    static void ValidateElement(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Undefined) throw new ArgumentException("Undefined JSON value");
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            var keys = new HashSet<string>();
+            foreach (var property in value.EnumerateObject())
+            {
+                if (!keys.Add(property.Name)) throw new ArgumentException("Duplicate JSON key");
+                ValidateElement(property.Value);
+            }
+        }
+        else if (value.ValueKind == JsonValueKind.Array)
+            foreach (var item in value.EnumerateArray()) ValidateElement(item);
+    }
+    sealed class ScopeState
+    {
+        readonly object gate = new();
+        readonly string root = Id();
+        int seq = 1, pending;
+        bool closed;
+        readonly bool active;
+        object? error;
+        public ScopeState(string name, Source source)
+        {
+            active = source.file != "" && source.line > 0 && source.func != "";
+            if (!active) return;
+            Write(new { type = "event", id = root, trace_id = Run, scope_id = root, seq, name, kind = "scope", src = source });
+        }
+        // Do not include exception messages: callers may put secrets or multiline data in them.
+        public void Fail(Exception e) { lock (gate) error ??= new { type = e.GetType().Name }; }
+        public void Emit(string name, object? data) => Record(name, data, null);
+        void Record(string name, object? data, string? parent)
         {
             lock (gate)
             {
+                if (closed || !active) return;
+                try
+                {
+                    var payload = data == null ? (object?)null : JsonSerializer.SerializeToElement(JsonValue(data, new HashSet<object>(ReferenceEqualityComparer.Instance)));
+                    if (payload is JsonElement element && element.ValueKind != JsonValueKind.Object) throw new ArgumentException("Event data must be an object or null");
+                    var source = Src();
+                    if (source.file == "" || source.line <= 0 || source.func == "") { Fail(new InvalidOperationException("Source unavailable")); return; }
+                    if (parent == null) Write(new { type = "event", id = Id(), trace_id = Run, scope_id = root, seq = ++seq, name, kind = "emit", data = payload, src = source });
+                    else Write(new { type = "event", id = Id(), trace_id = Run, scope_id = root, seq = ++seq, name, kind = "emit", parent_id = parent, data = payload, src = source });
+                }
+                catch (Exception e) { Fail(e); }
+            }
+        }
+        public Spawned Spawn(string name)
+        {
+            lock (gate)
+            {
+                if (closed || !active) return new Spawned();
+                var launch = Id(); var source = Src();
+                if (source.file == "" || source.line <= 0 || source.func == "") { Fail(new InvalidOperationException("Source unavailable")); return new Spawned(); }
+                Write(new { type = "event", id = launch, trace_id = Run, scope_id = root, seq = ++seq, name, kind = "spawn", src = source });
+                pending++;
+                var finished = false;
+                return new Spawned { Id = launch, Emit = (eventName, data) => Record(eventName, data, launch), Finish = () => { lock (gate) { if (!finished && !closed) { finished = true; pending--; } } } };
+            }
+        }
+        public void Close()
+        {
+            lock (gate)
+            {
+                if (closed || !active) return;
                 closed = true;
-                Write(new { type="close", trace_id=trace, scope_id=root, complete = complete && !broken && pending == 0, pending_async = pending });
+                if (error == null) Write(new { type = "close", trace_id = Run, scope_id = root, complete = pending == 0, pending_async = pending });
+                else Write(new { type = "close", trace_id = Run, scope_id = root, complete = false, pending_async = pending, err = error });
             }
         }
     }

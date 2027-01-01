@@ -6,24 +6,34 @@ using Xunit;
 public class SourceNormalizationTests
 {
     [Fact]
-    public void AbsolutePathUnderTheRootBecomesRelativePosix()
+    public void ExistingFileUnderRootBecomesRelativePosix()
     {
-        Assert.Equal("src/App.cs", Tract.NormalizeSourcePath("/repo/app/src/App.cs", "/repo/app"));
-        Assert.Equal("src/App.cs", Tract.NormalizeSourcePath("/repo/app/src/App.cs", "/repo/app/"));
+        var root = Path.Combine(Path.GetTempPath(), "tract-source-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        try
+        {
+            var source = Path.Combine(root, "src", "App.cs");
+            File.WriteAllText(source, "// test");
+            Assert.Equal("src/App.cs", Tract.NormalizeSourcePath(source, root));
+            Assert.Equal("", Tract.NormalizeSourcePath(Path.Combine(root, "src", "Missing.cs"), root));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]
-    public void WindowsSeparatorsBecomeSlashes()
+    public void AFileInAnotherCheckoutWithTheSameNameIsRejected()
     {
-        Assert.Equal("src/App.cs", Tract.NormalizeSourcePath("C:\\repo\\app\\src\\App.cs", "C:/repo/app"));
-    }
-
-    [Fact]
-    public void AnOuterDirectoryNamedLikeTheRepositoryIsSkipped()
-    {
-        // The root is not a prefix here, so the last matching directory name decides:
-        // "myapp/myapp/src/App.cs" is "src/App.cs", not "myapp/src/App.cs".
-        Assert.Equal("src/App.cs", Tract.NormalizeSourcePath("/build/myapp/myapp/src/App.cs", "/tmp/myapp"));
+        var root = Path.Combine(Path.GetTempPath(), "tract-source-" + Guid.NewGuid().ToString("N"));
+        var checkout = Path.Combine(root, "a", "same");
+        var outside = Path.Combine(root, "b", "same", "src", "App.cs");
+        Directory.CreateDirectory(checkout);
+        Directory.CreateDirectory(Path.GetDirectoryName(outside)!);
+        try
+        {
+            File.WriteAllText(outside, "// test");
+            Assert.Equal("", Tract.NormalizeSourcePath(outside, checkout));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]
