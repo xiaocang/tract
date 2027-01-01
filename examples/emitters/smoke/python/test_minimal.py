@@ -90,6 +90,22 @@ def test_dict_subclasses_preserve_top_level_and_nested_fields():
     assert scope_close(records, root["id"])["complete"] is True
 
 
+def test_dict_subclass_items_override_cannot_change_payload():
+    class StringifyingDict(dict):
+        def items(self):
+            return [("answer", "42")]
+
+    data = StringifyingDict(answer=42)
+    with tract.scope("emitter.dict_subclass_items") as emit:
+        emit("emitter.dict_subclass_value", {"value": data})
+
+    records = read_evidence()
+    root = scope_root(records, "emitter.dict_subclass_items")
+    actual = by_name(records, root["id"], "emitter.dict_subclass_value")["data"]
+    assert actual == {"value": {"answer": 42}}
+    assert scope_close(records, root["id"])["complete"] is True
+
+
 @pytest.mark.parametrize(
     "bad",
     [

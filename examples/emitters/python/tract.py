@@ -28,7 +28,7 @@ def _json_value(value):
     kind = type(value)
     if issubclass(kind, dict):
         result = {}
-        for key, item in value.items():
+        for key, item in dict.items(value):
             if type(key) is not str:
                 raise ValueError("JSON object keys must be strings")
             result[key] = _json_value(item)
