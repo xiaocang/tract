@@ -155,8 +155,16 @@ def test_unavailable_emit_source_drops_event_and_closes_incomplete():
     assert close["err"] == {"type": "_SourceError"}
 
 
-@pytest.mark.parametrize("root_mode", ["git", "explicit", "outside", "missing", "disabled", "unwritable"])
+@pytest.mark.parametrize(
+    "root_mode",
+    [
+        "git", "explicit", "outside", "missing", "disabled", "unwritable",
+        "git-relative", "explicit-relative", "outside-relative",
+    ],
+)
 def test_session_from_subdirectory(tmp_path, root_mode):
+    relative_source = root_mode.endswith("-relative")
+    root_mode = root_mode.removesuffix("-relative")
     checkout = tmp_path / "checkout"
     source = checkout / "src" / "nested"
     source.mkdir(parents=True)
@@ -192,9 +200,17 @@ def test_session_from_subdirectory(tmp_path, root_mode):
         "asyncio.run(main())\n",
         encoding="utf-8",
     )
+    if relative_source:
+        command = [
+            sys.executable, "-c",
+            "import runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')",
+            os.path.relpath(script, cwd),
+        ]
+    else:
+        command = [sys.executable, str(script)]
     for tag in ("first", "second"):
         result = subprocess.run(
-            [sys.executable, str(script), tag], cwd=cwd, env=env,
+            [*command, tag], cwd=cwd, env=env,
             capture_output=True, text=True, check=True, timeout=10,
         )
         assert result.stdout.strip() == "callback-ok"

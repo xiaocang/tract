@@ -57,9 +57,9 @@ def _caller():
     try:
         while frame is not None:
             if frame.f_globals is not globals() and frame.f_globals is not vars(contextlib):
-                file = pathlib.Path(frame.f_code.co_filename)
-                if file.is_absolute() and file.is_file():
-                    return file.resolve(strict=True), frame.f_lineno, frame.f_code.co_name
+                file = pathlib.Path(frame.f_code.co_filename).resolve()
+                if file.is_file():
+                    return file, frame.f_lineno, frame.f_code.co_name
                 break
             frame = frame.f_back
     finally:
