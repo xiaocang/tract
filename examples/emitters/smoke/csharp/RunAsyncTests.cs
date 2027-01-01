@@ -11,6 +11,22 @@ public class EmitterExclusiveCollection { }
 [Collection("Emitter exclusive")]
 public class RunAsyncTests
 {
+    public sealed class ExcessivelyLongExceptionNameForTestingSafeErrorTypeFallbackAndPreservingOriginalBusinessExceptionIdentityWhenTheNameExceedsTheRequiredLimitWithoutTruncatingUnicodeCharactersOrExposingSensitiveMessages : Exception { }
+
+    [Fact]
+    public void LongExceptionTypeUsesSafeFallbackAndPreservesExceptionIdentity()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRACT_EVIDENCE"))) return;
+        var expected = new ExcessivelyLongExceptionNameForTestingSafeErrorTypeFallbackAndPreservingOriginalBusinessExceptionIdentityWhenTheNameExceedsTheRequiredLimitWithoutTruncatingUnicodeCharactersOrExposingSensitiveMessages();
+        Assert.True(expected.GetType().Name.Length > 128);
+        var actual = Assert.Throws<ExcessivelyLongExceptionNameForTestingSafeErrorTypeFallbackAndPreservingOriginalBusinessExceptionIdentityWhenTheNameExceedsTheRequiredLimitWithoutTruncatingUnicodeCharactersOrExposingSensitiveMessages>(() => Tract.Scope("runasync.long-error", _ => throw expected));
+        Assert.Same(expected, actual);
+        var close = Close("runasync.long-error");
+        Assert.False(close.GetProperty("complete").GetBoolean());
+        var error = close.GetProperty("err");
+        Assert.Equal("Exception", error.GetProperty("type").GetString());
+        Assert.False(error.TryGetProperty("message", out _));
+    }
     [System.Text.Json.Serialization.JsonConverter(typeof(ConvertedMapConverter))]
     public sealed class ConvertedMap : System.Collections.Generic.Dictionary<string, int> { }
 

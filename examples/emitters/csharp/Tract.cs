@@ -296,6 +296,15 @@ public static class Tract
             else if (char.IsLowSurrogate(text[i])) throw new ArgumentException("Invalid UTF-16 string");
         }
     }
+    static string SafeErrorType(Exception error)
+    {
+        var name = error.GetType().Name;
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 128) return "Exception";
+        foreach (var c in name) if (char.IsControl(c)) return "Exception";
+        try { ValidateText(name); }
+        catch (ArgumentException) { return "Exception"; }
+        return name;
+    }
     static void ValidateElement(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.Undefined) throw new ArgumentException("Undefined JSON value");
@@ -329,7 +338,7 @@ public static class Tract
             Write(new { type = "event", id = root, trace_id = Run, scope_id = root, seq, name, kind = "scope", src = source });
         }
         // Do not include exception messages: callers may put secrets or multiline data in them.
-        public void Fail(Exception e) { lock (gate) error ??= new { type = e.GetType().Name }; }
+        public void Fail(Exception e) { lock (gate) error ??= new { type = SafeErrorType(e) }; }
         public void Emit(string name, object? data) => Record(name, data, null);
         void Record(string name, object? data, string? parent)
         {
