@@ -267,6 +267,16 @@ func validJSON(v reflect.Value, seen map[visit]bool) bool {
 	if !v.IsValid() {
 		return true
 	}
+	// encoding/json may invoke pointer-receiver marshalers on addressable
+	// slice and array elements. Reject those too, before encoding can coerce them.
+	if v.CanAddr() && v.Addr().CanInterface() {
+		if _, custom := v.Addr().Interface().(json.Marshaler); custom {
+			return false
+		}
+		if _, custom := v.Addr().Interface().(encoding.TextMarshaler); custom {
+			return false
+		}
+	}
 	if v.CanInterface() {
 		if _, custom := v.Interface().(json.Marshaler); custom {
 			return false
@@ -343,11 +353,20 @@ func validJSON(v reflect.Value, seen map[visit]bool) bool {
 // safeTypeName never formats an error value or exposes fields of anonymous types.
 func safeTypeName(value any) string {
 	typ := reflect.TypeOf(value)
+	seen := make(map[reflect.Type]bool)
 	for typ != nil && typ.Kind() == reflect.Pointer {
+		if seen[typ] {
+			return "anonymous"
+		}
+		seen[typ] = true
 		typ = typ.Elem()
 	}
 	if typ == nil || typ.Name() == "" {
 		return "anonymous"
+	}
+	// Generic names may include anonymous struct fields and tags.
+	if strings.Contains(typ.Name(), "[") {
+		return "generic"
 	}
 	return typ.Name()
 }

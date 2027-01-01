@@ -155,3 +155,71 @@ func TestSourceDiscoveryOutsideCheckout(t *testing.T) {
 		t.Fatal("failed to locate source checkout")
 	}
 }
+
+type rewritingNumber int
+
+func (*rewritingNumber) MarshalJSON() ([]byte, error) { return []byte(`"rewritten"`), nil }
+
+type recursivePointer *recursivePointer
+type genericPanic[T any] struct{}
+
+func TestAddressableMarshalerRejectedAndClosesIncomplete(t *testing.T) {
+	old := path
+	path = filepath.Join(t.TempDir(), "evidence.jsonl")
+	defer func() { path = old }()
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	continued := false
+	Scope("custom", func(emit Emit) {
+		emit("number", map[string]any{"numbers": []rewritingNumber{42}})
+		continued = true
+	})
+	if !continued {
+		t.Fatal("invalid payload interrupted business")
+	}
+	records := readRecords(t, path)
+	if len(records) != 2 || records[1]["complete"] != false {
+		t.Fatalf("invalid value was emitted or scope was complete: %#v", records)
+	}
+}
+
+func TestRecursiveAndGenericPanicTypesAreSafe(t *testing.T) {
+	old := path
+	path = filepath.Join(t.TempDir(), "evidence.jsonl")
+	defer func() { path = old }()
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var sentinel recursivePointer
+	func() {
+		defer func() {
+			if recover() != sentinel {
+				t.Error("panic identity changed")
+			}
+		}()
+		Scope("recursive", func(Emit) { panic(sentinel) })
+	}()
+	generic := genericPanic[struct {
+		Secret string `json:"sensitive-tag"`
+	}]{}
+	func() {
+		defer func() {
+			if recover() != generic {
+				t.Error("generic panic changed")
+			}
+		}()
+		Scope("generic", func(Emit) { panic(generic) })
+	}()
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(contents), "Secret") || strings.Contains(string(contents), "sensitive-tag") {
+		t.Fatalf("type leaked: %s", contents)
+	}
+	records := readRecords(t, path)
+	if len(records) != 4 || records[1]["complete"] != false || records[3]["complete"] != false {
+		t.Fatalf("unexpected closures: %#v", records)
+	}
+}
