@@ -1,4 +1,12 @@
-"""Minimal stdlib-only tract-evidence/0.1 collector; copy this file into your project."""
+"""Minimal stdlib-only tract-evidence/0.1 collector; copy this file into your project.
+
+Set TRACT_EVIDENCE before import to write one UTF-8/LF session. Set
+TRACT_SOURCE_ROOT to override discovery of the checkout from the scope caller
+and its nearest .git marker. Recorded sources must exist within that root.
+Event data accepts string-keyed dictionaries, lists and JSON scalars. Invalid observations
+leave an incomplete scope without raising into the application. An exception
+from the scope body propagates unchanged, with only its type in close.err.
+"""
 import contextlib
 import inspect
 import json
@@ -8,40 +16,101 @@ import threading
 import time
 import uuid
 
+
 _path = os.environ.get("TRACT_EVIDENCE", "")
-# Reentrant so a scope that holds it can still take a fresh id and append.
-_lock = threading.RLock()
+_source_root = None
+_lock = threading.Lock()
 _seq = 0
 _run = uuid.uuid4().hex if _path else ""
 
-def _write(record):
-    if not _path:
-        return
-    text = json.dumps(record, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    if json.loads(text) != record:
-        raise ValueError("record does not survive JSON encoding")  # e.g. keys that collide as strings
-    # Reopen per record so a short-lived test process leaves complete lines.
-    with _lock, open(_path, "a", encoding="utf-8") as f:
-        f.write(text + "\n")
 
-def _src():
-    here = os.path.abspath(__file__)
-    for frame in inspect.stack()[1:]:
-        if os.path.abspath(frame.filename) != here and "contextlib.py" not in frame.filename:
-            file = os.path.relpath(frame.filename, os.getcwd()).replace(os.sep, "/")
-            return {"file": pathlib.PurePosixPath(file).as_posix(), "line": frame.lineno, "func": frame.function}
-    return {}
+def _json_value(value):
+    kind = type(value)
+    if issubclass(kind, dict):
+        result = {}
+        for key, item in dict.items(value):
+            if type(key) is not str:
+                raise ValueError("JSON object keys must be strings")
+            result[key] = _json_value(item)
+        return result
+    if kind is list:
+        return [_json_value(item) for item in value]
+    if value is None or kind is str or kind is bool or kind is int or kind is float:
+        return value
+    raise ValueError("value has no native JSON representation")
+
+
+def _write(record, mode="a"):
+    text = json.dumps(record, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    # Encode before opening the file so invalid Unicode cannot leave a partial line.
+    line = (text + "\n").encode("utf-8")
+    with _lock, open(_path, mode + "b") as f:
+        f.write(line)
+
+
+class _SourceError(ValueError):
+    pass
+
+
+def _caller():
+    frame = inspect.currentframe()
+    try:
+        while frame is not None:
+            if frame.f_globals is not globals() and frame.f_globals is not vars(contextlib):
+                file = pathlib.Path(frame.f_code.co_filename).resolve()
+                if file.is_file():
+                    return file, frame.f_lineno, frame.f_code.co_name
+                break
+            frame = frame.f_back
+    finally:
+        del frame
+    raise _SourceError("source file is unavailable")
+
+
+def _checkout(file):
+    if _source_root is not None:
+        return _source_root.resolve(strict=True)
+    for directory in file.parents:
+        marker = directory / ".git"
+        if marker.is_dir() or marker.is_file():
+            return directory
+    raise _SourceError("source checkout is unavailable")
+
+
+def _src(caller, root):
+    file, line, function = caller
+    relative = file.relative_to(root).as_posix()
+    if relative != relative.strip() or "\\" in relative or pathlib.PureWindowsPath(relative).drive:
+        raise _SourceError("source path is not portable")
+    return {"file": relative, "line": line, "func": function}
+
+
+def _error(exc):
+    # Avoid invoking application __str__ or inspecting exception attributes.
+    name = type.__dict__["__name__"].__get__(type(exc), type)
+    return {"type": name if len(name) <= 128 and name.isidentifier() else "Exception"}
+
 
 def _id():
-    # Take the sequence number under the lock: two threads must never share an id.
     with _lock:
         global _seq
         _seq += 1
         return f"{_run}-{_seq}"
 
+
 if _path:
-    open(_path, "w", encoding="utf-8").close()  # one fresh session per process
-    _write({"type":"meta", "spec":"tract-evidence/0.1", "run_id":_run, "sdk":"tract-python/0.1", "ts":time.time_ns()})
+    try:
+        _path = os.path.abspath(_path)
+        root_setting = os.environ.get("TRACT_SOURCE_ROOT")
+        if root_setting:
+            _source_root = pathlib.Path(root_setting).absolute()
+        _write({
+            "type": "meta", "spec": "tract-evidence/0.1", "run_id": _run,
+            "sdk": "tract-python/0.1", "ts": time.time_ns(),
+        }, "w")
+    except (OSError, ValueError):
+        _path = ""
+
 
 class Spawned:
     """A recorded launch: emit() records work that names it as the parent."""
@@ -60,57 +129,88 @@ class Spawned:
         self._finish()
 
 
+def _noop_emit(event, data=None):
+    pass
+
+
+def _noop_finish():
+    pass
+
+
+def _noop_spawn(spawn_name):
+    return Spawned("", _noop_emit, _noop_finish)
+
+
 @contextlib.contextmanager
 def async_scope(name):
-    """Yield (emit, spawn) and write close on every exit.
+    """Yield (emit, spawn) and write close on every recorded scope exit.
 
     spawn(name) records a launch and returns a handle. Until every handle is
     finished the close reports the outstanding work, so the scope is never
     written as a reliable close.
     """
     if not _path:
-        handle = Spawned("", lambda event, data=None: None, lambda: None)
-        yield (lambda event, data=None: None), (lambda spawn_name: handle)
+        yield _noop_emit, _noop_spawn
         return
-    root = _id(); trace = _run; seq = 1
-    # One lock orders every state change with its record: the closed flag, the
-    # outstanding count and the writes they describe can never interleave.
-    state = threading.RLock()
-    _write({"type":"event", "id":root, "trace_id":trace, "scope_id":root, "seq":seq, "name":name, "kind":"scope", "src":_src()})
-    broken = False
+
+    root = _id()
+    seq = 0
+
+    def record(kind, event, caller, **fields):
+        nonlocal seq
+        if type(event) is not str or not event:
+            raise ValueError("event name must be a non-empty string")
+        seq += 1
+        event_id = root if kind == "scope" else _id()
+        _write({
+            "type": "event", "id": event_id, "trace_id": _run, "scope_id": root,
+            "seq": seq, "name": event, "kind": kind, "src": _src(caller, checkout),
+            **fields,
+        })
+        return event_id
+
+    try:
+        caller = _caller()
+        checkout = _checkout(caller[0])
+        record("scope", name, caller)
+    except Exception:
+        # Without a valid root the checker cannot select a scope to evaluate.
+        yield _noop_emit, _noop_spawn
+        return
+
+    # Order events, outstanding work, and the close for this scope.
+    state = threading.Lock()
+    error = None
     closed = False
     pending = 0
 
     def emit(event, data=None, parent=None):
-        nonlocal seq, broken
+        nonlocal error
         with state:
             if closed:
                 return
-            if data is not None and not isinstance(data, dict):
-                broken = True
-                raise TypeError("event data must be a dict or None")
-            seq += 1
-            record = {"type":"event", "id":_id(), "trace_id":trace, "scope_id":root, "seq":seq, "name":event, "kind":"emit", "data":data, "src":_src()}
-            if parent is not None:
-                record["parent_id"] = parent
             try:
-                _write(record)
-            except BaseException:
-                broken = True
-                raise
+                if data is not None and not issubclass(type(data), dict):
+                    raise ValueError("event data must be a dict or None")
+                fields = {"data": _json_value(data)}
+                if parent is not None:
+                    fields["parent_id"] = parent
+                record("emit", event, _caller(), **fields)
+            except Exception as exc:
+                if error is None:
+                    error = _error(exc)
 
     def spawn(spawn_name):
-        nonlocal seq, pending, broken
+        nonlocal pending, error
         with state:
             if closed:
-                return Spawned("", lambda event, data=None: None, lambda: None)
-            seq += 1
-            launch = _id()
+                return _noop_spawn(spawn_name)
             try:
-                _write({"type":"event", "id":launch, "trace_id":trace, "scope_id":root, "seq":seq, "name":spawn_name, "kind":"spawn", "src":_src()})
-            except BaseException:
-                broken = True
-                raise
+                launch = record("spawn", spawn_name, _caller())
+            except Exception as exc:
+                if error is None:
+                    error = _error(exc)
+                return _noop_spawn(spawn_name)
             pending += 1
         finished = False
 
@@ -124,14 +224,27 @@ def async_scope(name):
 
         return Spawned(launch, lambda event, data=None: emit(event, data, launch), finish)
 
-    complete = False
+    business_error = None
     try:
         yield emit, spawn
-        complete = True
+    except BaseException as exc:
+        business_error = _error(exc)
+        raise
     finally:
         with state:
             closed = True
-            _write({"type":"close", "trace_id":trace, "scope_id":root, "complete":complete and not broken and pending == 0, "pending_async":pending})
+            err = business_error or error
+            close = {
+                "type": "close", "trace_id": _run, "scope_id": root,
+                "complete": err is None and pending == 0, "pending_async": pending,
+            }
+            if err is not None:
+                close["err"] = err
+            try:
+                _write(close)
+            except OSError:
+                # An unwritable close leaves the scope open in the checker.
+                pass
 
 
 @contextlib.contextmanager

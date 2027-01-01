@@ -19,17 +19,19 @@ def test_exception_closes_scope():
             raise RuntimeError("expected exception")
 
 
-def test_swallowed_bad_payload_stays_incomplete():
+def test_bad_payload_does_not_interrupt_business():
     with tract.scope("emitter.swallowed") as emit:
-        try:
-            emit("emitter.bad", {"value": float("nan")})
-        except ValueError:
-            pass
+        emit("emitter.bad", {"value": float("nan")})
 
 
-def test_swallowed_key_collision_stays_incomplete():
+def test_key_collision_does_not_interrupt_business():
     with tract.scope("emitter.swallowed") as emit:
-        try:
-            emit("emitter.bad", {"values": {1: "a", "1": "b"}})
-        except ValueError:
-            pass
+        emit("emitter.bad", {"values": {1: "a", "1": "b"}})
+
+
+def test_callbacks_accept_keyword_arguments():
+    with tract.async_scope("emitter.keywords") as (emit, spawn):
+        emit(event="emitter.keyword", data={"ok": True})
+        work = spawn(spawn_name="emitter.launch")
+        work.emit(event="emitter.child", data={"ok": True})
+        work.finish()
