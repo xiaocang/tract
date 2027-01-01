@@ -23,11 +23,12 @@ func main() {
 	case "01":
 		sentinel := &struct{ tag string }{"business-error"}
 		defer func() {
-			if x := recover(); x != nil {
-				if x != sentinel {
-					fmt.Fprintln(os.Stderr, "TCK01-SENTINEL-REPLACED")
-					os.Exit(3)
-				}
+			x := recover()
+			if v == "business-error" && x != sentinel {
+				fmt.Fprintln(os.Stderr, "TCK01-SENTINEL-REPLACED")
+				os.Exit(3)
+			}
+			if x != nil && x != sentinel {
 				panic(x)
 			}
 		}()
@@ -84,8 +85,10 @@ func main() {
 			}
 		})
 	case "06":
-		var opened, done sync.WaitGroup
+		var opened, tagged, mid, done sync.WaitGroup
 		opened.Add(4)
+		tagged.Add(4)
+		mid.Add(4)
 		done.Add(4)
 		closed := make([]chan struct{}, 5)
 		for i := range closed {
@@ -98,9 +101,13 @@ func main() {
 				tract.Scope("tck06.scope", func(emit tract.Emit) {
 					opened.Done()
 					opened.Wait()
-					for _, event := range []string{"tag", "mid", "done"} {
-						emit("tck06."+event, map[string]any{"tag": i})
-					}
+					emit("tck06.tag", map[string]any{"tag": i})
+					tagged.Done()
+					tagged.Wait()
+					emit("tck06.mid", map[string]any{"tag": i})
+					mid.Done()
+					mid.Wait()
+					emit("tck06.done", map[string]any{"tag": i})
 					<-closed[i-1]
 				})
 				close(closed[i])
