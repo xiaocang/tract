@@ -19,17 +19,11 @@ def test_exception_closes_scope():
             raise RuntimeError("expected exception")
 
 
-def test_swallowed_bad_payload_stays_incomplete():
+def test_bad_payload_does_not_interrupt_business():
     with tract.scope("emitter.swallowed") as emit:
-        try:
-            emit("emitter.bad", {"value": float("nan")})
-        except ValueError:
-            pass
+        emit("emitter.bad", {"value": float("nan")})
 
 
-def test_swallowed_key_collision_stays_incomplete():
+def test_key_collision_does_not_interrupt_business():
     with tract.scope("emitter.swallowed") as emit:
-        try:
-            emit("emitter.bad", {"values": {1: "a", "1": "b"}})
-        except ValueError:
-            pass
+        emit("emitter.bad", {"values": {1: "a", "1": "b"}})

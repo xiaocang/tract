@@ -128,6 +128,13 @@ should name the checkout, not the build machine:
   observation as a single record. Splitting fields across records makes the next reader rebuild what
   happened from timestamps.
 
+The Python collector discovers the checkout from the scope's call site. Set
+`TRACT_SOURCE_ROOT` to override this when running outside a Git checkout. A
+scope whose source cannot be resolved is omitted. An unresolved source within a
+recorded scope drops that observation and closes the scope as incomplete. A
+business exception escapes unchanged. The close records its type without
+reading its message.
+
 ## Limits worth knowing
 
 - One session per process: the collector truncates the file at startup, so give each test process its own `TRACT_EVIDENCE` path.
