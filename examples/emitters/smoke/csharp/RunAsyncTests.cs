@@ -5,6 +5,10 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Xunit;
 
+[CollectionDefinition("Emitter exclusive", DisableParallelization = true)]
+public class EmitterExclusiveCollection { }
+
+[Collection("Emitter exclusive")]
 public class RunAsyncTests
 {
     static JsonElement[] Records() => File.ReadLines(Environment.GetEnvironmentVariable("TRACT_EVIDENCE")!)
@@ -98,6 +102,87 @@ public class RunAsyncTests
         var result = await Tract.RunAsync("runasync.result", async emit => { await Task.Yield(); emit("result", new { value = 42 }); return 42; });
         Assert.Equal(42, result);
         Assert.True(Close("runasync.result").GetProperty("complete").GetBoolean());
+    }
+
+    sealed class PrivateGetterData
+    {
+        public string Secret { private get; set; } = "private-value";
+    }
+    [Fact]
+    public void RejectsInvalidStringsInValuesAndKeys()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRACT_EVIDENCE"))) return;
+        var invalid = "\ud800";
+        Tract.Scope("runasync.invalid-value", emit => emit("invalid.value", new { text = invalid }));
+        var map = new System.Collections.Generic.Dictionary<string, object?> { [invalid] = 1, ["\ufffd"] = 2 };
+        Tract.Scope("runasync.invalid-key", emit => emit("invalid.key", map));
+        Tract.Scope("runasync.valid-replacement", emit => emit("valid.replacement", new System.Collections.Generic.Dictionary<string, object?> { ["\ufffd"] = "\ufffd" }));
+        foreach (var scope in new[] { "runasync.invalid-value", "runasync.invalid-key" })
+        {
+            var close = Close(scope);
+            Assert.False(close.GetProperty("complete").GetBoolean());
+            Assert.True(close.TryGetProperty("err", out _));
+        }
+        Assert.True(Close("runasync.valid-replacement").GetProperty("complete").GetBoolean());
+        Assert.DoesNotContain(Records(), r => r.TryGetProperty("name", out var n) && (n.GetString() == "invalid.value" || n.GetString() == "invalid.key"));
+    }
+    [Fact]
+    public void PreservesNestedGenericStringDictionary()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRACT_EVIDENCE"))) return;
+        dynamic inner = new System.Dynamic.ExpandoObject();
+        inner.answer = 42;
+        var sorted = new System.Collections.Generic.SortedDictionary<string, int> { ["count"] = 3 };
+        Tract.Scope("runasync.generic-dictionary", emit => emit("generic.object", new { item = (object)inner, sorted }));
+        var record = Records().Single(r => r.TryGetProperty("name", out var n) && n.GetString() == "generic.object");
+        Assert.Equal(42, record.GetProperty("data").GetProperty("item").GetProperty("answer").GetInt32());
+        Assert.Equal(3, record.GetProperty("data").GetProperty("sorted").GetProperty("count").GetInt32());
+        Assert.True(Close("runasync.generic-dictionary").GetProperty("complete").GetBoolean());
+    }
+    [Fact]
+    public void NeverReadsPrivateGetter()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRACT_EVIDENCE"))) return;
+        Tract.Scope("runasync.private-getter", emit => emit("private.getter", new PrivateGetterData()));
+        Assert.False(Close("runasync.private-getter").GetProperty("complete").GetBoolean());
+        Assert.DoesNotContain(Records(), r => r.TryGetProperty("name", out var n) && n.GetString() == "private.getter");
+    }
+    [Fact]
+    public void SwallowedSpawnWriteFailureCannotCloseReliably()
+    {
+        var path = Environment.GetEnvironmentVariable("TRACT_EVIDENCE");
+        if (string.IsNullOrEmpty(path)) return;
+        var saved = path + ".saved-" + Guid.NewGuid().ToString("N");
+        Tract.AsyncScope("runasync.spawn-io", (_, spawn) =>
+        {
+            File.Move(path, saved);
+            try
+            {
+                Directory.CreateDirectory(path);
+                Assert.ThrowsAny<Exception>(() => spawn("runasync.lost-spawn"));
+            }
+            finally
+            {
+                if (Directory.Exists(path)) Directory.Delete(path);
+                File.Move(saved, path);
+            }
+        });
+        var close = Close("runasync.spawn-io");
+        Assert.False(close.GetProperty("complete").GetBoolean());
+        Assert.True(close.TryGetProperty("err", out _));
+        Assert.Equal(0, close.GetProperty("pending_async").GetInt32());
+    }
+
+    [Fact]
+    public void RejectsInvalidUtf16InsideJsonElement()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRACT_EVIDENCE"))) return;
+        using var value = JsonDocument.Parse("{\"text\":\"\\uD800\"}");
+        using var key = JsonDocument.Parse("{\"\\uD800\":1}");
+        Tract.Scope("runasync.element-value", emit => emit("bad.element-value", value.RootElement));
+        Tract.Scope("runasync.element-key", emit => emit("bad.element-key", key.RootElement));
+        Assert.False(Close("runasync.element-value").GetProperty("complete").GetBoolean());
+        Assert.False(Close("runasync.element-key").GetProperty("complete").GetBoolean());
     }
 
 }

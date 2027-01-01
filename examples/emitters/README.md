@@ -121,8 +121,7 @@ Every collector writes `src.file`, `src.func` and `src.line` from the call stack
 should name the checkout, not the build machine:
 
 - **Relative POSIX paths.** C# resolves the checkout from `TRACT_SOURCE_ROOT`, or by walking up
-  from the current directory to `.git`. The source file must exist inside that root. Missing,
-  outside, or symlinked sources are not written: an invalid scope source suppresses its scope,
+  from the current directory to `.git`. The source file must exist inside that root. Missing sources or links resolving outside the root are not written: an invalid scope source suppresses its scope,
   while an invalid event source leaves its scope incomplete. Other collectors may use different
   source-root conventions until they are upgraded to the emitter specification.
 - **The method, not the state machine.** An `async` method shows up as `<Outer>d__12.MoveNext`;

@@ -73,4 +73,42 @@ public class SourceNormalizationTests
         Assert.Equal(3, fields.Count);
         Assert.Equal(2, fields["after"]);
     }
+    [Fact]
+    public void ResolvesAliasesAndRejectsLinksOutsideRoot()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var temp = Path.Combine(Path.GetTempPath(), "tract-links-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(temp, "root");
+        var outside = Path.Combine(temp, "outside");
+        var alias = Path.Combine(temp, "alias");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "inside.cs"), "inside");
+            File.WriteAllText(Path.Combine(outside, "outside.cs"), "outside");
+            Directory.CreateSymbolicLink(alias, root);
+            Directory.CreateSymbolicLink(Path.Combine(root, "escape"), outside);
+            Assert.Equal("inside.cs", Tract.NormalizeSourcePath(Path.Combine(root, "inside.cs"), alias));
+            Assert.Equal("inside.cs", Tract.NormalizeSourcePath(Path.Combine(alias, "inside.cs"), root));
+            Assert.Equal("", Tract.NormalizeSourcePath(Path.Combine(root, "escape", "outside.cs"), root));
+            Assert.Equal("", Tract.NormalizeSourcePath(Path.Combine(root, "..", "outside", "outside.cs"), root));
+        }
+        finally { Directory.Delete(temp, true); }
+    }
+    [Fact]
+    public void RejectsLiteralBackslashInUnixFileName()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "tract-backslash-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var source = Path.Combine(root, "a\\b.cs");
+            File.WriteAllText(source, "test");
+            Assert.Equal("", Tract.NormalizeSourcePath(source, root));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
 }

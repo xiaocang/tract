@@ -61,21 +61,32 @@ public static class Tract
             var root = repositoryRoot ?? Environment.GetEnvironmentVariable("TRACT_SOURCE_ROOT");
             if (string.IsNullOrWhiteSpace(root)) root = RepositoryRootOf(Environment.CurrentDirectory);
             if (string.IsNullOrWhiteSpace(root)) return "";
-            root = Path.GetFullPath(root);
-            var full = Path.GetFullPath(path);
+            root = PhysicalPath(root);
+            var full = PhysicalPath(path);
+            if (!Directory.Exists(root) || !System.IO.File.Exists(full)) return "";
             var relative = Path.GetRelativePath(root, full);
             if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) return "";
-            if (!System.IO.File.Exists(full)) return "";
-            // Refuse symbolic links in the source path: they may point outside root.
-            var current = root;
-            foreach (var part in relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-            {
-                current = Path.Combine(current, part);
-                if ((System.IO.File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return "";
-            }
+            // On Unix a backslash is a literal filename character, not a separator.
+            if (Path.DirectorySeparatorChar == '/' && relative.Contains('\\')) return "";
             return relative.Replace('\\', '/');
         }
         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException) { return ""; }
+    }
+    // Resolve aliases such as /tmp -> /private/tmp before containment checks.
+    static string PhysicalPath(string path, int depth = 0)
+    {
+        if (depth > 32) throw new IOException("Too many symbolic links");
+        var full = Path.GetFullPath(path);
+        var prefix = Path.GetPathRoot(full) ?? throw new ArgumentException("Path has no root");
+        var current = prefix;
+        foreach (var part in full.Substring(prefix.Length).Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(current, part);
+            FileSystemInfo info = Directory.Exists(candidate) ? new DirectoryInfo(candidate) : new FileInfo(candidate);
+            var target = info.ResolveLinkTarget(true);
+            current = target == null ? candidate : PhysicalPath(target.FullName, depth + 1);
+        }
+        return Path.GetFullPath(current);
     }
     static string? RepositoryRootOf(string path)
     {
@@ -203,7 +214,8 @@ public static class Tract
     static object? JsonValue(object? value, HashSet<object> seen, int depth = 0)
     {
         if (depth > 64) throw new ArgumentException("JSON value is too deeply nested");
-        if (value == null || value is string || value is bool) return value;
+        if (value == null || value is bool) return value;
+        if (value is string text) { ValidateText(text); return text; }
         if (value is JsonElement element) { ValidateElement(element); return element; }
         var type = value.GetType();
         if (type.IsEnum) throw new ArgumentException("Enums are not JSON values");
@@ -221,7 +233,27 @@ public static class Tract
                 foreach (DictionaryEntry item in dictionary)
                 {
                     if (item.Key is not string key) throw new ArgumentException("JSON object keys must be strings");
+                    ValidateText(key);
                     obj.Add(key, JsonValue(item.Value, seen, depth + 1));
+                }
+                return obj;
+            }
+            // Generic dictionaries such as ExpandoObject need object semantics,
+            // even when they do not implement the non-generic IDictionary.
+            foreach (var iface in type.GetInterfaces())
+            {
+                if (!iface.IsGenericType) continue;
+                var generic = iface.GetGenericTypeDefinition();
+                if (generic != typeof(IDictionary<,>) && generic != typeof(IReadOnlyDictionary<,>)) continue;
+                if (iface.GetGenericArguments()[0] != typeof(string)) throw new ArgumentException("JSON object keys must be strings");
+                var obj = new Dictionary<string, object?>();
+                foreach (var item in (IEnumerable)value)
+                {
+                    if (item == null) throw new ArgumentException("Invalid dictionary entry");
+                    var pair = item.GetType();
+                    var key = pair.GetProperty("Key")?.GetValue(item) as string ?? throw new ArgumentException("JSON object keys must be strings");
+                    ValidateText(key);
+                    obj.Add(key, JsonValue(pair.GetProperty("Value")!.GetValue(item), seen, depth + 1));
                 }
                 return obj;
             }
@@ -238,14 +270,26 @@ public static class Tract
                 throw new ArgumentException("Public fields cannot be silently omitted");
             foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
             {
-                if (property.GetMethod == null || property.GetIndexParameters().Length != 0) throw new ArgumentException("Unsupported property");
+                if (property.GetMethod == null || !property.GetMethod.IsPublic || property.GetIndexParameters().Length != 0) throw new ArgumentException("Unsupported property");
                 foreach (var attr in property.CustomAttributes)
                     if (attr.AttributeType.Namespace == "System.Text.Json.Serialization") throw new ArgumentException("Custom JSON mapping is unsupported");
+                ValidateText(property.Name);
                 result.Add(property.Name, JsonValue(property.GetValue(value), seen, depth + 1));
             }
             return result;
         }
         finally { if (!type.IsValueType) seen.Remove(value); }
+    }
+    static void ValidateText(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]))
+            {
+                if (++i >= text.Length || !char.IsLowSurrogate(text[i])) throw new ArgumentException("Invalid UTF-16 string");
+            }
+            else if (char.IsLowSurrogate(text[i])) throw new ArgumentException("Invalid UTF-16 string");
+        }
     }
     static void ValidateElement(JsonElement value)
     {
@@ -255,12 +299,14 @@ public static class Tract
             var keys = new HashSet<string>();
             foreach (var property in value.EnumerateObject())
             {
+                ValidateText(property.Name);
                 if (!keys.Add(property.Name)) throw new ArgumentException("Duplicate JSON key");
                 ValidateElement(property.Value);
             }
         }
         else if (value.ValueKind == JsonValueKind.Array)
             foreach (var item in value.EnumerateArray()) ValidateElement(item);
+        else if (value.ValueKind == JsonValueKind.String) ValidateText(value.GetString()!);
     }
     sealed class ScopeState
     {
@@ -274,6 +320,7 @@ public static class Tract
         {
             active = source.file != "" && source.line > 0 && source.func != "";
             if (!active) return;
+            try { ValidateText(name); } catch (ArgumentException) { active = false; return; }
             Write(new { type = "event", id = root, trace_id = Run, scope_id = root, seq, name, kind = "scope", src = source });
         }
         // Do not include exception messages: callers may put secrets or multiline data in them.
@@ -286,6 +333,7 @@ public static class Tract
                 if (closed || !active) return;
                 try
                 {
+                    ValidateText(name);
                     var payload = data == null ? (object?)null : JsonSerializer.SerializeToElement(JsonValue(data, new HashSet<object>(ReferenceEqualityComparer.Instance)));
                     if (payload is JsonElement element && element.ValueKind != JsonValueKind.Object) throw new ArgumentException("Event data must be an object or null");
                     var source = Src();
@@ -303,7 +351,12 @@ public static class Tract
                 if (closed || !active) return new Spawned();
                 var launch = Id(); var source = Src();
                 if (source.file == "" || source.line <= 0 || source.func == "") { Fail(new InvalidOperationException("Source unavailable")); return new Spawned(); }
-                Write(new { type = "event", id = launch, trace_id = Run, scope_id = root, seq = ++seq, name, kind = "spawn", src = source });
+                try
+                {
+                    ValidateText(name);
+                    Write(new { type = "event", id = launch, trace_id = Run, scope_id = root, seq = ++seq, name, kind = "spawn", src = source });
+                }
+                catch (Exception e) { Fail(e); throw; }
                 pending++;
                 var finished = false;
                 return new Spawned { Id = launch, Emit = (eventName, data) => Record(eventName, data, launch), Finish = () => { lock (gate) { if (!finished && !closed) { finished = true; pending--; } } } };
