@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -8,6 +10,46 @@ import (
 
 	tract "github.com/xiaocang/tract/examples/emitters/go"
 )
+
+func start(emit tract.Emit)  { emit("tck03.start", map[string]any{"step": 1}) }
+func finish(emit tract.Emit) { emit("tck03.done", map[string]any{"ok": true}) }
+
+func verifySourceRecords(file string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	expected := map[string]string{"tck03.start": "main.start", "tck03.nested": "main.nested", "tck03.async_done": "main.asyncDone", "tck03.done": "main.finish"}
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		var item struct {
+			Type string `json:"type"`
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+			Src  struct {
+				File string `json:"file"`
+				Func string `json:"func"`
+			} `json:"src"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil {
+			return err
+		}
+		if want, ok := expected[item.Name]; ok {
+			if item.Type != "event" || item.Kind != "emit" || item.Src.File != "conformance/emitter/drivers/go/main.go" || item.Src.Func != want {
+				return fmt.Errorf("incorrect source for %s", item.Name)
+			}
+			delete(expected, item.Name)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if len(expected) != 0 {
+		return fmt.Errorf("missing source events: %d", len(expected))
+	}
+	return nil
+}
 
 func nested(emit tract.Emit) { emit("tck03.nested", map[string]any{"step": 2}) }
 func asyncDone(emit tract.Emit, done chan<- struct{}) {
@@ -47,13 +89,18 @@ func main() {
 		tract.Scope("tck02.scope", func(emit tract.Emit) { emit("tck02.marker", map[string]any{"which": marker}) })
 	case "03":
 		tract.Scope("tck03.scope", func(emit tract.Emit) {
-			emit("tck03.start", map[string]any{"step": 1})
+			start(emit)
 			nested(emit)
 			done := make(chan struct{})
 			go asyncDone(emit, done)
 			<-done
-			emit("tck03.done", map[string]any{"ok": true})
+			finish(emit)
 		})
+		if v != "root-outside" {
+			if err := verifySourceRecords(os.Getenv("TRACT_EVIDENCE")); err != nil {
+				panic(err)
+			}
+		}
 	case "04":
 		sentinel := &struct{ tag string }{"TCK04-SENTINEL-TCK04-SENTINEL-7f3a9c"}
 		defer func() {
